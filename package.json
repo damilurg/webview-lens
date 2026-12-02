@@ -46,7 +46,7 @@
         "prometheus"
     ],
     "license": "MIT",
-    "author": "damilurg <rootdamilurg@gmail.com>",
+    "author": "damilurg",
     "repository": {
         "type": "git",
         "url": "git+https://github.com/damilurg/webview-lens.git"

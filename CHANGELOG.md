@@ -2,6 +2,17 @@
 
 All notable changes to `webview-lens` are documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- README (English and Russian) opens with the problem it solves, six feature lines and three commands to try; a slot for a demo clip under the title, with the recording plan in `.github/demo-script.md`.
+- The documentation site sets only the Google Search Console verification tag (`GOOGLE_SITE_VERIFICATION`); the Yandex and Bing tags are gone.
+
+### Removed
+
+- The author's e-mail address from the README and `package.json`.
+
 ## [0.4.1] - 2026-11-27
 
 ### Fixed

@@ -14,13 +14,10 @@ const pkg = JSON.parse(fs.readFileSync(new URL('../../package.json', import.meta
     description: string;
 };
 
-const verificationMeta: HeadConfig[] = [
-    ['google-site-verification', process.env.GOOGLE_SITE_VERIFICATION],
-    ['yandex-verification', process.env.YANDEX_VERIFICATION],
-    ['msvalidate.01', process.env.BING_SITE_VERIFICATION],
-].flatMap(([name, content]): HeadConfig[] =>
-    name && content ? [['meta', { name, content }]] : [],
-);
+const googleVerification = process.env.GOOGLE_SITE_VERIFICATION;
+const verificationMeta: HeadConfig[] = googleVerification
+    ? [['meta', { name: 'google-site-verification', content: googleVerification }]]
+    : [];
 
 /** Site routes without the base, e.g. '', 'ios', 'ru/', 'ru/ios'. */
 const ROUTES = new Set(PAGES.map((page) => page.route.slice(1)));
@@ -196,8 +193,8 @@ export default withMermaid(
         vite: { optimizeDeps: { include: ['mermaid'] } },
         head: [
             ['meta', { name: 'theme-color', content: '#ffffff' }],
-            // Search console ownership: set GOOGLE_SITE_VERIFICATION / YANDEX_VERIFICATION (repository
-            // variables, passed by the Pages workflow) to the codes the consoles give you.
+            // Google Search Console ownership: set GOOGLE_SITE_VERIFICATION (a repository variable,
+            // passed by the Pages workflow) to the code the console gives you.
             ...verificationMeta,
             ['meta', { property: 'og:type', content: 'website' }],
             ['meta', { property: 'og:site_name', content: 'webview-lens' }],
