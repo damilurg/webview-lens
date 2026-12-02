@@ -15,13 +15,13 @@ npx webview-lens doctor        # what is missing on the computer and on the phon
 
 ## What it does
 
-| Command                                  | What you get                                                                                                              |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `webview-lens devtools`                  | Chrome DevTools for the app's page at `http://localhost:3300`. It stays connected when the app restarts. iPhone included. |
-| `webview-lens dev http://localhost:5173` | The app opens your dev server under its real HTTPS address, with hot reload, the session cookie and the bridge intact.    |
-| `--logs`                                 | `console.log`, uncaught errors and failed requests of the page, in your terminal.                                         |
-| `webview-lens vitals /`                  | LCP, FCP, CLS, INP and TTFB measured on the phone, a Markdown report, and a non-zero exit code over a budget for CI.      |
-| `webview-lens keyboard --overlay`        | What the on-screen keyboard does to the page: its height, what it covers, whether the focused field is hidden.            |
+| Command                                  | What you get                                                                                                                                                   |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `webview-lens devtools`                  | Chrome DevTools for the app's page at `http://localhost:3300`. After an app restart, _Reconnect DevTools_ opens the new page in the same tab. iPhone included. |
+| `webview-lens dev http://localhost:5173` | The app opens your dev server under its real HTTPS address, with hot reload, the session cookie and the bridge intact.                                         |
+| `--logs`                                 | `console.log`, uncaught errors and failed requests of the page, in your terminal.                                                                              |
+| `webview-lens vitals /`                  | LCP, FCP, CLS, INP and TTFB measured on the phone, a Markdown report, and a non-zero exit code over a budget for CI.                                           |
+| `webview-lens keyboard --overlay`        | What the on-screen keyboard does to the page: its height, what it covers, whether the focused field is hidden.                                                 |
 
 And for the page itself: `webview-lens/viewport` keeps fixed bars and focused fields above the
 keyboard on both platforms, and `webview-lens/rum` sends Web Vitals of real users to your server,
@@ -38,6 +38,25 @@ tagged by container (`android-webview`, `ios-wkwebview`, `browser`), with a Prom
 
 All problems and fixes: [WebView problems](troubleshooting.md). How it compares with
 `chrome://inspect`, Safari Web Inspector, Eruda and HTTP proxies: [Alternatives](alternatives.md).
+
+## Where it helps
+
+**E-commerce and marketplaces.** The catalogue, cart and checkout are often web pages inside the
+app. `webview-lens dev` opens your local build of the checkout under the shop's real HTTPS address,
+with the session cookie from the app's native sign-in, so you test it as a signed-in customer. The
+[keyboard helpers](recipes.md#keyboard-covers-the-input-or-the-bottom-bar) keep address and card fields above the on-screen keyboard, and
+`vitals` measures product pages on the phone, with a budget that fails CI when they get slower.
+
+**Fintech and banking.** Onboarding, loan applications, payment forms and statements often ship as
+web screens in a native app that forbids plain `http://` and talks to the page through a JS bridge.
+`dev` keeps the real HTTPS origin, the cookies and the bridge, so the flow runs as it does in the
+app. DevTools and logs work on an iPhone from Windows too. `webview-lens/rum` sends Web Vitals and
+errors of real users to your own server and Prometheus, with no third-party service in between.
+
+**Super-apps and in-app browsers.** Mini-apps built by different teams open in one WebView; DevTools
+and `dev` follow the WebView on the screen, and RUM tags every metric by container.
+
+Debugging needs a test build with WebView debugging on; release builds of the app stay closed to it.
 
 ## Try it on Android in two minutes
 

@@ -20,27 +20,43 @@
 
 </div>
 
-**Debug, override and measure the web page inside a native app.** `webview-lens` opens full
-**Chrome DevTools for Android WebView and iOS WKWebView** at a fixed `http://localhost:3300`, from
-**macOS, Windows or Linux**, including iOS debugging on Windows. It loads **your localhost dev server
-inside the app** behind the real HTTPS origin, streams the WebView's `console.log` to your terminal,
-measures **Core Web Vitals on a real phone** with CI budgets, and ships a zero-dependency **RUM +
-Prometheus** toolkit for production. **Zero runtime dependencies.**
+<p align="center"><img src="https://raw.githubusercontent.com/damilurg/webview-lens/main/.github/assets/demo.gif" alt="webview-lens devtools --logs: Chrome DevTools and terminal logs for the WebView page of an app on a phone" width="900"></p>
 
-A page inside a native WebView differs from desktop Chrome/Safari: it runs with a native JS bridge,
-app-managed cookies and User-Agent, custom themes/locales, and strict HTTPS policies. `webview-lens`
-lets you run your local dev server (Vite, Next.js, Nuxt, SvelteKit, Angular, Webpack, or any HTTP
-server) behind the real stand's HTTPS origin with zero changes to your frontend code.
+**The web page inside your mobile app is the hardest one to debug.** `chrome://inspect` loses it
+every time the app restarts, Safari's inspector needs a Mac, the app cannot load your `localhost`,
+and the logs stay on the phone.
+
+`webview-lens` is a command-line tool (and three small browser modules) for that page in **Android
+WebView and iOS WKWebView**, from **macOS, Windows or Linux**:
+
+- **Chrome DevTools at a fixed `http://localhost:3300`**: after an app restart, one click on
+  _Reconnect DevTools_ brings the same tab back on the new page. iPhone included, on Windows too.
+- **Your localhost dev server inside the app** under its real HTTPS address, with hot reload, the
+  session cookie and the JS bridge intact. No changes to the app or the frontend.
+- **The page's `console.log`, errors and failed requests in your terminal.**
+- **Core Web Vitals measured on the phone**, with budgets that fail CI.
+- **Keyboard fixes:** see what the on-screen keyboard covers, keep fields and fixed bars above it.
+- **RUM for production:** Web Vitals of real users by container, with a Prometheus endpoint.
+  **Zero runtime dependencies.**
+
+```bash
+npm i -D webview-lens
+npx webview-lens doctor            # what is missing on the computer and on the phone
+npx webview-lens devtools --logs   # then open http://localhost:3300 in Chrome
+```
 
 **Works with any app that embeds a WebView:** native Android (Kotlin/Java) and iOS (Swift/Objective-C),
 Capacitor, Cordova / Ionic, React Native WebView, Flutter `webview_flutter`, and in-app browsers of
-super-apps, as long as the test build enables WebView debugging.
+super-apps, as long as the test build enables WebView debugging. Dev servers: Vite, Next.js, Nuxt,
+SvelteKit, Angular, Webpack or any HTTP server.
+
+## What's in the package
 
 | Piece                     | What it does                                                                                                                                                                                              |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `webview-lens init`       | Detects your bundler (`next`, `nuxt`, `sveltekit`, `angular`, `vite`, `webpack`) and creates `webview-lens.config.json`                                                                                   |
 | `webview-lens dev`        | Serves the stand's HTTPS origin from your local dev server (Android: CDP `Fetch`; iOS: selective HTTPS MITM) with HMR and `--logs`                                                                        |
-| `webview-lens devtools`   | Full Chrome DevTools at a **fixed** `http://localhost:3300` (survives app restarts; bridges iOS WIP ↔ CDP on Windows & macOS)                                                                             |
+| `webview-lens devtools`   | Full Chrome DevTools at a **fixed** `http://localhost:3300` (same address after app restarts; bridges iOS WIP ↔ CDP on Windows & macOS)                                                                   |
 | `webview-lens cert`       | Generates a local X.509 v3 Root CA and prints a terminal QR code to install `.mobileconfig` on a test iPhone                                                                                              |
 | `webview-lens vitals`     | Lab LCP, FCP, CLS, INP, TTFB, Long Tasks, JS Heap and marks from a real phone + `--throttle`, `--cpu`, and CI `--budget`                                                                                  |
 | `webview-lens doctor`     | Diagnoses everything blocking the connection (`adb`, `usbmuxd`, `ios_webkit_debug_proxy`, screen lock, debuggable WebViews)                                                                               |
@@ -280,4 +296,4 @@ vConsole and HTTP proxies, and when one of those is the better choice:
 
 ## License
 
-Copyright © 2026 [damilurg](https://github.com/damilurg) (`rootdamilurg@gmail.com`). Distributed under the [MIT License](LICENSE).
+Copyright © 2026 [damilurg](https://github.com/damilurg). Distributed under the [MIT License](LICENSE).

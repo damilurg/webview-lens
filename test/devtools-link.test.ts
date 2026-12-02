@@ -1,12 +1,43 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import net from 'node:net';
+import { once } from 'node:events';
 import { describe, it } from 'node:test';
+
+import type { DevtoolsPage } from '../src/node/cdp.ts';
 
 import {
     createFrontendLoader,
     DEFAULT_FRONTEND_ORIGIN,
     stripCspMeta,
 } from '../src/node/devtools-frontend.ts';
-import { frontendPath, frontendRevision, handshakeForDevtools } from '../src/node/devtools-link.ts';
+import {
+    currentPageSocketPath,
+    frontendPath,
+    frontendRevision,
+    handshakeForDevtools,
+    startDevtoolsLink,
+} from '../src/node/devtools-link.ts';
+
+const page = (id: string, url = 'https://shop.test/'): DevtoolsPage => ({
+    id,
+    type: 'page',
+    url,
+    title: id,
+    webSocketDebuggerUrl: `ws://localhost:9223/devtools/page/${id}`,
+});
+const anyPage = () => true;
+
+const freePort = async (): Promise<number> => {
+    const probe = net.createServer().listen(0, 'localhost');
+
+    await once(probe, 'listening');
+    const { port } = probe.address() as net.AddressInfo;
+
+    probe.close();
+
+    return port;
+};
 
 describe('DevTools link', () => {
     it('frontend path: our server, WebView revision, page socket through our port', () => {
@@ -88,5 +119,77 @@ describe('DevTools link', () => {
         assert.deepEqual(fetched, [
             'https://devtools-mirror.corp.test/serve_rev/@abc/inspector.html',
         ]);
+    });
+
+    it('reconnect after an app restart: a retired page id goes to the current page', () => {
+        assert.equal(
+            currentPageSocketPath('/devtools/page/OLD', [page('NEW')], anyPage),
+            '/devtools/page/NEW',
+        );
+    });
+
+    it('a page that still exists, no pages, or no matching page: the path stays', () => {
+        const pages = [page('A'), page('B')];
+
+        assert.equal(currentPageSocketPath('/devtools/page/B', pages, anyPage), '/devtools/page/B');
+        assert.equal(
+            currentPageSocketPath('/devtools/page/OLD', null, anyPage),
+            '/devtools/page/OLD',
+        );
+        assert.equal(
+            currentPageSocketPath('/devtools/page/OLD', pages, () => false),
+            '/devtools/page/OLD',
+        );
+        assert.equal(
+            currentPageSocketPath('/devtools/browser/X', pages, anyPage),
+            '/devtools/browser/X',
+        );
+    });
+
+    it('the link server sends "Reconnect DevTools" for a retired page to the current one', async () => {
+        const upgrades: string[] = [];
+        const phone = http.createServer((request, response) => {
+            response.writeHead(200, { 'content-type': 'application/json' });
+            response.end(JSON.stringify(request.url === '/json/list' ? [page('NEW')] : {}));
+        });
+
+        phone.on('upgrade', (request, socket) => {
+            upgrades.push(request.url ?? '');
+            socket.end('HTTP/1.1 101 Switching Protocols\r\n\r\n');
+        });
+        phone.listen(0, 'localhost');
+        await once(phone, 'listening');
+
+        const devtoolsPort = (phone.address() as net.AddressInfo).port;
+        const port = await freePort();
+        const link = startDevtoolsLink({ port, devtoolsPort, isTarget: anyPage, log: () => {} });
+
+        try {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            const client = net.connect(port, 'localhost');
+
+            await once(client, 'connect');
+            client.write(
+                [
+                    'GET /devtools/page/OLD HTTP/1.1',
+                    `host: localhost:${port}`,
+                    'origin: http://localhost:3300',
+                    'connection: Upgrade',
+                    'upgrade: websocket',
+                    'sec-websocket-version: 13',
+                    'sec-websocket-key: dGhlIHNhbXBsZSBub25jZQ==',
+                    '',
+                    '',
+                ].join('\r\n'),
+            );
+            const [reply] = (await once(client, 'data')) as [Buffer];
+
+            client.destroy();
+            assert.match(reply.toString('latin1'), /^HTTP\/1\.1 101/);
+            assert.deepEqual(upgrades, ['/devtools/page/NEW']);
+        } finally {
+            link.close();
+            phone.close();
+        }
     });
 });

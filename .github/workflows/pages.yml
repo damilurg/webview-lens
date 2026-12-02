@@ -38,10 +38,8 @@ jobs:
             - run: npm run build
               working-directory: site
               env:
-                  # Search console ownership tags (Settings → Secrets and variables → Variables).
+                  # Google Search Console ownership tag (Settings → Secrets and variables → Variables).
                   GOOGLE_SITE_VERIFICATION: ${{ vars.GOOGLE_SITE_VERIFICATION }}
-                  YANDEX_VERIFICATION: ${{ vars.YANDEX_VERIFICATION }}
-                  BING_SITE_VERIFICATION: ${{ vars.BING_SITE_VERIFICATION }}
             - uses: actions/upload-pages-artifact@v5
               with:
                   path: site/.vitepress/dist

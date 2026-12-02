@@ -281,11 +281,15 @@ export const attachTelemetry = (
                     const tracked = requests.get(requestId);
 
                     requests.delete(requestId);
+                    // Not seen in requestWillBeSent: it started before the attach (on Android, a
+                    // cache lookup that ends in net::ERR_CACHE_MISS). No URL to show, so no line.
+                    if (!tracked) return;
+
                     error(
                         formatNetworkError({
                             kind: 'failed',
-                            url: tracked?.url ?? requestId,
-                            ...(tracked?.method ? { method: tracked.method } : {}),
+                            url: tracked.url,
+                            ...(tracked.method ? { method: tracked.method } : {}),
                             ...(errorText ? { errorText } : {}),
                         }),
                     );

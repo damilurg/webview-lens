@@ -22,8 +22,9 @@ WebView. `npx webview-lens doctor` checks each of these and prints the first one
 ## DevTools disconnects every time the app restarts
 
 The `chrome://inspect` link points at one WebView instance; a restart creates a new one and the old
-tab goes dead. `npx webview-lens devtools` serves Chrome DevTools at `http://localhost:3300` and
-reconnects to the new page by itself, so the tab and your breakpoints stay. When the app keeps
+tab goes dead. `npx webview-lens devtools` serves Chrome DevTools at `http://localhost:3300`, an address that does
+not change. When the app restarts, the tab says the debugging connection was closed: click
+**Reconnect DevTools** and the same tab attaches to the new page (reloading the tab works too). When the app keeps
 several WebViews alive (an earlier screen in the stack), it follows the one on the screen.
 
 ## Debug an iOS WKWebView on Windows

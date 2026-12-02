@@ -1,2 +1,5 @@
 dist/
 package-lock.json
+
+# Google Search Console expects this file byte for byte.
+site/public/google*.html

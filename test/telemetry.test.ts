@@ -147,6 +147,19 @@ describe('attachTelemetry', () => {
         assert.deepEqual(logs, ['[console.warn] watch out']);
         assert.deepEqual(errors, []);
 
+        // A request from before the attach fails: no URL is known, so nothing is printed.
+        emit('Network.loadingFailed', { requestId: '20765.10', errorText: 'net::ERR_CACHE_MISS' });
+        assert.deepEqual(errors, []);
+
+        // One seen since the attach is printed with its URL.
+        emit('Network.requestWillBeSent', {
+            requestId: 'x-1',
+            request: { url: 'https://stand.test/api/x', method: 'GET' },
+        });
+        emit('Network.loadingFailed', { requestId: 'x-1', errorText: 'net::ERR_FAILED' });
+        assert.deepEqual(errors, ['[network] FAIL GET https://stand.test/api/x (net::ERR_FAILED)']);
+        errors.length = 0;
+
         detach();
         emit('Runtime.consoleAPICalled', {
             type: 'error',
