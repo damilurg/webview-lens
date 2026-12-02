@@ -171,6 +171,9 @@ export const formatExceptionEvent = ({ exceptionDetails }: ExceptionEvent): stri
     return `[exception] ${message}${location ? ` (${location})` : ''}`;
 };
 
+/** Shown for a failed request that started before the attach, so its URL is not known. */
+export const UNKNOWN_REQUEST = '(a request from before the attach, URL unknown)';
+
 export const formatNetworkError = (event: NetworkErrorEvent): string => {
     const method = event.method ? `${event.method} ` : '';
 
@@ -284,7 +287,9 @@ export const attachTelemetry = (
                     error(
                         formatNetworkError({
                             kind: 'failed',
-                            url: tracked?.url ?? requestId,
+                            // Not seen in requestWillBeSent: it started before the attach, and
+                            // its id (e.g. 20765.10) would read as a URL.
+                            url: tracked?.url ?? UNKNOWN_REQUEST,
                             ...(tracked?.method ? { method: tracked.method } : {}),
                             ...(errorText ? { errorText } : {}),
                         }),

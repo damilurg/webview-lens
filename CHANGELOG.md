@@ -9,6 +9,11 @@ All notable changes to `webview-lens` are documented in this file.
 - README (English and Russian) opens with the problem it solves, six feature lines and three commands to try; a slot for a demo clip under the title, with the recording plan in `.github/demo-script.md`.
 - The documentation site sets only the Google Search Console verification tag (`GOOGLE_SITE_VERIFICATION`); the Yandex and Bing tags are gone.
 
+### Fixed
+
+- `webview-lens devtools` on Android: after an app restart, _Reconnect DevTools_ in the open tab failed, because it asked for the page id the restart had retired. The link server now sends a reconnect for a page that is gone to the current page. The docs said the tab reconnects by itself; they now say it takes that one click (or a reload).
+- `--logs` printed a failed request that started before the attach with its request id where the URL goes (`[network] FAIL 20765.10 (net::ERR_CACHE_MISS)`); it now says the URL is unknown.
+
 ### Removed
 
 - The author's e-mail address from the README and `package.json`.

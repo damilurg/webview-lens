@@ -55,6 +55,29 @@ export const handshakeForDevtools = (
     ].join('\r\n');
 };
 
+const PAGE_SOCKET_PREFIX = '/devtools/page/';
+
+/**
+ * The page socket to open for a DevTools (re)connect. An app restart gives the WebView page a new id,
+ * so the tab's "Reconnect DevTools" asks for one that is gone: send it to the current page instead.
+ * A page that still exists, or no current page, keeps the path as it is.
+ */
+export const currentPageSocketPath = (
+    path: string,
+    pages: readonly DevtoolsPage[] | null | undefined,
+    isTarget: PagePredicate,
+): string => {
+    if (!path.startsWith(PAGE_SOCKET_PREFIX) || !pages) return path;
+
+    const requested = path.slice(PAGE_SOCKET_PREFIX.length);
+
+    if (pages.some((page) => page.id === requested)) return path;
+
+    const current = pickPage(pages, isTarget);
+
+    return current ? `${PAGE_SOCKET_PREFIX}${current.id}` : path;
+};
+
 /** DevTools revision of the WebView: from the page's frontend URL or from WebKit-Version. */
 export const frontendRevision = (
     page: Pick<DevtoolsPage, 'devtoolsFrontendUrl'>,
@@ -98,17 +121,32 @@ export const startDevtoolsLink = ({
 
             return page && revision ? frontendPath(page.id, port, revision) : undefined;
         },
-        // DevTools socket → the phone's debugging port, bytes as they are both ways.
+        // DevTools socket → the phone's debugging port, bytes as they are both ways. A page id that
+        // an app restart retired is swapped for the current page, so "Reconnect DevTools" works.
         onUpgrade: (request, socket, head) => {
-            if (!request.url?.startsWith('/devtools/')) {
+            const path = request.url;
+
+            if (!path?.startsWith('/devtools/')) {
                 socket.destroy();
 
                 return;
             }
 
-            connectAndPipe(Number(devtoolsPort), 'localhost', socket, (upstream) => {
-                upstream.write(handshakeForDevtools(request, devtoolsPort));
-                if (head.length) upstream.write(head);
+            void listPages(devtoolsPort).then((pages) => {
+                const target = currentPageSocketPath(path, pages, isTarget);
+
+                if (target !== path) linkLog.info(`DevTools reconnect: ${path} → ${target}`);
+                if (socket.destroyed) return;
+
+                connectAndPipe(Number(devtoolsPort), 'localhost', socket, (upstream) => {
+                    upstream.write(
+                        handshakeForDevtools(
+                            { method: request.method, url: target, headers: request.headers },
+                            devtoolsPort,
+                        ),
+                    );
+                    if (head.length) upstream.write(head);
+                });
             });
         },
     });

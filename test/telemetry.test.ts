@@ -147,6 +147,13 @@ describe('attachTelemetry', () => {
         assert.deepEqual(logs, ['[console.warn] watch out']);
         assert.deepEqual(errors, []);
 
+        // A request in flight at the attach fails: no URL is known, and its id is not one.
+        emit('Network.loadingFailed', { requestId: '20765.10', errorText: 'net::ERR_CACHE_MISS' });
+        assert.deepEqual(errors, [
+            '[network] FAIL (a request from before the attach, URL unknown) (net::ERR_CACHE_MISS)',
+        ]);
+        errors.length = 0;
+
         detach();
         emit('Runtime.consoleAPICalled', {
             type: 'error',

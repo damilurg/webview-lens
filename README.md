@@ -31,8 +31,8 @@ and the logs stay on the phone.
 `webview-lens` is a command-line tool (and three small browser modules) for that page in **Android
 WebView and iOS WKWebView**, from **macOS, Windows or Linux**:
 
-- **Chrome DevTools at a fixed `http://localhost:3300`** that stays connected when the app restarts,
-  iPhone included, on Windows too.
+- **Chrome DevTools at a fixed `http://localhost:3300`**: after an app restart, one click on
+  _Reconnect DevTools_ brings the same tab back on the new page. iPhone included, on Windows too.
 - **Your localhost dev server inside the app** under its real HTTPS address, with hot reload, the
   session cookie and the JS bridge intact. No changes to the app or the frontend.
 - **The page's `console.log`, errors and failed requests in your terminal.**
@@ -58,7 +58,7 @@ SvelteKit, Angular, Webpack or any HTTP server.
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `webview-lens init`       | Detects your bundler (`next`, `nuxt`, `sveltekit`, `angular`, `vite`, `webpack`) and creates `webview-lens.config.json`                                                                                   |
 | `webview-lens dev`        | Serves the stand's HTTPS origin from your local dev server (Android: CDP `Fetch`; iOS: selective HTTPS MITM) with HMR and `--logs`                                                                        |
-| `webview-lens devtools`   | Full Chrome DevTools at a **fixed** `http://localhost:3300` (survives app restarts; bridges iOS WIP ↔ CDP on Windows & macOS)                                                                             |
+| `webview-lens devtools`   | Full Chrome DevTools at a **fixed** `http://localhost:3300` (same address after app restarts; bridges iOS WIP ↔ CDP on Windows & macOS)                                                                   |
 | `webview-lens cert`       | Generates a local X.509 v3 Root CA and prints a terminal QR code to install `.mobileconfig` on a test iPhone                                                                                              |
 | `webview-lens vitals`     | Lab LCP, FCP, CLS, INP, TTFB, Long Tasks, JS Heap and marks from a real phone + `--throttle`, `--cpu`, and CI `--budget`                                                                                  |
 | `webview-lens doctor`     | Diagnoses everything blocking the connection (`adb`, `usbmuxd`, `ios_webkit_debug_proxy`, screen lock, debuggable WebViews)                                                                               |

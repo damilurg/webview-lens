@@ -31,8 +31,8 @@
 `webview-lens` — консольная утилита (и три небольших браузерных модуля) для такой страницы в
 **Android WebView и iOS WKWebView**, с **macOS, Windows или Linux**:
 
-- **Chrome DevTools на постоянном `http://localhost:3300`**, которые не отключаются при перезапуске
-  приложения, в том числе для iPhone и на Windows.
+- **Chrome DevTools на постоянном `http://localhost:3300`**: после перезапуска приложения один клик
+  по _Reconnect DevTools_ возвращает ту же вкладку на новую страницу. В том числе для iPhone и на Windows.
 - **Ваш локальный dev-сервер внутри приложения** под его настоящим HTTPS-адресом, с горячей
   перезагрузкой, сессионной кукой и JS-bridge. Без правок приложения и фронтенда.
 - **`console.log`, ошибки и упавшие запросы страницы в вашем терминале.**
@@ -58,7 +58,7 @@ Vite, Next.js, Nuxt, SvelteKit, Angular, Webpack или любой HTTP-серв
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `webview-lens init`       | Определяет сборщик (`next`, `nuxt`, `sveltekit`, `angular`, `vite`, `webpack`) и создаёт `webview-lens.config.json`                                                                                    |
 | `webview-lens dev`        | Подменяет HTTPS-домен стенда вашим локальным dev-сервером (Android: CDP `Fetch`; iOS: selective HTTPS MITM) с HMR и `--logs`                                                                           |
-| `webview-lens devtools`   | Полноценный Chrome DevTools на **постоянном** `http://localhost:3300` (переживает перезапуски приложения; на iOS работает через WIP ↔ CDP мост на Windows и macOS)                                     |
+| `webview-lens devtools`   | Полноценный Chrome DevTools на **постоянном** `http://localhost:3300` (тот же адрес после перезапуска приложения; на iOS работает через WIP ↔ CDP мост на Windows и macOS)                             |
 | `webview-lens cert`       | Генерирует локальный X.509 v3 Root CA и выводит QR-код в терминал для установки `.mobileconfig` на тестовый iPhone                                                                                     |
 | `webview-lens vitals`     | Лабораторные LCP, FCP, CLS, INP, TTFB, Long Tasks, JS Heap и `performance.mark` на реальном телефоне + `--throttle`, `--cpu` и CI-флаг `--budget`                                                      |
 | `webview-lens doctor`     | Пошаговая диагностика подключения (`adb`, `usbmuxd`, `ios_webkit_debug_proxy`, экран блокировки, доступные WebView)                                                                                    |

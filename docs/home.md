@@ -15,13 +15,13 @@ npx webview-lens doctor        # what is missing on the computer and on the phon
 
 ## What it does
 
-| Command                                  | What you get                                                                                                              |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `webview-lens devtools`                  | Chrome DevTools for the app's page at `http://localhost:3300`. It stays connected when the app restarts. iPhone included. |
-| `webview-lens dev http://localhost:5173` | The app opens your dev server under its real HTTPS address, with hot reload, the session cookie and the bridge intact.    |
-| `--logs`                                 | `console.log`, uncaught errors and failed requests of the page, in your terminal.                                         |
-| `webview-lens vitals /`                  | LCP, FCP, CLS, INP and TTFB measured on the phone, a Markdown report, and a non-zero exit code over a budget for CI.      |
-| `webview-lens keyboard --overlay`        | What the on-screen keyboard does to the page: its height, what it covers, whether the focused field is hidden.            |
+| Command                                  | What you get                                                                                                                                                   |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `webview-lens devtools`                  | Chrome DevTools for the app's page at `http://localhost:3300`. After an app restart, _Reconnect DevTools_ opens the new page in the same tab. iPhone included. |
+| `webview-lens dev http://localhost:5173` | The app opens your dev server under its real HTTPS address, with hot reload, the session cookie and the bridge intact.                                         |
+| `--logs`                                 | `console.log`, uncaught errors and failed requests of the page, in your terminal.                                                                              |
+| `webview-lens vitals /`                  | LCP, FCP, CLS, INP and TTFB measured on the phone, a Markdown report, and a non-zero exit code over a budget for CI.                                           |
+| `webview-lens keyboard --overlay`        | What the on-screen keyboard does to the page: its height, what it covers, whether the focused field is hidden.                                                 |
 
 And for the page itself: `webview-lens/viewport` keeps fixed bars and focused fields above the
 keyboard on both platforms, and `webview-lens/rum` sends Web Vitals of real users to your server,
