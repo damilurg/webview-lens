@@ -7,6 +7,7 @@ All notable changes to `webview-lens` are documented in this file.
 ### Changed
 
 - README (English and Russian) opens with the problem it solves, six feature lines and three commands to try; a 20-second demo clip under the title (DevTools, logs and an app restart on a real Android phone), with how it was recorded in `.github/demo-script.md`.
+- Website home: "Where it helps", what webview-lens does for e-commerce and marketplace apps, fintech and banking apps, and super-apps.
 - The documentation site sets only the Google Search Console verification tag (`GOOGLE_SITE_VERIFICATION`); the Yandex and Bing tags are gone, and the Search Console verification file is served from the site root.
 
 ### Fixed

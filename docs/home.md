@@ -39,6 +39,25 @@ tagged by container (`android-webview`, `ios-wkwebview`, `browser`), with a Prom
 All problems and fixes: [WebView problems](troubleshooting.md). How it compares with
 `chrome://inspect`, Safari Web Inspector, Eruda and HTTP proxies: [Alternatives](alternatives.md).
 
+## Where it helps
+
+**E-commerce and marketplaces.** The catalogue, cart and checkout are often web pages inside the
+app. `webview-lens dev` opens your local build of the checkout under the shop's real HTTPS address,
+with the session cookie from the app's native sign-in, so you test it as a signed-in customer. The
+[keyboard helpers](recipes.md#keyboard-covers-the-input-or-the-bottom-bar) keep address and card fields above the on-screen keyboard, and
+`vitals` measures product pages on the phone, with a budget that fails CI when they get slower.
+
+**Fintech and banking.** Onboarding, loan applications, payment forms and statements often ship as
+web screens in a native app that forbids plain `http://` and talks to the page through a JS bridge.
+`dev` keeps the real HTTPS origin, the cookies and the bridge, so the flow runs as it does in the
+app. DevTools and logs work on an iPhone from Windows too. `webview-lens/rum` sends Web Vitals and
+errors of real users to your own server and Prometheus, with no third-party service in between.
+
+**Super-apps and in-app browsers.** Mini-apps built by different teams open in one WebView; DevTools
+and `dev` follow the WebView on the screen, and RUM tags every metric by container.
+
+Debugging needs a test build with WebView debugging on; release builds of the app stay closed to it.
+
 ## Try it on Android in two minutes
 
 1. Turn on USB debugging on the phone and connect it.
