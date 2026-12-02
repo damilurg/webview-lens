@@ -31,9 +31,10 @@ jobs:
             - run: npm run verify
             - run: npm run bench
             # `prepack` builds dist/ once here; the GitHub Packages mirror below reuses it (--ignore-scripts).
+            # Trusted publishing: npm takes an OIDC token from this job (id-token: write), so there is no
+            # NPM_TOKEN to expire. The package's trusted publisher on npmjs.com is this repository and
+            # release.yml; it needs npm 11.5.1+, which Node 26 ships.
             - run: npm publish --provenance --access public
-              env:
-                  NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
             - name: GitHub Release from CHANGELOG
               env:
                   GH_TOKEN: ${{ github.token }}
