@@ -19,13 +19,16 @@ inside a real app on a phone, open in Chrome DevTools on the computer, with its 
 
 ## Shot list
 
-| Time    | On screen                                                                                         | What it proves                        |
-| ------- | ------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| 0–2 s   | Type `npx webview-lens devtools --logs`, Enter. The terminal prints the page and `localhost:3300` | one command                           |
-| 2–5 s   | Click Chrome, reload `localhost:3300`: DevTools opens on the app's page, Elements tab             | real DevTools for the in-app page     |
-| 5–8 s   | Hover an element in DevTools: it lights up on the phone mirror                                    | it is the page on the phone           |
-| 8–11 s  | Tap the button on the phone: `cart [...]` appears in the terminal and in the Console              | logs reach the computer               |
-| 11–14 s | Kill and reopen the app on the phone: DevTools reconnects by itself at the same address           | survives restarts (the selling point) |
+| Time    | On screen                                                                                      | What it proves                    |
+| ------- | ---------------------------------------------------------------------------------------------- | --------------------------------- |
+| 0–3 s   | `webview-lens devtools --logs`: the page's earlier console lines arrive in the terminal        | one command                       |
+| 3–8 s   | `localhost:3300` in Chrome: DevTools of the app's page, with the screencast of the phone       | real DevTools for the in-app page |
+| 8–11 s  | `document.body.style.background = "gold"` in the Console: the page on the phone turns gold     | it is the page on the phone       |
+| 11–13 s | "Ping native" tapped on the phone: the bridge's `pong` appears in the terminal and the Console | logs reach the computer           |
+| 13–19 s | the app restarts (native sign-in again); one click on _Reconnect DevTools_ brings the tab back | same address after a restart      |
+
+The current clip (`.github/assets/demo.gif`) was recorded on 2026-12-03 with the Kotlin playground app on
+a Redmi Note 8 Pro, mirrored with `scrcpy`. The phone's home screen during the restart is cut out.
 
 Cut anything that waits: no app cold start, no typing pauses. If the reconnect takes longer than ~2 s,
 cut the wait or end the clip at 11 s.

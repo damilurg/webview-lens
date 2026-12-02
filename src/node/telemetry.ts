@@ -171,9 +171,6 @@ export const formatExceptionEvent = ({ exceptionDetails }: ExceptionEvent): stri
     return `[exception] ${message}${location ? ` (${location})` : ''}`;
 };
 
-/** Shown for a failed request that started before the attach, so its URL is not known. */
-export const UNKNOWN_REQUEST = '(a request from before the attach, URL unknown)';
-
 export const formatNetworkError = (event: NetworkErrorEvent): string => {
     const method = event.method ? `${event.method} ` : '';
 
@@ -284,13 +281,15 @@ export const attachTelemetry = (
                     const tracked = requests.get(requestId);
 
                     requests.delete(requestId);
+                    // Not seen in requestWillBeSent: it started before the attach (on Android, a
+                    // cache lookup that ends in net::ERR_CACHE_MISS). No URL to show, so no line.
+                    if (!tracked) return;
+
                     error(
                         formatNetworkError({
                             kind: 'failed',
-                            // Not seen in requestWillBeSent: it started before the attach, and
-                            // its id (e.g. 20765.10) would read as a URL.
-                            url: tracked?.url ?? UNKNOWN_REQUEST,
-                            ...(tracked?.method ? { method: tracked.method } : {}),
+                            url: tracked.url,
+                            ...(tracked.method ? { method: tracked.method } : {}),
                             ...(errorText ? { errorText } : {}),
                         }),
                     );

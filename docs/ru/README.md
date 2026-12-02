@@ -20,9 +20,7 @@
 
 </div>
 
-<!-- Здесь будет демо-ролик, см. .github/demo-script.md. Раскомментировать, когда появится .github/assets/demo.gif:
 <p align="center"><img src="https://raw.githubusercontent.com/damilurg/webview-lens/main/.github/assets/demo.gif" alt="webview-lens devtools --logs: Chrome DevTools и логи в терминале для WebView-страницы приложения на телефоне" width="900"></p>
--->
 
 **Веб-страницу внутри мобильного приложения отлаживать труднее всего.** `chrome://inspect` теряет её
 при каждом перезапуске приложения, инспектор Safari требует Mac, приложение не может открыть ваш

@@ -20,9 +20,7 @@
 
 </div>
 
-<!-- Demo clip goes here, see .github/demo-script.md. Uncomment when .github/assets/demo.gif exists:
 <p align="center"><img src="https://raw.githubusercontent.com/damilurg/webview-lens/main/.github/assets/demo.gif" alt="webview-lens devtools --logs: Chrome DevTools and terminal logs for the WebView page of an app on a phone" width="900"></p>
--->
 
 **The web page inside your mobile app is the hardest one to debug.** `chrome://inspect` loses it
 every time the app restarts, Safari's inspector needs a Mac, the app cannot load your `localhost`,
