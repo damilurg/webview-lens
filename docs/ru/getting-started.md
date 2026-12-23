@@ -126,5 +126,23 @@ npx webview-lens vitals / --platform ios
    `--log-file run.jsonl` сохранит это в файл для баг-репорта.
 3. iOS-прокси: [таблица «симптом → причина → что сделать»](ios.md#если-не-работает).
 
+## 8. ИИ-агенты (MCP)
+
+С `webview-lens mcp` агент сам проверяет телефон. Добавьте его в MCP-конфигурацию агента:
+
+```json
+{
+    "mcpServers": {
+        "webview-lens": {
+            "command": "npx",
+            "args": ["webview-lens", "mcp", "--platform", "android"]
+        }
+    }
+}
+```
+
+Два инструмента, оба только читают: `doctor` говорит, что мешает подключению, `list_pages` перечисляет
+страницы WebView (адреса без query). `--serial` и `--app` работают как в других командах.
+
 Дальше: [Рецепты](recipes.md) — клавиатура, safe areas, авторизация WebView, нативный bridge и
 управление webview-lens из вашего кода.

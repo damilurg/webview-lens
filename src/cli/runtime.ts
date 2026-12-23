@@ -1,10 +1,14 @@
 // What the long-running commands share: cleanup on exit, the "wait for a page, stream its logs,
 // wait again" loop, and the helpers around adb and ios_webkit_debug_proxy.
 
+import { fileURLToPath } from 'node:url';
+
 import { releaseForwards, resolveAdb } from '../node/adb.ts';
 import type { ProjectConfig } from '../node/config.ts';
 import { ensureIwdp } from '../node/drivers/ios/iwdp.ts';
+import { readPackageJson } from '../node/fs-utils.ts';
 import { fromGitBashPath } from '../node/paths.ts';
+import { str } from '../shared/decode.ts';
 import { errorMessage, sleep } from '../shared/utils.ts';
 import { terminal } from './output.ts';
 
@@ -27,6 +31,10 @@ export const registerCleanup = (cleanup: () => void, interruptCode = 0): void =>
         process.exit(interruptCode);
     });
 };
+
+/** The installed version. dist/cli/ and src/cli/ both sit two levels below package.json. */
+export const installedVersion = (): string | undefined =>
+    str(readPackageJson(fileURLToPath(new URL('../..', import.meta.url)))?.version);
 
 /** Keeps a command alive until Ctrl+C. */
 export const forever = (): Promise<never> => new Promise<never>(() => undefined);

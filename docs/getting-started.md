@@ -126,5 +126,23 @@ Flags override it. Every key is optional and validated on start.
    `--log-file run.jsonl` keeps it as a file for a bug report.
 3. iOS proxy: the [symptom → cause → fix table](ios.md#when-it-does-not-work).
 
+## 8. Coding agents (MCP)
+
+`webview-lens mcp` lets an agent check the phone itself. Add it to the agent's MCP configuration:
+
+```json
+{
+    "mcpServers": {
+        "webview-lens": {
+            "command": "npx",
+            "args": ["webview-lens", "mcp", "--platform", "android"]
+        }
+    }
+}
+```
+
+Two read-only tools: `doctor` says what blocks the connection, `list_pages` lists the app's WebView
+pages (addresses without the query string). `--serial` and `--app` work as in the other commands.
+
 Next: [Recipes](recipes.md) for keyboards, safe areas, signing the WebView in, the native bridge and
 scripting webview-lens from your own code.

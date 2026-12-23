@@ -10,6 +10,7 @@ Usage
   webview-lens keyboard [options]          live keyboard / viewport numbers of the WebView page
   webview-lens cert [options]              serve local Root CA profile (.mobileconfig) for iOS setup
   webview-lens doctor                      what blocks the connection to the phone
+  webview-lens mcp [options]               MCP server for coding agents, over stdin and stdout
 
 Common options
   --config <file>   path to project config JSON (default: webview-lens.config.json if present)

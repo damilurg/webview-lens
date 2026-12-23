@@ -82,7 +82,7 @@ export interface CliContext {
     proxyPort: number;
     serial: string | undefined;
     logsEnabled: boolean;
-    /** Progress lines: stdout, or stderr with --json, where stdout holds only the JSON. */
+    /** Progress lines: stdout, or stderr with --json and mcp, where stdout holds only JSON. */
     progress: (line: string) => void;
     /** Device filters, and where waiting hints go (the terminal). */
     targetOptions: { serial?: string; app?: string; log: (line: string) => void };
@@ -221,7 +221,7 @@ export const buildCliContext = (
     const port = String(explicitPort ?? '9223');
     const serial = cfg.serial ?? env.ANDROID_SERIAL;
     const remoteOrigin = originOf(cfg.remote);
-    const progress = values.json ? terminal.error : terminal.line;
+    const progress = values.json || command === 'mcp' ? terminal.error : terminal.line;
 
     return {
         command,

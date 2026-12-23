@@ -9,6 +9,8 @@ export interface Output {
     error(text: string): void;
     /** One JSON document on stdout (--json). */
     json(value: object): void;
+    /** Resolves once everything written to stdout has left the process. */
+    flush(): Promise<void>;
     /** A table on stdout (vitals results). */
     table(rows: Record<string, Record<string, string>>): void;
 }
@@ -23,6 +25,10 @@ export const terminal: Output = {
     json: (value) => {
         process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
     },
+    flush: () =>
+        new Promise((resolve) => {
+            process.stdout.write('', () => resolve());
+        }),
     table: (rows) => {
         console.table(rows);
     },

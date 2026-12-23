@@ -7,6 +7,7 @@ All notable changes to `webview-lens` are documented in this file.
 ### Added
 
 - `doctor --json` and `vitals --json`: the result as one JSON document on stdout for scripts, CI and coding agents (`schemaVersion: 1`), with progress on stderr. Page addresses in `doctor --json` have no query, fragment or credentials.
+- `webview-lens mcp`: a Model Context Protocol server for coding agents over stdio, with two read-only tools: `doctor` and `list_pages`. Speaks protocol 2026-07-28 and the earlier versions with a handshake (2024-11-05 to 2025-11-25). Page addresses have no query, fragment or credentials.
 - `AGENTS.md`: the rules coding agents follow in this repository.
 
 ### Changed
