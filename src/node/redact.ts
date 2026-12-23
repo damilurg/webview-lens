@@ -106,10 +106,25 @@ const endsWithSecret = (name: string): boolean => {
     );
 };
 
+/** Between the parts of a name in brackets: `user[password]`, `a["b"]`, percent-encoded `user%5Bpin%5D`. */
+const BRACKETS = /(?:[[\]"'\\]|%(?:25)*5[bcd])+/i;
+
+/**
+ * Whether a name in brackets is secret: by one part, since all under a secret's name is one
+ * (`tokens[access]`), or by all of them together (`card[number]`).
+ */
+const isSecretInBrackets = (name: string): boolean => {
+    const parts = name.split(BRACKETS);
+    const words = parts.filter((part) => part !== '');
+
+    return parts.length > 1 && (words.some(isSecretName) || isSecretName(words.join('_')));
+};
+
 /** Whether a value under this name (a JSON field, a header, a cookie, a query key) is a secret. */
 export const isSecretName = (name: string): boolean => {
     // The shortest secret name has three letters, and a page logs many shorter ones.
     if (name.length < 3) return false;
+    if (isSecretInBrackets(name)) return true;
 
     const key = name.toLowerCase().replaceAll('-', '').replaceAll('_', '');
     const last = key.split('.').pop() ?? key;
@@ -171,9 +186,12 @@ const JWTS = /(?:\b|(?<=\\[nrt]))eyJ(?<!(?:\b|(?<=\\[nrt]))eyJ[\w-]*?eyJ)[\w-]+\
 /** Two or more `name=value` joined by `;`: a cookie string (`document.cookie`). */
 const COOKIE_LISTS = /(?<![\w.-])[\w.-]+=(?<![\w.-]=[^;\s]*?=)[^;\s]*(?:;\s*[\w.-]+=[^;\s]*)+/g;
 
-/** Up to the value of `name: value`, `name=value`, `"name":value`, `name => value`. */
+/**
+ * Up to the value of `name: value`, `name=value`, `"name":value`, `name => value`. A name in brackets
+ * (`user[password]=…`) is found by its last bracket and read back from there (`nameInBrackets`).
+ */
 const NAMES =
-    /([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)(?:(\\*)(?:["']|(?<=\\)u002[27]))?\s*(?:[:=]>?|\\+u003[ad])\s*/gi;
+    /(?:([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)|\]|%(?:25)*5d)(?:(\\*)(?:["']|(?<=\\)u002[27]))?\s*(?:[:=]>?|\\+u003[ad])\s*/gi;
 
 /** Up to the value of a list of two, a name and its value: `["accessToken","…"]`. */
 const ENTRIES = /\[\s*(\\*)(["']|(?<=\\)u002[27])([^\s"'\\]*)\1\2\s*,\s*/g;
@@ -184,10 +202,10 @@ const FIELDS =
 
 /** Up to the value of a pair that is percent-encoded, once or more: `%22token%22%3A…`, `token%3D…`. */
 const ENCODED_NAMES =
-    /([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)(?:(?:%(?:25)*5c){0,31}%(?:25)*2[27](?:%(?:25)*20|\+)*(?:%(?:25)*3[ad]|[:=])|%(?:25)*3[ad])/gi;
+    /(?:([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)|\]|%(?:25)*5d)(?:(?:%(?:25)*5c){0,31}%(?:25)*2[27](?:%(?:25)*20|\+)*(?:%(?:25)*3[ad]|[:=])|%(?:25)*3[ad])/gi;
 
 /** Up to the word after a name: `console.log('token', token)` prints `token …`. */
-const SPACED_NAMES = /([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)\s+/gi;
+const SPACED_NAMES = /(?:([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)|\]|%(?:25)*5d)\s+/gi;
 
 /** What opens a value that ends at its own closing mark. */
 const OPENING = /(\\*)(["']|(?<=\\)u002[27]|[[{])/y;
@@ -204,6 +222,55 @@ const ENCODED_VALUE = /(?:[^\s"'<>)]|[')]{1,99}(?=[\w&%=]))+/y;
 
 /** A word as long as a key. */
 const KEY = /[\w+-]{16,}[\w.~+/=-]*/y;
+
+/** What a name in brackets is made of, up to the end of a text. */
+const BEFORE_BRACKET = /$(?<=([\w$.%[\]"'\\-]+))/;
+
+/** How far back a name in brackets is read: a page can log `]=` over and over after a long word. */
+const MAX_BRACKETS = 128;
+
+/** Between two pairs, where `=`, `:` and `&` are encoded: `a\u0026b[c]\u003d…`, `a%26b%5Bc%5D%3D…`. */
+const ENCODED_BREAKS = /\\+u00(?:26|3[ad])|%(?:25)*(?:26|3[ad])/i;
+
+const OPENING_BRACKET = /\[|%(?:25)*5b/i;
+
+/**
+ * The name in brackets whose last bracket is at `index`, without that bracket: `user[password`. Empty
+ * when the bracket closes something else, a list or a selector.
+ */
+const nameInBrackets = (text: string, index: number): string => {
+    const before = text.slice(Math.max(0, index - MAX_BRACKETS), index);
+    const name = BEFORE_BRACKET.exec(before)?.[1]?.split(ENCODED_BREAKS).pop() ?? '';
+
+    return OPENING_BRACKET.test(name) ? name : '';
+};
+
+/** Second words of a label, `PIN code: 1234`, whose first word says what the value is. */
+const LABEL_WORDS = ['code', 'number', 'key', 'id'];
+
+/** The last word of a text, with the spaces after it. */
+const LAST_WORD = /$(?<=(?<![\w-])([\w-]{2,32}) {1,3})/;
+
+/** More than the longest `LAST_WORD`, so that a longer word is not taken for its end. */
+const MAX_WORD = 40;
+
+/** Whether a name is the second word of a secret's label: `PIN code`, `Card number`, `API key`. */
+const isSecretLabelAt = (text: string, index: number, name: string): boolean => {
+    if (!LABEL_WORDS.includes(name.toLowerCase())) return false;
+
+    const word = LAST_WORD.exec(text.slice(Math.max(0, index - MAX_WORD), index))?.[1];
+
+    if (word === undefined) return false;
+
+    return isSecretAt(text, text.lastIndexOf(word, index - 1), `${word}_${name}`);
+};
+
+/** A payment card number: 13 to 19 digits, in groups or not. */
+const CARD_NUMBER = /(?:\\*["']|\\+u002[27])?\d(?:[ -]?\d){12,18}(?!\d)/y;
+
+/** `card: {number: 4111…}`: the name is neutral, the length of the value is not. */
+const isCardNumber = (name: string, text: string, start: number): boolean =>
+    name.toLowerCase() === 'number' && endOfMatch(text, start, CARD_NUMBER) !== undefined;
 
 /**
  * `isSecretName` for a name found in a text: in `\npwd=…` and `%7Bpwd%3D…` it starts with a code's end,
@@ -339,8 +406,15 @@ const cutAfter = (
 
 /** Quoted values, objects and lists under a secret's name, also in JSON inside a string. */
 const redactOpened = (text: string): string =>
-    cutAfter(text, NAMES, ({ index, 1: name = '', 2: slashes = '' }, start) =>
-        isSecretAt(text, index, name) ? endOfOpened(text, start, slashes.length) : undefined,
+    cutAfter(
+        text,
+        NAMES,
+        ({ index, 1: name = nameInBrackets(text, index), 2: slashes = '' }, start) =>
+            isSecretAt(text, index, name) ||
+            isSecretLabelAt(text, index, name) ||
+            isCardNumber(name, text, start)
+                ? endOfOpened(text, start, slashes.length)
+                : undefined,
     );
 
 /**
@@ -388,14 +462,20 @@ const isPlace = (text: string, index: number, name: string, start: number): bool
 
 /** Values without quotes under a secret's name. */
 const redactBare = (text: string): string =>
-    cutAfter(text, NAMES, ({ index, 1: name = '' }, start) =>
-        isSecretAt(text, index, name) && !isPlace(text, index, name, start)
-            ? endOfBare(text, start)
-            : undefined,
-    );
+    cutAfter(text, NAMES, ({ index, 1: name = nameInBrackets(text, index) }, start) => {
+        if (isSecretAt(text, index, name) || isCardNumber(name, text, start)) {
+            return isPlace(text, index, name, start) ? undefined : endOfBare(text, start);
+        }
+        if (!isSecretLabelAt(text, index, name)) return undefined;
+
+        const end = endOfBare(text, start);
+
+        // A label often stands before a message: `PIN code: incorrect`.
+        return end !== undefined && /\d/.test(text.slice(start, end)) ? end : undefined;
+    });
 
 const redactEncoded = (text: string): string =>
-    cutAfter(text, ENCODED_NAMES, ({ index, 1: name = '' }, start) =>
+    cutAfter(text, ENCODED_NAMES, ({ index, 1: name = nameInBrackets(text, index) }, start) =>
         isSecretAt(text, index, name) ? endOfMatch(text, start, ENCODED_VALUE) : undefined,
     );
 
@@ -410,7 +490,7 @@ const looksRandom = (word: string): boolean => {
 
 /** A word that looks like a key after a secret's name and a space; an ordinary word stays. */
 const redactSpaced = (text: string): string =>
-    cutAfter(text, SPACED_NAMES, ({ index, 1: name = '' }, start) => {
+    cutAfter(text, SPACED_NAMES, ({ index, 1: name = nameInBrackets(text, index) }, start) => {
         const end = isSecretAt(text, index, name) ? endOfMatch(text, start, KEY) : undefined;
 
         return end !== undefined && looksRandom(text.slice(start, end)) ? end : undefined;
@@ -488,6 +568,9 @@ const MAX_DEPTH = 100;
 /** Fields that name what the `value` next to them is: a cookie, a form field, a storage entry. */
 const NAMING_FIELDS = ['name', 'key', 'id', 'type'];
 
+const isPlain = (value: unknown): value is string | number =>
+    typeof value === 'string' || typeof value === 'number';
+
 const isSecretWord = (value: unknown): boolean => typeof value === 'string' && isSecretLabel(value);
 
 /**
@@ -532,7 +615,12 @@ export const redactValue = (value: unknown, isSecret = false, depth = 0): unknow
             redactMarkup(name),
             redactValue(
                 item,
-                isSecret || isSecretLabel(name) || (isNamed && name === 'value'),
+                isSecret ||
+                    // `Card number` is a name of two words here.
+                    isSecretName(name.replaceAll(' ', '_')) ||
+                    isSecretLabel(name) ||
+                    (isPlain(item) && isCardNumber(name, `${item}`, 0)) ||
+                    (isNamed && name === 'value'),
                 next,
             ),
         ]),

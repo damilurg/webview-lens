@@ -331,6 +331,108 @@ const CODES: readonly (readonly [line: string, clean: string])[] = [
     ],
 ];
 
+/** Names in square brackets, as forms and query strings nest them, and labels; then what is left. */
+const BRACKETS: readonly (readonly [line: string, clean: string])[] = [
+    // A form body: one level, several, a list, a name with a short secret one.
+    [
+        '[console.log] user[email]=a&user[password]=SYNTH1&step=2',
+        '[console.log] user[email]=a&user[password]=[redacted]&step=2',
+    ],
+    [
+        '[console.log] card[cvc]=77977&card[exp]=12',
+        '[console.log] card[cvc]=[redacted]&card[exp]=12',
+    ],
+    ['[console.log] a[b][password]=SYNTH2&n=1', '[console.log] a[b][password]=[redacted]&n=1'],
+    [
+        '[console.log] a[pin][]=77977&a[pin][1]=77977',
+        '[console.log] a[pin][]=[redacted]&a[pin][1]=[redacted]',
+    ],
+    ['[console.log] user[2fa]=77977 ok', '[console.log] user[2fa]=[redacted] ok'],
+    ['[console.log] login[auth]=SYNTH3', '[console.log] login[auth]=[redacted]'],
+    // All under a secret's name is secret, as in an object: tokens: {access: …}.
+    ['[console.log] tokens[access]=SYNTH4&n=1', '[console.log] tokens[access]=[redacted]&n=1'],
+    // A name split between the brackets.
+    [
+        '[console.log] card[number]=7797797797797977&card[holder]=Ann',
+        '[console.log] card[number]=[redacted]&card[holder]=Ann',
+    ],
+    // Percent-encoded brackets, once and twice, with and without an encoded `=`.
+    [
+        '[console.log] user%5Bemail%5D=a&user%5Bpassword%5D=SYNTH5&n=1',
+        '[console.log] user%5Bemail%5D=a&user%5Bpassword%5D=[redacted]&n=1',
+    ],
+    ['[console.log] card%5bcvc%5d=77977&n=1', '[console.log] card%5bcvc%5d=[redacted]&n=1'],
+    ['[console.log] a%5Bb%5D%5Bpin%5D=77977&n=1', '[console.log] a%5Bb%5D%5Bpin%5D=[redacted]&n=1'],
+    ['[console.log] b=user%5Bpwd%5D%3DSYNTH6 ok', '[console.log] b=user%5Bpwd%5D%3D[redacted] ok'],
+    ['[console.log] user%255Bpin%255D%253D77977', '[console.log] user%255Bpin%255D%253D[redacted]'],
+    [
+        '[console.log] %7B%22user%5Bpin%5D%22%3A%2277977%22%7D',
+        '[console.log] %7B%22user%5Bpin%5D%22%3A[redacted]',
+    ],
+    // As a page prints an object, as JSON, in JSON inside a string, in code, as PHP prints an array.
+    [
+        '[console.log] {user[password]: SYNTH7, user[name]: ann}',
+        '[console.log] {user[password]: [redacted], user[name]: ann}',
+    ],
+    [
+        '[console.log] {"user[password]":"two SYNTH8","user[name]":"ann"}',
+        '[console.log] {"user[password]":[redacted],"user[name]":"ann"}',
+    ],
+    [
+        String.raw`[console.log] {"b":"{\"card[cvc]\":\"77977\",\"n\":1}"}`,
+        String.raw`[console.log] {"b":"{\"card[cvc]\":[redacted],\"n\":1}"}`,
+    ],
+    [
+        String.raw`[console.log] {"b":"n=1\u0026user[pin]\u003d77977\u0026m[n]\u003d1"}`,
+        String.raw`[console.log] {"b":"n=1\u0026user[pin]\u003d[redacted]\u0026m[n]\u003d1"}`,
+    ],
+    [
+        '[console.error] POST /in 422 {"body":"user[password]=SYNTH9&n=1"}',
+        '[console.error] POST /in 422 {"body":"user[password]=[redacted]&n=1"}',
+    ],
+    [
+        `[console.log] form["password"] = 'two SYNTH10'`,
+        '[console.log] form["password"] = [redacted]',
+    ],
+    [
+        '[console.log] Array ( [pin] => 77977 [n] => 1 )',
+        '[console.log] Array ( [pin] => [redacted] [n] => 1 )',
+    ],
+    // A name next to its value.
+    ['[console.log] ["login[auth]","SYNTH11"]', '[console.log] ["login[auth]",[redacted]]'],
+    [
+        '[console.log] {"name":"login[auth]","value":"SYNTH12"}',
+        '[console.log] {"name":"login[auth]","value":[redacted]}',
+    ],
+    [
+        '[console.log] user[token] SYNTHa1b2c3d4e5f6 (/src/app.ts:10:5)',
+        '[console.log] user[token] [redacted] (/src/app.ts:10:5)',
+    ],
+    // A label of two words: the second one alone is no secret.
+    ['[console.log] PIN code: 77977 ok', '[console.log] PIN code: [redacted] ok'],
+    ['[console.log] Card number: 7797 7977 9779 7797', '[console.log] Card number: [redacted]'],
+    ['[console.log] your security code = 77977', '[console.log] your security code = [redacted]'],
+    [
+        '[console.log] 2FA code: 77977, SMS code: 77977',
+        '[console.log] 2FA code: [redacted], SMS code: [redacted]',
+    ],
+    [
+        String.raw`[console.log] {"t":"hi\npin code: 77977"}`,
+        String.raw`[console.log] {"t":"hi\npin code: [redacted]"}`,
+    ],
+    ['[console.log] {"Card number":"77977"}', '[console.log] {"Card number":[redacted]}'],
+    // A card number under a neutral name: its length tells.
+    [
+        '[console.log] {card: {number: 7797 7977 9779 7797, exp: 12/30}}',
+        '[console.log] {card: {number: [redacted], exp: 12/30}}',
+    ],
+    [
+        String.raw`[console.log] {"b":"{\"card\":{\"number\":\"7797797797797977\",\"exp\":1}}"}`,
+        String.raw`[console.log] {"b":"{\"card\":{\"number\":[redacted],\"exp\":1}}"}`,
+    ],
+    ['[console.log] number: 7797-7977-9779-7797, n: 1', '[console.log] number: [redacted], n: 1'],
+];
+
 /** What a page logs as one word of any length, and what made a rule start over at every character. */
 const LONG: readonly (readonly [what: string, part: string])[] = [
     ['base64', 'iVBORw0KGgo/AAAANSUhEUg+'],
@@ -378,6 +480,18 @@ const LONG: readonly (readonly [what: string, part: string])[] = [
     ['names of codes in snake case', 'pin_code_'],
     ['short names of codes and their values', 'pin:1 '],
     ['digits in groups', 'pin: 7797 7977 '],
+    ['names in brackets', 'a[b]='],
+    ['one name of many brackets', '[a]'],
+    ['closing brackets', ']='],
+    ['encoded brackets', '%5Ba%5D'],
+    ['encoded names in brackets', '%5Ba%5D%3D'],
+    ['encoded closing brackets', '%5D%3D'],
+    ['names in brackets, escaped', 'a[\\"pin\\"]:\\"'],
+    ['closing brackets and spaces', ']  '],
+    ['labels of two words', 'PIN code:'],
+    ['labels without a value', 'PIN code:)'],
+    ['labels and objects without an end', 'PIN code: {'],
+    ['numbers', 'number:7797 '],
 ];
 
 describe('redactSecrets: what reaches a coding agent', () => {
@@ -427,6 +541,10 @@ describe('redactSecrets: what reaches a coding agent', () => {
 
     it('cuts PINs, one-time codes, passphrases and card data by their names', () => {
         for (const [line, clean] of CODES) assert.equal(redactSecrets(line), clean);
+    });
+
+    it('cuts names in square brackets, labels of two words and a card number under `number`', () => {
+        for (const [line, clean] of BRACKETS) assert.equal(redactSecrets(line), clean);
     });
 
     it('JSON inside JSON is cut at any depth: a token, text with quotes, a number, headers', () => {
@@ -568,6 +686,17 @@ describe('redactSecrets: what reaches a coding agent', () => {
             '[console.log] items: 100 200 300, expand=2&company=acme&japan=1, locale {"fa":"x"}',
             '[console.log] token refreshed, session checkout-delivery-address',
             '[console.log] {"items":{"a":[1,{"b":"x"}]},"user":{"name":"anna"}} a:b:c=1',
+            // Harmless names in brackets, lists, selectors, an IPv6 host.
+            '[console.log] user[name]=ann&filter[status]=new&items[0][id]=5&card[exp]=12&q[]=1',
+            '[console.log] user%5Bname%5D=ann&items%5B0%5D%5Bid%5D=5 b=page%5Bsize%5D%3D20',
+            '[console.log] {"user[name]":"ann","page[number]":2,"shipping[code]":7}',
+            String.raw`[console.log] {"b":"sort[by]\u003dprice\u0026page[n]\u003d2"}`,
+            '[console.log] input[type=password]: 2 found, input[name=pin]: 1, [1, token]: x',
+            '[console.info] http://[::1]:5173 is ready, map[spinner] = on, [cart]: loaded',
+            // Labels: another word before `code`, or no digits after it.
+            '[console.log] status code: 500, error code: 42, order number: 1024, user id: 7',
+            '[console.log] PIN code: incorrect, card number: required, session expired, code: 440',
+            '[console.log] {number: 12, page: {number: 3}} number: 1024, phone number: +996700000000',
             String.raw`[console.log] {"b":"{\u0022page\u0022:\u0022cart\u0022}"} %7B%22page%22%3A1%7D`,
             '',
         ]) {
@@ -578,7 +707,7 @@ describe('redactSecrets: what reaches a coding agent', () => {
     it('is stable: redacting twice changes nothing more', () => {
         for (const line of [
             ...LEAKY,
-            ...[...ADDRESSES, ...NESTED, ...SHAPES, ...CODES].map(([text]) => text),
+            ...[...ADDRESSES, ...NESTED, ...SHAPES, ...CODES, ...BRACKETS].map(([text]) => text),
         ]) {
             const once = redactSecrets(line);
 
@@ -591,7 +720,7 @@ describe('redactMarkup: text and attributes of a page (read_dom)', () => {
     it('cuts all that redactSecrets cuts', () => {
         for (const line of [
             ...LEAKY,
-            ...[...ADDRESSES, ...NESTED, ...SHAPES, ...CODES].map(([text]) => text),
+            ...[...ADDRESSES, ...NESTED, ...SHAPES, ...CODES, ...BRACKETS].map(([text]) => text),
         ]) {
             assert.doesNotMatch(redactMarkup(line), /SYNTH|7797|U1lOVEg|eyJ/, line);
         }
@@ -666,6 +795,35 @@ describe('redactValue', () => {
                 form: [{ name: 'cvc', value: REDACTED }],
                 pinLength: 4,
                 spinner: 'on',
+            },
+        );
+    });
+
+    it('names in brackets, names of two words and a card number under `number` are cut', () => {
+        assert.deepEqual(
+            redactValue({
+                'user[auth]': 'SYNTH1',
+                'user[name]': 'Ann',
+                'card%5Bpin%5D': 1234,
+                'Card number': '1234',
+                'Order number': 1024,
+                'Auth error': 'none',
+                card: { number: 7797797797797977, exp: '12/30' },
+                cards: [{ number: '7797 7977 9779 7797' }],
+                page: { number: 3 },
+                body: 'user[password]=SYNTH2&n=1',
+            }),
+            {
+                'user[auth]': REDACTED,
+                'user[name]': 'Ann',
+                'card%5Bpin%5D': REDACTED,
+                'Card number': REDACTED,
+                'Order number': 1024,
+                'Auth error': 'none',
+                card: { number: REDACTED, exp: '12/30' },
+                cards: [{ number: REDACTED }],
+                page: { number: 3 },
+                body: `user[password]=${REDACTED}&n=1`,
             },
         );
     });
@@ -887,6 +1045,18 @@ describe('isSecretName', () => {
                 '',
             ],
         ]) {
+            assert.equal(isSecretName(name), false, name);
+        }
+    });
+
+    it('reads a name in brackets part by part and as a whole, brackets encoded or not', () => {
+        for (const name of [
+            ...['user[password]', 'a[b][pin]', 'login[auth]', '[sid]', 'tokens[0]', 'pin[]'],
+            ...['card[number]', 'sms[code]', 'user%5Bauth%5D', 'a%255Bpin%255D', 'user["pin"]'],
+        ]) {
+            assert.equal(isSecretName(name), true, name);
+        }
+        for (const name of ['user[name]', 'items[0][id]', 'page[number]', 'a%5Bb%5D', '[]', '[']) {
             assert.equal(isSecretName(name), false, name);
         }
     });

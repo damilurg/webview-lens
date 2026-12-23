@@ -619,7 +619,7 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
                 yes('x !=a=1=2;b=3', { count: 1 }),
             ],
         },
-    [String.raw`node/redact.ts /([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)(?:(\\*)(?:["']|(?<=\\)u002[27]))?\s*(?:[:=]>?|\\+u003[ad])\s*/gi`]:
+    [String.raw`node/redact.ts /(?:([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)|\]|%(?:25)*5d)(?:(\\*)(?:["']|(?<=\\)u002[27]))?\s*(?:[:=]>?|\\+u003[ad])\s*/gi`]:
         {
             purpose: 'a name up to its value, also in JSON inside a string (read_logs, read_dom)',
             positive: [
@@ -627,9 +627,11 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
                 yes('{"otp":123}', { count: 1 }),
                 yes(String.raw`{\"otp\" : 123}`, { count: 1 }),
                 yes('user: token=x', { count: 2 }),
+                yes('a[b]=1&a%5Bb%5D=1&a%255Bb%255D=1', { count: 3 }),
+                yes('{"a[b]":1}', { count: 1 }),
                 yes(String.raw`\u0022token\u0022:\u0022x`, { count: 1 }),
             ],
-            negative: [no('just words'), no('1=2'), no('"token","abc"'), no('')],
+            negative: [no('just words'), no('1=2'), no('"token","abc"'), no('[a] b'), no('')],
             edge: [
                 yes('A=1', { count: 1 }),
                 no('!a!=1'),
@@ -677,15 +679,16 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
                 yes('type : a , value : 1', { count: 1 }),
             ],
         },
-    [String.raw`node/redact.ts /([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)(?:(?:%(?:25)*5c){0,31}%(?:25)*2[27](?:%(?:25)*20|\+)*(?:%(?:25)*3[ad]|[:=])|%(?:25)*3[ad])/gi`]:
+    [String.raw`node/redact.ts /(?:([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)|\]|%(?:25)*5d)(?:(?:%(?:25)*5c){0,31}%(?:25)*2[27](?:%(?:25)*20|\+)*(?:%(?:25)*3[ad]|[:=])|%(?:25)*3[ad])/gi`]:
         {
             purpose: 'a percent-encoded name up to its value (read_logs, read_dom)',
             positive: [
                 yes('%22token%22%3A%22x%22', { count: 1 }),
                 yes('token%3Dx sid%253Dx', { count: 2 }),
                 yes('%5C%22a%5C%22%3A1', { count: 1 }),
+                yes('a%5Bb%5D%3D1 a[b]%3D1 a%5Bb%5D%22%3A1', { count: 3 }),
             ],
-            negative: [no('%22token%22'), no('token=x'), no('')],
+            negative: [no('%22token%22'), no('token=x'), no('a%5Bb%5D=x'), no('')],
             edge: [
                 yes('%22a%22:1', { count: 1 }),
                 yes('A%22+%3a+1', { count: 1 }),
@@ -694,9 +697,13 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
                 no('%22a%22%2C1'),
             ],
         },
-    [String.raw`node/redact.ts /([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)\s+/gi`]: {
+    [String.raw`node/redact.ts /(?:([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)|\]|%(?:25)*5d)\s+/gi`]: {
         purpose: 'a word up to the next one: console.log("token", token) (read_logs, read_dom)',
-        positive: [yes('token x', { count: 1 }), yes('the token\tx', { count: 2 })],
+        positive: [
+            yes('token x', { count: 1 }),
+            yes('the token\tx', { count: 2 }),
+            yes('a[1] x%5D x', { count: 2 }),
+        ],
         negative: [no('token'), no('1 2'), no('')],
         edge: [
             yes('Token X', { count: 1 }),
@@ -852,6 +859,79 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
         positive: [yes('card-pin'), yes('cardPin'), yes('PINCode'), yes('cvv2')],
         negative: [no('spinner'), no('PIN'), no('Pin'), no('')],
         edge: [yes('_'), yes('код'), no('Pi')],
+    },
+    [String.raw`node/redact.ts /(?:[[\]"'\\]|%(?:25)*5[bcd])+/i`]: {
+        purpose: 'between the parts of a name in brackets (read_logs, read_dom, run_js)',
+        positive: [yes('user[pin]'), yes('a%5Bb'), yes('a%255D'), yes(String.raw`a\"b`)],
+        negative: [no('user.pin'), no('a%3Db'), no('')],
+        edge: [yes('%5b'), no('%5A'), no('5B'), no('a(b)')],
+    },
+    [String.raw`node/redact.ts /$(?<=([\w$.%[\]"'\\-]+))/`]: {
+        purpose: 'a name in brackets that a text ends with, read back from its last bracket',
+        positive: [
+            yes('n=1&user[pin', { groups: ['user[pin'] }),
+            yes('{"a[b][c-d', { groups: ['"a[b][c-d'] }),
+            yes('a%5Bb', { groups: ['a%5Bb'] }),
+        ],
+        negative: [no('a[b '), no('a[b]='), no('')],
+        edge: [yes('a b', { groups: ['b'] }), yes('ü]', { groups: [']'] }), no('a[b\n')],
+    },
+    [String.raw`node/redact.ts /\\+u00(?:26|3[ad])|%(?:25)*(?:26|3[ad])/i`]: {
+        purpose: 'between two pairs, when `&`, `=` and `:` are encoded',
+        positive: [yes(String.raw`a\u0026b`), yes('a%3Db'), yes('a%2526b')],
+        negative: [no('a&b=c'), no('a%5Bb'), no('')],
+        edge: [
+            no('u0026'),
+            no(String.raw`\u0030`),
+            yes(String.raw`\\u003D`),
+            yes('%3a'),
+            no('%27'),
+        ],
+    },
+    [String.raw`node/redact.ts /\[|%(?:25)*5b/i`]: {
+        purpose: 'the opening bracket of a name in brackets',
+        positive: [yes('a[b'), yes('a%5Bb'), yes('a%25255Bb')],
+        negative: [no('a]'), no('a%5D'), no('')],
+        edge: [yes('%5b'), no('5B')],
+    },
+    [String.raw`node/redact.ts /$(?<=(?<![\w-])([\w-]{2,32}) {1,3})/`]: {
+        purpose: 'the word before a name, `PIN` in `PIN code: 1234`',
+        positive: [
+            yes('the PIN ', { groups: ['PIN'] }),
+            yes('one-time  ', { groups: ['one-time'] }),
+        ],
+        negative: [no('PIN'), no('PIN, '), no('')],
+        edge: [
+            no('a '),
+            no('PIN\n'),
+            no('PIN    '),
+            no(`${'a'.repeat(33)} `),
+            yes('"2FA ', { groups: ['2FA'] }),
+        ],
+    },
+    [String.raw`node/redact.ts /(?:\\*["']|\\+u002[27])?\d(?:[ -]?\d){12,18}(?!\d)/y`]: {
+        purpose: 'a payment card number under `number` (read_logs, read_dom, run_js)',
+        positive: [
+            yes('7797797797797977'),
+            yes('"7797 7977 9779 7797"'),
+            yes('7797-7977-9779-7797,'),
+            yes(String.raw`\"7797797797797"`),
+            yes(String.raw`\u00227797797797797`),
+        ],
+        negative: [no('1024'), no('+996700000000'), no('')],
+        edge: [
+            no('779779779779'),
+            no('7'.repeat(20)),
+            yes('7'.repeat(19)),
+            no('x7797797797797'),
+            no('7797  7977 9779 7797'),
+        ],
+    },
+    [String.raw`node/redact.ts /\d/`]: {
+        purpose: 'a digit: a code after a label, not a message (read_logs, read_dom)',
+        positive: [yes('1234'), yes('a1')],
+        negative: [no('incorrect'), no('')],
+        edge: [no('٣')],
     },
     [String.raw`node/redact.ts /\d{3,6}(?: \d{3,6}\b)+/y`]: {
         purpose: 'a card number or a code written in groups of digits (read_logs, read_dom)',
