@@ -19,6 +19,7 @@ src/
     devtools-link.ts     fixed DevTools address (Android); devtools-frontend.ts serves the UI
     vitals-lab.ts        lab Web Vitals; telemetry.ts page logs; logger.ts the library's own log
     mcp.ts redact.ts     MCP protocol for coding agents; secrets cut from what reaches them
+    dom-snapshot.ts      read_dom: the page side lists nodes, this side cuts secrets and prints
     drivers/             DeviceDriver strategy: android.ts, ios/ (usbmux, iwdp, webkit-targets,
                          wip-cdp-bridge, devtools-bridge, mitm-proxy, certs), registry.ts
   rum/                   index.ts browser RUM client, context.ts its pure part, server.ts +

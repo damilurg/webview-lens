@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { isSecretName, REDACTED, redactSecrets, withoutSecrets } from '../src/node/redact.ts';
+import {
+    isSecretLabel,
+    isSecretName,
+    REDACTED,
+    redactMarkup,
+    redactSecrets,
+    withoutSecrets,
+} from '../src/node/redact.ts';
 
 // Synthetic secrets: each carries SYNTH so a leak is easy to spot. None of them is real.
 const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJTWU5USDExIn0.c2lnU1lOVEgxMQ';
@@ -81,6 +88,53 @@ describe('redactSecrets: what reaches a coding agent', () => {
             const once = redactSecrets(line);
 
             assert.equal(redactSecrets(once), once);
+        }
+    });
+});
+
+describe('redactMarkup: text and attributes of a page (read_dom)', () => {
+    it('cuts all that redactSecrets cuts', () => {
+        for (const line of LEAKY) {
+            assert.doesNotMatch(redactMarkup(line), /SYNTH|U1lOVEg|eyJ/, line);
+        }
+    });
+
+    it('also cuts queries of relative addresses and values that look like keys, without a name', () => {
+        assert.equal(redactMarkup('open /in?ticket=SYNTH now'), `open /in?${REDACTED} now`);
+        assert.equal(redactMarkup('/in#code=SYNTH'), `/in#${REDACTED}`);
+        for (const key of [
+            'sk_live_SYNTH51Hx9aB2cD3eF4g',
+            '9f86d081884c7d659a2feaa0c55ad015',
+            '3f2504e0-4f89-41d3-9a0c-0305e82c3301',
+            'U1lOVEg/YWJj+GVmZ2hpamtsbW5vcHFyc3R1dnd4eXo9MTIzNA==',
+            '/9j/4AAQSkZJRgABAQEASABIAAD+2wBDAAMCAgICAgM=',
+        ]) {
+            assert.equal(redactMarkup(`key ${key}.`), `key ${REDACTED}.`);
+        }
+    });
+
+    it('ordinary text, ids and paths stay as they are', () => {
+        for (const text of [
+            'Your order 1024 is ready, pay by 18:30?',
+            'checkout-delivery-address-form',
+            'internationalization',
+            '/static/images/catalog/summer/shoes.png',
+            '/static/images/2026/12/catalog/Summer/shoes.png',
+            'width=device-width, initial-scale=1',
+            '+996 700 000 000',
+        ]) {
+            assert.equal(redactMarkup(text), text);
+        }
+    });
+});
+
+describe('isSecretLabel', () => {
+    it('finds a short secret name as a part of a name in markup, not inside a word', () => {
+        for (const name of ['data-otp', 'app-auth', 'user_pwd', 'data-csrf', 'token']) {
+            assert.equal(isSecretLabel(name), true, name);
+        }
+        for (const name of ['data-author', 'sidebar', 'data-inside', 'compass-rose', 'title']) {
+            assert.equal(isSecretLabel(name), false, name);
         }
     });
 });

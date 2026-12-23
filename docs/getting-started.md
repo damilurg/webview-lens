@@ -141,13 +141,22 @@ Flags override it. Every key is optional and validated on start.
 }
 ```
 
-Three read-only tools: `doctor` says what blocks the connection, `list_pages` lists the app's WebView
+Four read-only tools: `doctor` says what blocks the connection, `list_pages` lists the app's WebView
 pages (addresses without the query string), `read_logs` gives the console, uncaught exceptions and
 failed requests of the page on screen. Its first call returns what the console still holds, each next
 call what came since the previous one. Tokens, cookies, `Authorization` values and address queries
-are replaced by `[redacted]` before they reach the agent. On iOS a page takes one inspector at a time:
-while `read_logs` reads it, Safari Web Inspector cannot attach. `--serial`, `--app` and `--match` work
-as in the other commands.
+are replaced by `[redacted]` before they reach the agent.
+
+`read_dom` gives the elements of the page on screen as indented HTML: attributes, visible text and open
+shadow roots. On a long page the agent asks for one part with a CSS `selector`. Form values, text in
+`contenteditable` editors, inline scripts and event handlers never reach the agent (an empty field reads
+`value=""`), nor do comments and the content of an `<iframe>`; values that look like keys are cut too.
+The rest of the text on the screen is sent as it is: names, balances and one-time codes included, and a
+short code or key with no name next to it cannot be told from a word. Use test accounts.
+
+On iOS a page takes one inspector at a time: once `read_logs` or `read_dom` has read it, Safari Web
+Inspector cannot attach until the agent stops the server. `--serial`, `--app` and `--match` work as in
+the other commands. `read_logs` and `read_dom` are covered by tests only, not yet checked on a phone.
 
 Next: [Recipes](recipes.md) for keyboards, safe areas, signing the WebView in, the native bridge and
 scripting webview-lens from your own code.

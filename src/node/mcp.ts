@@ -34,8 +34,10 @@ const CACHE = { ttlMs: 3_600_000, cacheScope: 'private' } as const;
 export interface McpTool {
     name: string;
     description: string;
+    /** Arguments it takes, all optional. They arrive as sent: `run` decodes them. */
+    input?: Readonly<Record<string, { type: 'string'; description: string }>>;
     /** Runs the tool. The value is sent as JSON; a thrown error is shown to the agent as text. */
-    run(): Promise<object>;
+    run(args: Readonly<Record<string, unknown>>): Promise<object>;
 }
 
 export interface McpServerOptions {
@@ -85,14 +87,18 @@ export const createMcpHandler = ({
         tools: tools.map((tool) => ({
             name: tool.name,
             description: tool.description,
-            inputSchema: { type: 'object', additionalProperties: false },
+            inputSchema: {
+                type: 'object',
+                ...(tool.input ? { properties: tool.input } : {}),
+                additionalProperties: false,
+            },
             annotations: { readOnlyHint: true },
         })),
     });
 
-    const callTool = async (tool: McpTool): Promise<Reply> => {
+    const callTool = async (tool: McpTool, args: Record<string, unknown>): Promise<Reply> => {
         try {
-            const value = await tool.run();
+            const value = await tool.run(args);
 
             return {
                 content: [{ type: 'text', text: JSON.stringify(value, null, 2) }],
@@ -189,7 +195,7 @@ export const createMcpHandler = ({
                 return failure(id, MCP_ERRORS.invalidParams, `Unknown tool: ${str(params?.name)}`);
             }
 
-            return success(id, await callTool(tool), isCurrent);
+            return success(id, await callTool(tool, rec(params?.arguments) ?? {}), isCurrent);
         }
 
         return failure(id, MCP_ERRORS.methodNotFound, `Method not found: ${method}`);

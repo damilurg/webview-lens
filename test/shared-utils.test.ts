@@ -11,9 +11,14 @@ import {
     listDirs,
     readPackageJson,
 } from '../src/node/fs-utils.ts';
-import { errorMessage, isRecord, sleep, waitWithTimeout } from '../src/shared/utils.ts';
+import { clip, errorMessage, isRecord, sleep, waitWithTimeout } from '../src/shared/utils.ts';
 
 describe('shared/utils (Edge-safe runtime helpers)', () => {
+    it('clip keeps a short text and says how much of a long one is gone', () => {
+        assert.equal(clip('abc', 3), 'abc');
+        assert.equal(clip('abcdef', 2), 'ab… (4 more characters)');
+    });
+
     it('isRecord matches plain objects and rejects null, primitives and arrays', () => {
         assert.equal(isRecord({ a: 1 }), true);
         assert.equal(isRecord({}), true);

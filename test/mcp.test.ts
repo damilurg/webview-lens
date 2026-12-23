@@ -3,7 +3,14 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { createLogReader, type LogSource, pagesOf } from '../src/cli/commands/mcp.ts';
+import {
+    createDomReader,
+    createLogReader,
+    createPageHolder,
+    type LogSource,
+    type PageSource,
+    pagesOf,
+} from '../src/cli/commands/mcp.ts';
 import { createMcpHandler, MCP_VERSION } from '../src/node/mcp.ts';
 import { isRecord } from '../src/shared/utils.ts';
 
@@ -25,6 +32,12 @@ const server = () =>
         instructions: 'Use it',
         tools: [
             { name: 'good', description: 'Works', run: async () => ({ value: 42 }) },
+            {
+                name: 'echo',
+                description: 'Repeats',
+                input: { word: { type: 'string', description: 'What to repeat' } },
+                run: async (args) => ({ args }),
+            },
             {
                 name: 'bad',
                 description: 'Fails',
@@ -77,7 +90,7 @@ describe('MCP 2026-07-28 (no handshake)', () => {
         assert.ok(Array.isArray(result.tools));
         assert.deepEqual(
             result.tools.map((tool: { name: string }) => tool.name),
-            ['good', 'bad'],
+            ['good', 'echo', 'bad'],
         );
     });
 
@@ -144,6 +157,22 @@ describe('MCP with the initialize handshake', () => {
 });
 
 describe('MCP tools and malformed input', () => {
+    it('a tool with input lists it in its schema and gets the arguments; none is an empty object', async () => {
+        const { tools } = await ask(server(), 'tools/list');
+        const call = async (params: Record<string, unknown>) =>
+            (await ask(server(), 'tools/call', { name: 'echo', ...params })).structuredContent;
+
+        assert.ok(Array.isArray(tools));
+        assert.deepEqual(tools[0].inputSchema, { type: 'object', additionalProperties: false });
+        assert.deepEqual(tools[1].inputSchema, {
+            type: 'object',
+            properties: { word: { type: 'string', description: 'What to repeat' } },
+            additionalProperties: false,
+        });
+        assert.deepEqual(await call({ arguments: { word: 'hi' } }), { args: { word: 'hi' } });
+        assert.deepEqual(await call({}), { args: {} });
+    });
+
     it('a tool that throws is a result the agent can read, not a protocol error', async () => {
         const result = await ask(server(), 'tools/call', { name: 'bad' });
 
@@ -297,6 +326,134 @@ describe('read_logs', () => {
     });
 });
 
+/** A page whose script answers are `answers`, one per call (the last one repeats). */
+const domPage = (answers: readonly unknown[], url = 'https://a.test/') => {
+    const { source, close } = fakePage(url);
+    const scripts: string[] = [];
+    const page: PageSource = {
+        ...source,
+        evaluate: async (script) => {
+            scripts.push(script);
+
+            const answer = answers[Math.min(scripts.length, answers.length) - 1];
+
+            // A hidden WebView on iOS never answers.
+            return answer === 'never' ? new Promise(() => undefined) : answer;
+        },
+    };
+
+    return { page, close, scripts };
+};
+
+const answer = (extra: Record<string, unknown> = {}) =>
+    JSON.stringify({
+        url: 'https://stand.example.test/pay?session=SYNTH1#code=SYNTH1',
+        visible: true,
+        matches: 1,
+        total: 2,
+        nodes: [
+            { depth: 0, tag: 'form', attributes: [['data-token', 'SYNTH2']] },
+            { depth: 1, tag: 'input', attributes: [['value', 'SYNTH3']] },
+        ],
+        ...extra,
+    });
+
+const domReader = (...opened: (PageSource | string)[]) => {
+    const pages = createPageHolder(async () => opened.shift() ?? 'no page');
+
+    return { pages, read: createDomReader({ pages, timeoutMs: 20 }) };
+};
+
+describe('read_dom', () => {
+    it('sends the elements without a value, token or address query', async () => {
+        const result = await domReader(domPage([answer()]).page).read({});
+
+        assert.doesNotMatch(JSON.stringify(result), /SYNTH/);
+        assert.deepEqual(result, {
+            page: 'https://stand.example.test/pay',
+            html: '<form data-token="[redacted]">\n  <input value="[redacted]">',
+        });
+    });
+
+    it('says how much of the page is missing, and how many elements match', async () => {
+        const result = await domReader(domPage([answer({ total: 9, matches: 3 })]).page).read({
+            selector: 'form',
+        });
+
+        assert.equal(result.matches, 3);
+        assert.equal(result.omitted, 7);
+    });
+
+    it('passes the selector to the page; a match by attribute value is refused before it', async () => {
+        const { page, scripts } = domPage([answer()]);
+        const { read } = domReader(page);
+
+        await read({ selector: ' #pay ' });
+        assert.ok(scripts[0]?.includes('"#pay"'));
+        await assert.rejects(read({ selector: 'input[value^="a"]' }), /attribute value/);
+        await assert.rejects(read({ selector: 5 }), /selector/);
+        assert.equal(scripts.length, 1);
+    });
+
+    it('no page, no match, a wrong selector, a strange answer: a problem, not an empty page', async () => {
+        assert.deepEqual(await domReader('screen locked').read({}), {
+            page: null,
+            html: '',
+            problem: 'screen locked',
+        });
+
+        const none = domPage([answer({ matches: 0, total: 0, nodes: [] })]).page;
+        const wrong = domPage([JSON.stringify({ error: 'not a valid selector' })]).page;
+
+        assert.match((await domReader(none).read({ selector: '#x' })).problem ?? '', /No element/);
+        assert.match(
+            (await domReader(wrong).read({ selector: '#x' })).problem ?? '',
+            /not a valid/,
+        );
+        assert.match((await domReader(domPage([5]).page).read({})).problem ?? '', /did not answer/);
+    });
+
+    it('a page left behind another screen, or silent, is swapped for the one on screen', async () => {
+        for (const stale of [answer({ visible: false }), 'never']) {
+            const first = domPage([answer(), stale]);
+            const second = domPage([answer({ url: 'https://a.test/two' })]);
+            const { read } = domReader(first.page, second.page);
+
+            await read({});
+            assert.equal((await read({})).page, 'https://a.test/two');
+        }
+    });
+
+    it('a hidden page is still read when it is the only one, and marked', async () => {
+        const result = await domReader(domPage([answer({ visible: false })]).page).read({});
+
+        assert.equal(result.hidden, true);
+        assert.match(result.html, /<form/);
+    });
+
+    it('shares one connection with read_logs: on iOS a page takes one inspector at a time', async () => {
+        let opened = 0;
+        const { page, close } = domPage([answer()]);
+        const pages = createPageHolder(async () => {
+            opened += 1;
+
+            return page;
+        });
+        const readDom = createDomReader({ pages, timeoutMs: 20 });
+        const readLogs = createLogReader({ open: pages.open, settleMs: 0 });
+
+        await readLogs();
+        await readDom({});
+        await readDom({});
+        assert.equal(opened, 1);
+
+        close();
+        await Promise.resolve();
+        await readDom({});
+        assert.equal(opened, 2);
+    });
+});
+
 describe('webview-lens mcp as a process', () => {
     it('stdout is protocol messages only, and it exits when stdin closes', () => {
         const request = (id: number, method: string, params = {}) =>
@@ -315,6 +472,7 @@ describe('webview-lens mcp as a process', () => {
                     '',
                     request(2, 'tools/call', { name: 'list_pages' }),
                     request(3, 'tools/call', { name: 'read_logs' }),
+                    request(4, 'tools/call', { name: 'read_dom', arguments: { selector: 'p' } }),
                     '',
                 ].join('\n'),
             },
@@ -325,14 +483,15 @@ describe('webview-lens mcp as a process', () => {
             .map((line) => JSON.parse(line));
 
         assert.equal(status, 0);
-        assert.equal(replies.length, 4);
+        assert.equal(replies.length, 5);
         assert.deepEqual(
             replies[0].result.tools.map((tool: { name: string }) => tool.name),
-            ['doctor', 'list_pages', 'read_logs'],
+            ['doctor', 'list_pages', 'read_logs', 'read_dom'],
         );
         assert.equal(replies[1].error.code, -32700);
         assert.match(replies[2].result.structuredContent.problem, /adb not found/);
         assert.match(replies[3].result.structuredContent.problem, /adb not found/);
         assert.deepEqual(replies[3].result.structuredContent.entries, []);
+        assert.match(replies[4].result.structuredContent.problem, /adb not found/);
     });
 });

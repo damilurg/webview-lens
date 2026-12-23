@@ -1,5 +1,5 @@
 // Secrets out of text that leaves the process for a coding agent (`webview-lens mcp`): page logs,
-// exceptions and failed requests carry tokens, cookies and sign-in links. Pure: a string in, a string
+// exceptions, failed requests and the DOM carry tokens, cookies and sign-in links. Pure: a string in, a string
 // out. It errs on the side of cutting too much; an agent needs where and what failed, not the value.
 
 export const REDACTED = '[redacted]';
@@ -81,3 +81,47 @@ export const redactSecrets = (text: string): string =>
         .replace(PAIRS, (match, quote: string, name: string, separator: string) =>
             isSecretName(name) ? `${quote}${name}${quote}${separator}${REDACTED}` : match,
         );
+
+/**
+ * `isSecretName` for names in markup, where a short secret name is often one part of a longer one:
+ * `data-otp`, `app-auth`, `user_pwd`.
+ */
+export const isSecretLabel = (name: string): boolean =>
+    isSecretName(name) ||
+    name
+        .split('-')
+        .flatMap((part) => part.split('_'))
+        .some(isSecretName);
+
+/** A query or fragment with a value, in an address that need not be absolute: `/in?ticket=…`. */
+const QUERIES = /[?#][^\s"'<>)=?#]+=[^\s"'<>)]*/g;
+
+/** Standard base64; not after a `/`, `.` or `:`, where it would be a part of an address. */
+const BASE64 = /(?<![\w.:/+-])[\w+/]{32,}={0,2}/g;
+
+/** A word long enough for a key, a session id or a UUID. */
+const LONG_WORDS = /[\w-]{20,}/g;
+
+/** Letters with digits, in mixed case or with several digits: made by a machine, not a word. */
+const looksRandom = (word: string): boolean => {
+    const digits = [...word].filter((char) => char >= '0' && char <= '9').length;
+    const hasLower = word !== word.toUpperCase();
+    const hasUpper = word !== word.toLowerCase();
+
+    return digits > 0 && (hasLower || hasUpper) && ((hasLower && hasUpper) || digits >= 4);
+};
+
+const redactRandom = (word: string): string => (looksRandom(word) ? REDACTED : word);
+
+/** A path from the root (`/static/2026/…`) is made of the same characters as base64. */
+const redactBase64 = (word: string): string =>
+    word.startsWith('/') && !word.includes('+') && !word.endsWith('=') ? word : redactRandom(word);
+
+/**
+ * `redactSecrets` for text and attributes of a page. A log line names what it prints; markup often
+ * does not (`data-key="sk_live_…"`, a reset link), so values that look like keys are cut as well.
+ */
+export const redactMarkup = (text: string): string =>
+    redactSecrets(text.replace(QUERIES, (query) => `${query.slice(0, 1)}${REDACTED}`))
+        .replace(BASE64, redactBase64)
+        .replace(LONG_WORDS, redactRandom);

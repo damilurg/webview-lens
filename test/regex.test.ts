@@ -577,6 +577,44 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
                 yes("'sid' = 'x'", { count: 1 }),
             ],
         },
+    [String.raw`node/redact.ts /[?#][^\s"'<>)=?#]+=[^\s"'<>)]*/g`]: {
+        purpose: 'the query or fragment of an address that may be relative (read_dom)',
+        positive: [
+            yes('/in?ticket=x', { count: 1 }),
+            yes('/a?b=1 /c#d=2', { count: 2 }),
+            yes('0; url=/in?t=x', { count: 1 }),
+        ],
+        negative: [no('/in?ticket'), no('#section'), no('a=b'), no('')],
+        edge: [
+            no('ready? a=b'),
+            no('?=x'),
+            yes('?a=', { count: 1 }),
+            yes('??a=1#b=2', { count: 1 }),
+        ],
+    },
+    [String.raw`node/redact.ts /(?<![\w.:/+-])[\w+/]{32,}={0,2}/g`]: {
+        purpose: 'standard base64 in a text or an attribute, not the path of an address (read_dom)',
+        positive: [
+            yes(`${'aB3/'.repeat(8)}==`, { count: 1 }),
+            yes(`${'a'.repeat(32)} ${'b+'.repeat(16)}`, { count: 2 }),
+        ],
+        negative: [no('a'.repeat(31)), no(`a.test/${'static/a'.repeat(5)}`), no('')],
+        edge: [
+            no(`https://${'a'.repeat(40)}`),
+            no(`.${'a'.repeat(40)}`),
+            no(`-+${'a'.repeat(40)}`),
+            no(`${'a'.repeat(20)} ${'a'.repeat(20)}`),
+        ],
+    },
+    [String.raw`node/redact.ts /[\w-]{20,}/g`]: {
+        purpose: 'a word long enough for a key, a session id or a UUID (read_dom)',
+        positive: [
+            yes('a'.repeat(20), { count: 1 }),
+            yes('3f2504e0-4f89-41d3-9a0c-0305e82c3301', { count: 1 }),
+        ],
+        negative: [no('a'.repeat(19)), no('a short text of many words'), no('')],
+        edge: [no(`${'a'.repeat(10)}.${'a'.repeat(10)}`), yes('_'.repeat(20), { count: 1 })],
+    },
 };
 
 const collectFiles = (dir: string): string[] =>
