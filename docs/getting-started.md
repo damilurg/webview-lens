@@ -61,6 +61,29 @@ npx webview-lens vitals / /catalog --runs 3 --budget lcp=2500
 `dev` keeps the WebView on the stand's HTTPS origin and answers its requests from your dev server:
 the page shows your local code, with the stand's cookies and the real native bridge.
 
+### Without a cable (Android 11+)
+
+The phone and the computer must be on the same Wi-Fi. Pair a phone once:
+
+1. On the phone: **Settings → Developer options → Wireless debugging** on, tap it, then **Pair device with
+   pairing code**. Leave the dialog with the address and the code open.
+2. On the computer:
+
+```bash
+npx webview-lens pair android                       # finds the phone, asks for the code
+npx webview-lens pair android 192.168.1.86:37099    # the address from the dialog, when it is not found
+```
+
+You should see `✓ Connected over Wi-Fi: <model>`. The other commands then work as over a cable. The code is typed
+when asked and is not shown; as an argument it is refused, because it would stay in the shell history. It is not
+written to `--log-file` either. Needs platform-tools 30 or newer.
+
+`npx webview-lens devices` lists every phone the computer sees, Android and iPhone, by cable or Wi-Fi, with what to
+do about one that cannot be used, and the id for `--serial`. A phone on a cable and on Wi-Fi at once counts as two:
+unplug the cable or pass `--serial`. When something fails: [Wi-Fi pairing](troubleshooting.md#pair-android-does-not-connect-over-wi-fi).
+
+Covered by tests with a stand-in for adb; not yet checked on a phone.
+
 ## 4. iOS (macOS and Windows)
 
 1. Computer: `ios_webkit_debug_proxy` (`brew install ios-webkit-debug-proxy`, or Scoop on Windows) and, on
@@ -119,8 +142,8 @@ Flags override it. Every key is optional and validated on start.
 ## 7. When something does not work
 
 1. `npx webview-lens doctor` (add `--platform ios` for iOS): the first ✗ line is the problem.
-   For scripts and coding agents: `doctor --json` and `vitals --json` print one JSON document on stdout
-   (progress goes to stderr); `ok` says whether every check or budget passed. `doctor` exits with 0 even
+   For scripts and coding agents: `doctor --json`, `vitals --json` and `devices --json` print one JSON document on
+   stdout (progress goes to stderr); `ok` says whether every check or budget passed, or a phone can be used. `doctor` exits with 0 even
    when a check fails, so read `ok`. Page addresses come without the query string.
 2. Add `--verbose` to any command: every adb call, port forward, socket and proxy decision on stderr.
    `--log-file run.jsonl` keeps it as a file for a bug report.

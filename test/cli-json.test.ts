@@ -105,7 +105,10 @@ describe('--json', () => {
     });
 
     it('other commands refuse --json', () => {
-        assert.throws(() => contextOf(['dev', '--json']), /--json works with: doctor, vitals/);
+        assert.throws(
+            () => contextOf(['dev', '--json']),
+            /--json works with: doctor, vitals, devices/,
+        );
     });
 });
 

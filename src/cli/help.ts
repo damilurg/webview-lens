@@ -4,6 +4,8 @@ export const HELP = `webview-lens: inspect, override and measure the page inside
 
 Usage
   webview-lens init [options]              create a starter webview-lens.config.json for this project
+  webview-lens devices [options]           phones this computer sees, over a cable or Wi-Fi
+  webview-lens pair android [ip:port]      connect an Android 11+ phone over Wi-Fi by its pairing code
   webview-lens dev [local-url] [options]   serve the WebView's origin from your local server
   webview-lens devtools [options]          DevTools of the WebView page at a fixed localhost URL
   webview-lens vitals [paths…] [options]   lab Web Vitals from the phone, Markdown report
@@ -20,10 +22,14 @@ Common options
   --app <package>   pin WebView discovery to a specific Android package name
   --match <text>    attach to the page whose URL contains text (default: any https page)
   --logs            stream console logs, uncaught exceptions and 4xx/5xx network errors to terminal
-  --json            doctor, vitals: the result as one JSON document on stdout, progress on stderr
+  --json            doctor, vitals, devices: the result as one JSON document on stdout, progress on stderr
   --verbose         what webview-lens itself does (adb, forwards, sockets, proxy), on stderr (env WEBVIEW_LENS_DEBUG=1)
   --log-file <f>    the same as JSON Lines appended to a file, for bug reports (env WEBVIEW_LENS_LOG_FILE)
   -v, --version     the installed version
+
+pair android
+  ip:port           address from the pairing dialog (default: found on the network). The code is
+                    asked for and not shown; it is never an argument. Pair a phone once
 
 dev
   local-url               local server (http://localhost:3000, env LOCAL_URL)
@@ -65,5 +71,5 @@ mcp
                     The code acts as the signed-in user and can read cookies and storage: use a
                     test account
 
-The phone: USB debugging on, the app's WebView debuggable (WebView.setWebContentsDebuggingEnabled).
+The phone: USB debugging on (or Wireless debugging and pair android), the app's WebView debuggable (WebView.setWebContentsDebuggingEnabled).
 adb is found in ADB, ANDROID_HOME, ANDROID_SDK_ROOT, the Android SDK, PATH and Downloads.`;

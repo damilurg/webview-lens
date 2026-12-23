@@ -57,11 +57,11 @@ your own tooling as JSON lines, see [Recipes](recipes.md#page-logs-as-json-lines
 
 What goes over the cable and what over Wi-Fi:
 
-| What                                                                                    | Android                                                                           | iPhone                                                                                      |
-| --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `devtools`, `--logs`, `vitals`, `keyboard`, `doctor`                                    | USB (`adb`)                                                                       | USB (`usbmuxd`)                                                                             |
-| `dev`: the page from your local server                                                  | USB: the requests are answered over CDP, the phone needs no route to the computer | **Wi-Fi**: the iPhone sends its traffic to the proxy on the computer (`<computer-ip>:8888`) |
-| A server on the computer that the app opens by its address (`https://192.168.x.x:8443`) | Wi-Fi (or `adb reverse` and `localhost`)                                          | Wi-Fi                                                                                       |
+| What                                                                                    | Android                                                                                | iPhone                                                                                      |
+| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `devtools`, `--logs`, `vitals`, `keyboard`, `doctor`                                    | USB, or Wi-Fi after `pair android` (`adb`)                                             | USB (`usbmuxd`)                                                                             |
+| `dev`: the page from your local server                                                  | The same: the requests are answered over CDP, the phone needs no route to the computer | **Wi-Fi**: the iPhone sends its traffic to the proxy on the computer (`<computer-ip>:8888`) |
+| A server on the computer that the app opens by its address (`https://192.168.x.x:8443`) | Wi-Fi (or `adb reverse` and `localhost`)                                               | Wi-Fi                                                                                       |
 
 So for iOS `dev`, and for any app that opens your computer by its IP, the phone and the computer must
 be on the same network, and that network must let devices reach each other. When they cannot, the
@@ -80,6 +80,23 @@ Flutter), while debugging over USB keeps working, which makes it look like the p
 points at a local IP which is not this computer. Met on the test iPhone: the computer moved from
 192.168.94.216 to 192.168.86.130 while the app kept the old address; the WebView hung on "loading" and
 the native sign-in failed with `SocketException`, with USB debugging working all along.
+
+## `pair android` does not connect over Wi-Fi
+
+`npx webview-lens pair android` pairs an Android 11+ phone by the code it shows
+([Getting started](getting-started.md#without-a-cable-android-11)).
+
+| It says                                          | Why                                                                                                            | Fix                                                                                                                                                               |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "No phone with an open pairing dialog …"         | the network blocks the search (mDNS), common in offices, or the dialog is closed                               | pass the address from the dialog: `pair android 192.168.1.86:37099`                                                                                               |
+| "No answer at …"                                 | another Wi-Fi, a network that isolates devices, a VPN, or the port is old: the dialog gets a new one each time | the same network without client isolation; the address the dialog shows now. On macOS, allow the terminal in System Settings → Privacy & Security → Local Network |
+| "The pairing code did not match …"               | a typing mistake, or the dialog was closed                                                                     | open the dialog again: the code and the port are new                                                                                                              |
+| "Not paired: a wrong pairing code, or no answer" | platform-tools 34.0.5 and newer do not say which of the two it was                                             | check both rows above                                                                                                                                             |
+| "Paired, but the phone did not connect"          | the phone did not announce its connection address, which is not the pairing one                                | `adb connect` with "IP address & Port" from the Wireless debugging screen                                                                                         |
+| "This adb cannot pair over Wi-Fi"                | platform-tools older than 30                                                                                   | update platform-tools, then `adb kill-server`                                                                                                                     |
+
+The phone can turn Wireless debugging off when it changes networks or restarts, and the port changes when it is
+turned on again. Pairing stays: turn Wireless debugging on again, and `npx webview-lens devices` shows when the phone is back.
 
 ## The same console lines again, marked `(earlier)`
 

@@ -11,9 +11,12 @@ no runtime dependencies.
 src/
   cli.ts                 entry: parse argv → CliContext → one command
   cli/                   context.ts (flags + config, validated once), runtime.ts (cleanup, loops),
-                         commands/ (dev, devtools, vitals, doctor/cert/init)
+                         ask.ts (a hidden answer), commands/ (dev, devtools, vitals, devices,
+                         pair, keyboard, mcp, doctor/cert/init)
   node/                  the Node library (`webview-lens`)
     adb.ts device.ts     Android: adb, socket discovery, port forwards, waiting for a page
+    adb-pair.ts          pair android: mDNS search, pairing by code (stdin only), connection
+    device-list.ts       devices: Android and iPhone in one list
     cdp.ts               CDP client + TransportAdapter + page picking; protocol.ts decodes frames
     override.ts          `dev` on Android: CDP Fetch interception; bridge-shim.ts is the page side
     devtools-link.ts     fixed DevTools address (Android); devtools-frontend.ts serves the UI

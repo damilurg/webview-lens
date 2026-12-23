@@ -4,9 +4,11 @@
 
 import { cert, doctor, init } from './cli/commands/setup.ts';
 import { dev } from './cli/commands/dev.ts';
+import { devices } from './cli/commands/devices.ts';
 import { devtools } from './cli/commands/devtools.ts';
 import { keyboard } from './cli/commands/keyboard.ts';
 import { mcp } from './cli/commands/mcp.ts';
+import { pair } from './cli/commands/pair.ts';
 import { vitals } from './cli/commands/vitals.ts';
 import { buildCliContext, type CliContext, parseCliArgs } from './cli/context.ts';
 import { HELP } from './cli/help.ts';
@@ -27,6 +29,8 @@ const orExit = <T>(fn: () => T): T => {
 
 const COMMANDS: Readonly<Record<string, (ctx: CliContext) => Promise<void>>> = {
     init,
+    devices,
+    pair,
     dev,
     devtools,
     vitals,
@@ -63,7 +67,11 @@ configureLogging({
     verbose: values.verbose || Boolean(envLogging.verbose),
     ...(logFile ? { file: logFile } : {}),
 });
-createLogger('cli').debug(`command: ${command}`, { args, node: process.version });
+createLogger('cli').debug(`command: ${command}`, {
+    // Someone may have typed the pairing code there: it is refused, and must not be logged first.
+    ...(command === 'pair' ? {} : { args }),
+    node: process.version,
+});
 
 const run = COMMANDS[command];
 

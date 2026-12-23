@@ -5,6 +5,8 @@
 export interface Output {
     /** A line on stdout: progress, results, the page's console with --logs. */
     line(text?: string): void;
+    /** Text on stdout without a line break: a question. */
+    prompt(text: string): void;
     /** A line on stderr: errors and warnings. */
     error(text: string): void;
     /** One JSON document on stdout (--json). */
@@ -18,6 +20,9 @@ export interface Output {
 export const terminal: Output = {
     line: (text = '') => {
         process.stdout.write(`${text}\n`);
+    },
+    prompt: (text) => {
+        process.stdout.write(text);
     },
     error: (text) => {
         process.stderr.write(`${text}\n`);

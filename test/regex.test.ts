@@ -114,6 +114,135 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
         negative: [no('isKeyguardShowing=false'), no('mDreamingLockscreen=false')],
         edge: [no('mShowingLockscreen=true'), no('')],
     },
+    [String.raw`node/adb.ts /^emulator-\d+$/`]: {
+        purpose: 'the serial of an emulator',
+        positive: [yes('emulator-5554'), yes('emulator-1')],
+        negative: [no('R5CR30ABCDE'), no('192.168.1.86:5555')],
+        edge: [no('emulator-'), no('emulator-5554 '), no('my-emulator-5554')],
+    },
+    [String.raw`node/adb.ts /:\d+$|\._adb(?:-tls-connect)?\._tcp\.?$/`]: {
+        purpose: 'the serial of a phone over the network: an address or an mDNS name',
+        positive: [
+            yes('192.168.1.86:41235'),
+            yes('adb-R5CR30ABCDE-x7Kq2z._adb-tls-connect._tcp'),
+            yes('adb-R5CR30ABCDE-x7Kq2z (2)._adb-tls-connect._tcp.'),
+        ],
+        negative: [no('R5CR30ABCDE'), no('emulator-5554'), no('')],
+        edge: [
+            yes('adb-R5CR30ABCDE._adb._tcp'),
+            no('adb-X._adb-tls-pairing._tcp'),
+            no('adb-X._adb._tcp.local'),
+            no('host:'),
+        ],
+    },
+    [String.raw`node/adb.ts /^(.+?)\s+(no permissions|device|offline|unauthorized|authorizing|connecting|bootloader|recovery|rescue|sideload|host|detached|unknown)(?=\s|$)(.*)$/`]:
+        {
+            purpose: 'serial, state and details in a line of `adb devices -l`',
+            positive: [
+                yes('127.0.0.1:37098        offline transport_id:1', {
+                    groups: ['127.0.0.1:37098', 'offline', ' transport_id:1'],
+                }),
+                yes('adb-X-y (2)._adb-tls-connect._tcp device model:Pixel_7', {
+                    groups: ['adb-X-y (2)._adb-tls-connect._tcp', 'device', ' model:Pixel_7'],
+                }),
+                yes('abc no permissions (missing udev rules?) usb:1-1', {
+                    groups: ['abc', 'no permissions', ' (missing udev rules?) usb:1-1'],
+                }),
+            ],
+            negative: [no('List of attached'), no(''), no('* daemon started successfully *')],
+            edge: [
+                yes('abc device', { groups: ['abc', 'device', ''] }),
+                yes('(no serial number) device usb:1-1', {
+                    groups: ['(no serial number)', 'device', ' usb:1-1'],
+                }),
+                no('abc devices'),
+                no(' device'),
+                no('a\nb device'),
+                no('abc device\nx'),
+                no('device'),
+            ],
+        },
+    [String.raw`node/adb.ts /\smodel:(\S+)/`]: {
+        purpose: 'the phone model in the details of `adb devices -l`',
+        positive: [
+            yes(' usb:1-1 model:Redmi_Note_8_Pro device:x', { groups: ['Redmi_Note_8_Pro'] }),
+        ],
+        negative: [no(' usb:1-1 transport_id:1'), no('')],
+        edge: [no(' model: device:x'), no('model:X'), no(' submodel:X')],
+    },
+    [String.raw`node/adb-pair.ts /\r?\n/`]: {
+        purpose: 'splits the output of `adb mdns services` into lines (LF or CRLF)',
+        positive: [yes('a\nb'), yes('a\r\nb')],
+        negative: [no('a\tb'), no('')],
+        edge: [no('a\rb')],
+    },
+    [String.raw`node/adb-pair.ts /^(?:\[[\w.:%-]+\]|\w[\w.-]*):(\d{1,5})$/`]: {
+        purpose: 'host:port as the phone shows it, never an option for adb',
+        positive: [
+            yes('192.168.1.86:37099', { groups: ['37099'] }),
+            yes('[fe80::1%en0]:37099', { groups: ['37099'] }),
+            yes('pixel-7.local:1', { groups: ['1'] }),
+        ],
+        negative: [no('192.168.1.86'), no('482915'), no('-L:1'), no('')],
+        edge: [
+            no('a b:1'),
+            no('fe80::1:37099'),
+            no('[]:1'),
+            no('[a b]:1'),
+            no('1.2.3.4:123456'),
+            no('1.2.3.4:1\n'),
+        ],
+    },
+    [String.raw`node/adb-pair.ts /^_adb-tls-(pairing|connect)\._tcp\.?$/`]: {
+        purpose: 'the mDNS services of Wi-Fi debugging',
+        positive: [
+            yes('_adb-tls-pairing._tcp', { groups: ['pairing'] }),
+            yes('_adb-tls-connect._tcp.', { groups: ['connect'] }),
+        ],
+        negative: [no('_adb._tcp'), no('_http._tcp'), no('')],
+        edge: [no('x_adb-tls-pairing._tcp'), no('_adb-tls-pairing._tcp.local')],
+    },
+    [String.raw`node/adb-pair.ts /\s/g`]: {
+        purpose: 'spaces in a typed pairing code',
+        positive: [yes('482 915', { count: 1 }), yes(' 482915\r\n', { count: 3 })],
+        negative: [no('482915'), no('')],
+        edge: [yes('482\u00a0915', { count: 1 })],
+    },
+    [String.raw`node/adb-pair.ts /^\d{6}$/`]: {
+        purpose: 'a pairing code',
+        positive: [yes('482915'), yes('000000')],
+        negative: [no('48291'), no('4829155'), no('48291a')],
+        edge: [no(''), no('482915\n'), no('٤٨٢٩١٥')],
+    },
+    [String.raw`node/adb-pair.ts /Successfully paired to \S+(?: \[guid=([^\]]+)\])?/`]: {
+        purpose: 'adb paired, and the name of the phone',
+        positive: [
+            yes('Enter pairing code: Successfully paired to 10.0.0.7:4000 [guid=adb-X-y]', {
+                groups: ['adb-X-y'],
+            }),
+            yes('Successfully paired to 10.0.0.7:4000', { groups: [undefined] }),
+        ],
+        negative: [
+            no('Failed: Wrong password or connection was dropped.'),
+            no('Failed: Unable to start pairing client.'),
+        ],
+        edge: [
+            no('Failed: Successfully paired but server returned unknown response=1'),
+            yes('Successfully paired to 10.0.0.7:4000 [guid=]', { groups: [undefined] }),
+            yes('Successfully paired to 10.0.0.7:4000 [guid=a] [b]', { groups: ['a'] }),
+            no('Successfully paired to '),
+            no(''),
+        ],
+    },
+    [String.raw`node/adb-pair.ts /^(?:already )?connected to/m`]: {
+        purpose: 'adb connect succeeded (it ends with code 0 either way)',
+        positive: [yes('connected to 10.0.0.7:4000'), yes('already connected to 10.0.0.7:4000')],
+        negative: [
+            no("failed to connect to '10.0.0.7:4000': Connection refused"),
+            no("failed to resolve host: 'x'"),
+        ],
+        edge: [yes('* daemon started\nconnected to x:1'), no('not connected to x'), no('')],
+    },
     [String.raw`node/devtools-frontend.ts /<meta[^>]+http-equiv=["']?Content-Security-Policy["']?[^>]*>/gi`]:
         {
             purpose: 'CSP meta tags stripped from the served DevTools frontend',

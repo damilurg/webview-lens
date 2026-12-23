@@ -52,20 +52,22 @@ SvelteKit, Angular, Webpack or any HTTP server.
 
 ## What's in the package
 
-| Piece                     | What it does                                                                                                                                                                                              |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `webview-lens init`       | Detects your bundler (`next`, `nuxt`, `sveltekit`, `angular`, `vite`, `webpack`) and creates `webview-lens.config.json`                                                                                   |
-| `webview-lens dev`        | Serves the stand's HTTPS origin from your local dev server (Android: CDP `Fetch`; iOS: selective HTTPS MITM) with HMR and `--logs`                                                                        |
-| `webview-lens devtools`   | Full Chrome DevTools at a **fixed** `http://localhost:3300` (same address after app restarts; bridges iOS WIP ↔ CDP on Windows & macOS)                                                                   |
-| `webview-lens cert`       | Generates a local X.509 v3 Root CA and prints a terminal QR code to install `.mobileconfig` on a test iPhone                                                                                              |
-| `webview-lens vitals`     | Lab LCP, FCP, CLS, INP, TTFB, Long Tasks, JS Heap and marks from a real phone + `--throttle`, `--cpu`, and CI `--budget`                                                                                  |
-| `webview-lens doctor`     | Diagnoses everything blocking the connection (`adb`, `usbmuxd`, `ios_webkit_debug_proxy`, screen lock, debuggable WebViews)                                                                               |
-| `webview-lens keyboard`   | Live keyboard numbers of the WebView page (height, how much of the page it covers, the focused field hidden or not, `--wl-*` values) and `--overlay` on the phone                                         |
-| `webview-lens mcp`        | MCP server for coding agents (Claude Code, Cursor, Codex): the page's console, elements, picture and reload, secrets cut from text; covered by tests only so far: [Coding agents](docs/agents.md)         |
-| `webview-lens/rum`        | Browser client (0 `node:*` imports): Web Vitals, custom timings, global errors, `detectWebViewEnv`, context tags                                                                                          |
-| `webview-lens/rum/server` | Edge-safe Fetch API handlers (`Request → Response`), Express/Node `toNodeHandler`, bounded `createRumAggregator` (`p50`/`p75`/`p95`) and Prometheus `/metrics`                                            |
-| `webview-lens/viewport`   | Browser helpers for the on-screen keyboard: `--wl-keyboard-inset`, `--wl-viewport-height`, `--wl-scroll-room` CSS variables and the focused field kept above the keyboard and fixed bars, Android and iOS |
-| `--verbose`, `--log-file` | What webview-lens itself does (adb calls, forwards, sockets, proxy decisions), on stderr or as JSON Lines; the page's own console stays in DevTools                                                       |
+| Piece                       | What it does                                                                                                                                                                                              |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `webview-lens init`         | Detects your bundler (`next`, `nuxt`, `sveltekit`, `angular`, `vite`, `webpack`) and creates `webview-lens.config.json`                                                                                   |
+| `webview-lens dev`          | Serves the stand's HTTPS origin from your local dev server (Android: CDP `Fetch`; iOS: selective HTTPS MITM) with HMR and `--logs`                                                                        |
+| `webview-lens devtools`     | Full Chrome DevTools at a **fixed** `http://localhost:3300` (same address after app restarts; bridges iOS WIP ↔ CDP on Windows & macOS)                                                                   |
+| `webview-lens cert`         | Generates a local X.509 v3 Root CA and prints a terminal QR code to install `.mobileconfig` on a test iPhone                                                                                              |
+| `webview-lens vitals`       | Lab LCP, FCP, CLS, INP, TTFB, Long Tasks, JS Heap and marks from a real phone + `--throttle`, `--cpu`, and CI `--budget`                                                                                  |
+| `webview-lens doctor`       | Diagnoses everything blocking the connection (`adb`, `usbmuxd`, `ios_webkit_debug_proxy`, screen lock, debuggable WebViews)                                                                               |
+| `webview-lens devices`      | Every phone the computer sees, Android and iPhone, by cable or Wi-Fi, what to do about one that cannot be used, and the id for `--serial`                                                                 |
+| `webview-lens pair android` | Connects an Android 11+ phone over Wi-Fi by the code it shows, without a cable; covered by tests only so far: [Getting started](docs/getting-started.md#without-a-cable-android-11)                       |
+| `webview-lens keyboard`     | Live keyboard numbers of the WebView page (height, how much of the page it covers, the focused field hidden or not, `--wl-*` values) and `--overlay` on the phone                                         |
+| `webview-lens mcp`          | MCP server for coding agents (Claude Code, Cursor, Codex): the page's console, elements, picture and reload, secrets cut from text; covered by tests only so far: [Coding agents](docs/agents.md)         |
+| `webview-lens/rum`          | Browser client (0 `node:*` imports): Web Vitals, custom timings, global errors, `detectWebViewEnv`, context tags                                                                                          |
+| `webview-lens/rum/server`   | Edge-safe Fetch API handlers (`Request → Response`), Express/Node `toNodeHandler`, bounded `createRumAggregator` (`p50`/`p75`/`p95`) and Prometheus `/metrics`                                            |
+| `webview-lens/viewport`     | Browser helpers for the on-screen keyboard: `--wl-keyboard-inset`, `--wl-viewport-height`, `--wl-scroll-room` CSS variables and the focused field kept above the keyboard and fixed bars, Android and iOS |
+| `--verbose`, `--log-file`   | What webview-lens itself does (adb calls, forwards, sockets, proxy decisions), on stderr or as JSON Lines; the page's own console stays in DevTools                                                       |
 
 **How it was verified:** every claim with the phones, apps, commands, measurements and the test that guards it: [docs/verification.md](docs/verification.md).
 
@@ -90,7 +92,7 @@ browser APIs `webview-lens` uses.
 
 **Setup on the phone:**
 
-- **Android:** USB debugging enabled and a test build calling `WebView.setWebContentsDebuggingEnabled(true)`.
+- **Android:** USB debugging enabled (or Wireless debugging and `webview-lens pair android`, Android 11+) and a test build calling `WebView.setWebContentsDebuggingEnabled(true)`.
 - **iOS (macOS & Windows):** a test build with `webView.isInspectable = true`, _Settings → Safari → Advanced → Web Inspector_ enabled. For `devtools`/`vitals`/`--logs`: `ios_webkit_debug_proxy` (auto-started) and Apple Devices / iTunes on Windows. See [docs/ios.md](docs/ios.md).
 
 ## Quick Start

@@ -99,18 +99,25 @@ const ADB_TIMEOUT_MS = 15_000;
 export interface AdbProcessOptions {
     resolve?: () => string;
     timeoutMs?: number;
+    /** Written to adb's stdin: a pairing code stays out of the process list and of the log. */
+    input?: string;
 }
 
 /** An AdbRunner over the real executable. A call that hangs (a stuck server or phone) is killed. */
 export const createAdbProcess =
-    ({ resolve = resolveAdb, timeoutMs = ADB_TIMEOUT_MS }: AdbProcessOptions = {}): AdbRunner =>
+    ({
+        resolve = resolveAdb,
+        timeoutMs = ADB_TIMEOUT_MS,
+        input,
+    }: AdbProcessOptions = {}): AdbRunner =>
     (args) => {
         const started = Date.now();
 
         try {
             const output = execFileSync(resolve(), args, {
                 encoding: 'utf8',
-                stdio: ['ignore', 'pipe', 'pipe'],
+                stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+                ...(input === undefined ? {} : { input }),
                 timeout: timeoutMs,
                 killSignal: 'SIGKILL',
             });
@@ -144,15 +151,53 @@ export interface AdbDevice {
     state: string;
 }
 
-/** Connected devices from `adb devices`. */
+/**
+ * Connected devices from `adb devices`. The columns are split by a tab: the serial of a phone over
+ * Wi-Fi can hold a space (`adb-X (2)._adb-tls-connect._tcp`), and so can a state (`no permissions`).
+ */
 export const parseDevices = (output: string): AdbDevice[] =>
     output
         .split(/\r?\n/)
         .slice(1)
         .flatMap((line) => {
-            const [serial, state] = line.trim().split(/\s+/);
+            const [serial, state] = line.trim().split(line.includes('\t') ? '\t' : /\s+/);
 
             return serial && state ? [{ serial, state }] : [];
+        });
+
+/** How adb reaches a phone. `wifi`: any network address, whatever the network is. */
+export type AdbTransport = 'usb' | 'wifi' | 'emulator';
+
+export interface ListedAdbDevice extends AdbDevice {
+    transport: AdbTransport;
+    /** `ro.product.model`, spaces restored. Only a phone that allowed debugging tells it. */
+    model?: string;
+}
+
+/** The transport by the serial: a network address and an mDNS name are Wi-Fi, a plain id is USB. */
+export const transportOf = (serial: string): AdbTransport => {
+    if (/^emulator-\d+$/.test(serial)) return 'emulator';
+
+    return /:\d+$|\._adb(?:-tls-connect)?\._tcp\.?$/.test(serial) ? 'wifi' : 'usb';
+};
+
+/** Connected devices from `adb devices -l`, where the columns are padded with spaces. */
+export const parseDeviceList = (output: string): ListedAdbDevice[] =>
+    output
+        .split(/\r?\n/)
+        .slice(1)
+        .flatMap((line) => {
+            const [, serial, state, details = ''] =
+                line
+                    .trim()
+                    .match(
+                        /^(.+?)\s+(no permissions|device|offline|unauthorized|authorizing|connecting|bootloader|recovery|rescue|sideload|host|detached|unknown)(?=\s|$)(.*)$/,
+                    ) ?? [];
+            const model = details.match(/\smodel:(\S+)/)?.[1]?.replaceAll('_', ' ');
+
+            if (!serial || !state) return [];
+
+            return [{ serial, state, transport: transportOf(serial), ...(model ? { model } : {}) }];
         });
 
 /**
@@ -250,7 +295,10 @@ export interface AdbForward {
 /** Port forwards of every connected phone, from `adb forward --list`. */
 export const parseForwards = (output: string): AdbForward[] =>
     output.split(/\r?\n/).flatMap((line) => {
-        const [serial, local, remote] = line.trim().split(/\s+/);
+        const columns = line.trim().split(/\s+/);
+        const [local, remote] = columns.slice(-2);
+        // The serial of a phone over Wi-Fi can hold a space.
+        const serial = columns.slice(0, -2).join(' ');
 
         return serial && local && remote ? [{ serial, local, remote }] : [];
     });

@@ -52,20 +52,22 @@ Vite, Next.js, Nuxt, SvelteKit, Angular, Webpack или любой HTTP-серв
 
 ## Что внутри
 
-| Компонент                 | Назначение                                                                                                                                                                                             |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `webview-lens init`       | Определяет сборщик (`next`, `nuxt`, `sveltekit`, `angular`, `vite`, `webpack`) и создаёт `webview-lens.config.json`                                                                                    |
-| `webview-lens dev`        | Подменяет HTTPS-домен стенда вашим локальным dev-сервером (Android: CDP `Fetch`; iOS: selective HTTPS MITM) с HMR и `--logs`                                                                           |
-| `webview-lens devtools`   | Полноценный Chrome DevTools на **постоянном** `http://localhost:3300` (тот же адрес после перезапуска приложения; на iOS работает через WIP ↔ CDP мост на Windows и macOS)                             |
-| `webview-lens cert`       | Генерирует локальный X.509 v3 Root CA и выводит QR-код в терминал для установки `.mobileconfig` на тестовый iPhone                                                                                     |
-| `webview-lens vitals`     | Лабораторные LCP, FCP, CLS, INP, TTFB, Long Tasks, JS Heap и `performance.mark` на реальном телефоне + `--throttle`, `--cpu` и CI-флаг `--budget`                                                      |
-| `webview-lens doctor`     | Пошаговая диагностика подключения (`adb`, `usbmuxd`, `ios_webkit_debug_proxy`, экран блокировки, доступные WebView)                                                                                    |
-| `webview-lens keyboard`   | Клавиатура страницы в WebView в реальном времени: высота, сколько страницы перекрыто, скрыто ли поле в фокусе, значения `--wl-*`; `--overlay` рисует это на телефоне                                   |
-| `webview-lens mcp`        | MCP-сервер для ИИ-агентов (Claude Code, Cursor, Codex): консоль, элементы, снимок и перезагрузка страницы, секреты вырезаны из текста; пока проверен только тестами: [ИИ-агенты](agents.md)            |
-| `webview-lens/rum`        | Браузерный клиент (0 `node:*` импортов): Web Vitals, кастомные тайминги, глобальные ошибки, `detectWebViewEnv`, контекстные теги                                                                       |
-| `webview-lens/rum/server` | Edge-safe Fetch API хендлеры (`Request → Response`), адаптер `toNodeHandler` для Express/NestJS, агрегатор `createRumAggregator` (`p50`/`p75`/`p95`) и Prometheus `/metrics`                           |
-| `webview-lens/viewport`   | Браузерные помощники для экранной клавиатуры: CSS-переменные `--wl-keyboard-inset`, `--wl-viewport-height`, `--wl-scroll-room` и поле в фокусе над клавиатурой и закреплёнными панелями, Android и iOS |
-| `--verbose`, `--log-file` | Что делает сам webview-lens (вызовы adb, port forward, сокеты, решения прокси), в stderr или в JSON Lines; консоль страницы остаётся в DevTools                                                        |
+| Компонент                   | Назначение                                                                                                                                                                                             |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `webview-lens init`         | Определяет сборщик (`next`, `nuxt`, `sveltekit`, `angular`, `vite`, `webpack`) и создаёт `webview-lens.config.json`                                                                                    |
+| `webview-lens dev`          | Подменяет HTTPS-домен стенда вашим локальным dev-сервером (Android: CDP `Fetch`; iOS: selective HTTPS MITM) с HMR и `--logs`                                                                           |
+| `webview-lens devtools`     | Полноценный Chrome DevTools на **постоянном** `http://localhost:3300` (тот же адрес после перезапуска приложения; на iOS работает через WIP ↔ CDP мост на Windows и macOS)                             |
+| `webview-lens cert`         | Генерирует локальный X.509 v3 Root CA и выводит QR-код в терминал для установки `.mobileconfig` на тестовый iPhone                                                                                     |
+| `webview-lens vitals`       | Лабораторные LCP, FCP, CLS, INP, TTFB, Long Tasks, JS Heap и `performance.mark` на реальном телефоне + `--throttle`, `--cpu` и CI-флаг `--budget`                                                      |
+| `webview-lens doctor`       | Пошаговая диагностика подключения (`adb`, `usbmuxd`, `ios_webkit_debug_proxy`, экран блокировки, доступные WebView)                                                                                    |
+| `webview-lens devices`      | Все телефоны, которые видит компьютер, Android и iPhone, по кабелю и по Wi-Fi: что сделать с недоступным и какой id передать в `--serial`                                                              |
+| `webview-lens pair android` | Подключает телефон на Android 11+ по Wi-Fi по коду с его экрана, без кабеля; пока проверено только тестами: [Начало работы](getting-started.md#без-кабеля-android-11)                                  |
+| `webview-lens keyboard`     | Клавиатура страницы в WebView в реальном времени: высота, сколько страницы перекрыто, скрыто ли поле в фокусе, значения `--wl-*`; `--overlay` рисует это на телефоне                                   |
+| `webview-lens mcp`          | MCP-сервер для ИИ-агентов (Claude Code, Cursor, Codex): консоль, элементы, снимок и перезагрузка страницы, секреты вырезаны из текста; пока проверен только тестами: [ИИ-агенты](agents.md)            |
+| `webview-lens/rum`          | Браузерный клиент (0 `node:*` импортов): Web Vitals, кастомные тайминги, глобальные ошибки, `detectWebViewEnv`, контекстные теги                                                                       |
+| `webview-lens/rum/server`   | Edge-safe Fetch API хендлеры (`Request → Response`), адаптер `toNodeHandler` для Express/NestJS, агрегатор `createRumAggregator` (`p50`/`p75`/`p95`) и Prometheus `/metrics`                           |
+| `webview-lens/viewport`     | Браузерные помощники для экранной клавиатуры: CSS-переменные `--wl-keyboard-inset`, `--wl-viewport-height`, `--wl-scroll-room` и поле в фокусе над клавиатурой и закреплёнными панелями, Android и iOS |
+| `--verbose`, `--log-file`   | Что делает сам webview-lens (вызовы adb, port forward, сокеты, решения прокси), в stderr или в JSON Lines; консоль страницы остаётся в DevTools                                                        |
 
 **Как проверено:** каждое утверждение с телефонами, приложениями, командами, замерами и тестом, который его охраняет: [verification.md](verification.md).
 
@@ -89,7 +91,7 @@ Vite, Next.js, Nuxt, SvelteKit, Angular, Webpack или любой HTTP-серв
 
 **Настройка телефона:**
 
-- **Android:** включена отладка по USB, тестовая сборка вызывает `WebView.setWebContentsDebuggingEnabled(true)`.
+- **Android:** включена отладка по USB (или отладка по Wi-Fi и `webview-lens pair android`, Android 11+), тестовая сборка вызывает `WebView.setWebContentsDebuggingEnabled(true)`.
 - **iOS (macOS и Windows):** в тестовой сборке выставлено `webView.isInspectable = true`, на iPhone включён _Настройки → Safari → Дополнительно → Веб-инспектор_. Для `devtools`/`vitals`/`--logs` нужен `ios_webkit_debug_proxy` (запускается автоматически) и Apple Devices / iTunes на Windows. Подробнее: [docs/ru/ios.md](ios.md).
 
 ## Быстрый старт

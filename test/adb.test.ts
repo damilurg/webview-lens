@@ -11,6 +11,7 @@ import {
     findAdb,
     forwardWebView,
     isKeyguardShowing,
+    parseDeviceList,
     parseDevices,
     parseFocusedPackage,
     parseForwards,
@@ -52,6 +53,66 @@ describe('createAdbProcess', () => {
         assert.throws(
             () => createAdbProcess({ resolve })(['-e', 'process.exit(3)']),
             (error: unknown) => error instanceof Error && 'status' in error && error.status === 3,
+        );
+    });
+});
+
+describe('createAdbProcess with input', () => {
+    it('writes it to stdin, where neither the process list nor the log shows it', () => {
+        const run = createAdbProcess({ resolve: () => process.execPath, input: 'one line\n' });
+
+        assert.equal(run(['-e', 'process.stdin.pipe(process.stdout)']), 'one line\n');
+    });
+});
+
+describe('a phone over Wi-Fi', () => {
+    // After a name conflict adb puts a space into the serial.
+    const serial = 'adb-26151FDF60083B-9tP4nl (2)._adb-tls-connect._tcp';
+
+    it('adb devices: a serial with a space stays whole, and so does a state', () => {
+        assert.deepEqual(
+            parseDevices(
+                `List of devices attached\n${serial}\tdevice\nabc\tno permissions (user in plugdev group)\n`,
+            ),
+            [
+                { serial, state: 'device' },
+                { serial: 'abc', state: 'no permissions (user in plugdev group)' },
+            ],
+        );
+    });
+
+    it('adb devices -l: serial, state, transport and model', () => {
+        assert.deepEqual(
+            parseDeviceList(
+                [
+                    'List of devices attached',
+                    `${serial} device product:panther model:Pixel_7 device:panther transport_id:3`,
+                    'R5CR30ABCDE            unauthorized usb:1-1 transport_id:1',
+                    '127.0.0.1:37098        offline transport_id:1',
+                    'emulator-5554          device product:sdk model:sdk_gphone64 transport_id:7',
+                    '????????????           no permissions (missing udev rules?); see [http://x] usb:1-1',
+                    '',
+                ].join('\r\n'),
+            ),
+            [
+                { serial, state: 'device', transport: 'wifi', model: 'Pixel 7' },
+                { serial: 'R5CR30ABCDE', state: 'unauthorized', transport: 'usb' },
+                { serial: '127.0.0.1:37098', state: 'offline', transport: 'wifi' },
+                {
+                    serial: 'emulator-5554',
+                    state: 'device',
+                    transport: 'emulator',
+                    model: 'sdk gphone64',
+                },
+                { serial: '????????????', state: 'no permissions', transport: 'usb' },
+            ],
+        );
+    });
+
+    it('its port forwards are read with the whole serial', () => {
+        assert.deepEqual(
+            parseForwards(`${serial} tcp:9223 localabstract:webview_devtools_remote_1\n`),
+            [{ serial, local: 'tcp:9223', remote: 'localabstract:webview_devtools_remote_1' }],
         );
     });
 });

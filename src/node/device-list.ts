@@ -1,0 +1,124 @@
+// Every phone the computer sees, Android and iPhone in one list, with what to do about one that
+// cannot be used yet.
+
+import { errorMessage } from '../shared/utils.ts';
+import {
+    AdbNotFoundError,
+    type AdbRunner,
+    type AdbTransport,
+    type ListedAdbDevice,
+    parseDeviceList,
+    runAdb,
+} from './adb.ts';
+import { describeIosDevices, listIosDevices } from './drivers/ios/usbmux.ts';
+import type { Platform, PlatformSelection } from './drivers/types.ts';
+
+export interface ListedDevice {
+    /** What `--serial` takes. */
+    id: string;
+    platform: Platform;
+    transport: AdbTransport;
+    /** As adb names it; an iPhone is `connected`. */
+    state: string;
+    /** The other commands can talk to it. */
+    ready: boolean;
+    name?: string;
+    /** What to do when it is not ready. */
+    hint?: string;
+}
+
+export interface DeviceListReport {
+    devices: readonly ListedDevice[];
+    /** A platform that could not be asked: a missing tool or service. */
+    problems: readonly { platform: Platform; message: string }[];
+}
+
+const androidHint = ({ state, transport }: ListedAdbDevice): string => {
+    if (state === 'unauthorized') return 'confirm "Allow USB debugging" on its screen';
+    if (state === 'no permissions') return 'add a udev rule for this phone, then reconnect it';
+    if (state === 'authorizing' || state === 'connecting') return 'wait a few seconds';
+    if (state !== 'offline') return 'start Android on it as usual';
+
+    return transport === 'wifi'
+        ? 'turn Wireless debugging off and on in its Developer options'
+        : 'reconnect the cable';
+};
+
+const listAndroid = (run: AdbRunner): DeviceListReport => {
+    try {
+        const devices = parseDeviceList(run(['devices', '-l'])).map((device): ListedDevice => {
+            const { serial, state, transport, model } = device;
+            const ready = state === 'device';
+
+            return {
+                id: serial,
+                platform: 'android',
+                transport,
+                state,
+                ready,
+                ...(model ? { name: model } : {}),
+                ...(ready ? {} : { hint: androidHint(device) }),
+            };
+        });
+
+        return { devices, problems: [] };
+    } catch (error) {
+        const message =
+            error instanceof AdbNotFoundError
+                ? `adb not found, looked in: ${error.checked.join('; ')}`
+                : `adb: ${errorMessage(error).split('\n')[0] ?? ''}`;
+
+        return { devices: [], problems: [{ platform: 'android', message }] };
+    }
+};
+
+const listIphones = async (list: typeof listIosDevices): Promise<DeviceListReport> => {
+    const status = await list();
+
+    if (!status.available) {
+        const message = describeIosDevices(status) ?? 'usbmuxd is unavailable';
+
+        return { devices: [], problems: [{ platform: 'ios', message }] };
+    }
+
+    // usbmuxd lists an iPhone on a cable and on Wi-Fi twice: the cable wins.
+    const transports = new Map<string, AdbTransport>();
+
+    for (const { udid, connectionType } of status.devices) {
+        if (connectionType === 'USB') transports.set(udid, 'usb');
+        if (!transports.has(udid)) transports.set(udid, 'wifi');
+    }
+
+    return {
+        devices: [...transports].map(([id, transport]) => ({
+            id,
+            platform: 'ios',
+            transport,
+            state: 'connected',
+            ready: true,
+        })),
+        problems: [],
+    };
+};
+
+export interface ListAllDevicesOptions {
+    platform?: PlatformSelection;
+    runAdb?: AdbRunner;
+    listIosDevices?: typeof listIosDevices;
+}
+
+/** Phones of the chosen platforms. A missing adb or usbmuxd is a problem in the report, not an error. */
+export const listAllDevices = async ({
+    platform = 'auto',
+    runAdb: run = runAdb,
+    listIosDevices: listIos = listIosDevices,
+}: ListAllDevicesOptions = {}): Promise<DeviceListReport> => {
+    const none: DeviceListReport = { devices: [], problems: [] };
+    const android = platform === 'ios' ? none : listAndroid(run);
+    const ios = platform === 'android' ? none : await listIphones(listIos);
+
+    return {
+        devices: [...android.devices, ...ios.devices],
+        problems: [...android.problems, ...ios.problems],
+    };
+};
