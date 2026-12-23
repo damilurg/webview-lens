@@ -18,6 +18,7 @@ src/
     override.ts          `dev` on Android: CDP Fetch interception; bridge-shim.ts is the page side
     devtools-link.ts     fixed DevTools address (Android); devtools-frontend.ts serves the UI
     vitals-lab.ts        lab Web Vitals; telemetry.ts page logs; logger.ts the library's own log
+    mcp.ts redact.ts     MCP protocol for coding agents; secrets cut from what reaches them
     drivers/             DeviceDriver strategy: android.ts, ios/ (usbmux, iwdp, webkit-targets,
                          wip-cdp-bridge, devtools-bridge, mitm-proxy, certs), registry.ts
   rum/                   index.ts browser RUM client, context.ts its pure part, server.ts +

@@ -141,8 +141,13 @@ Flags override it. Every key is optional and validated on start.
 }
 ```
 
-Two read-only tools: `doctor` says what blocks the connection, `list_pages` lists the app's WebView
-pages (addresses without the query string). `--serial` and `--app` work as in the other commands.
+Three read-only tools: `doctor` says what blocks the connection, `list_pages` lists the app's WebView
+pages (addresses without the query string), `read_logs` gives the console, uncaught exceptions and
+failed requests of the page on screen. Its first call returns what the console still holds, each next
+call what came since the previous one. Tokens, cookies, `Authorization` values and address queries
+are replaced by `[redacted]` before they reach the agent. On iOS a page takes one inspector at a time:
+while `read_logs` reads it, Safari Web Inspector cannot attach. `--serial`, `--app` and `--match` work
+as in the other commands.
 
 Next: [Recipes](recipes.md) for keyboards, safe areas, signing the WebView in, the native bridge and
 scripting webview-lens from your own code.

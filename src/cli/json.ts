@@ -3,25 +3,14 @@
 // removing one needs a new schemaVersion.
 
 import type { DoctorCheck, DoctorReport, Platform } from '../node/drivers/types.ts';
+import { withoutSecrets } from '../node/redact.ts';
 import type { BudgetViolation, LabResult } from '../node/vitals-lab.ts';
+
+export { withoutSecrets };
 
 export const JSON_SCHEMA_VERSION = 1;
 
 export const JSON_COMMANDS: readonly string[] = ['doctor', 'vitals'];
-
-/** A page address without its query, fragment and credentials: sign-in links carry tokens there. */
-export const withoutSecrets = (url: string): string => {
-    if (!URL.canParse(url)) return url.split('#', 1).join('').split('?', 1).join('');
-
-    const parsed = new URL(url);
-
-    parsed.username = '';
-    parsed.password = '';
-    parsed.search = '';
-    parsed.hash = '';
-
-    return parsed.href;
-};
 
 export interface DoctorJson {
     schemaVersion: number;
