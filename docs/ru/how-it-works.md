@@ -35,6 +35,7 @@ iPhone (WKWebView)                         │   └─ --logs:   console / exce
 - `/` редиректит на `/serve_rev/@<revision>/inspector.html?ws=localhost:3300/devtools/page/<id>`. Ревизия берётся из `devtoolsFrontendUrl` или `WebKit-Version`.
 - Файлы `/serve_rev/*` один раз загружаются с `chrome-devtools-frontend.appspot.com` (или зеркала `DEVTOOLS_FRONTEND_ORIGIN`), из HTML вырезается блокирующий `<meta http-equiv="Content-Security-Policy">`, и файлы кешируются в памяти.
 - `upgrade /devtools/*` проксируется сырым TCP на проброшенный порт без заголовка `Origin`.
+- Перед этим `Origin` проверяется: подключиться могут только вкладка, открытая по этому адресу, `chrome://inspect` и программы, которые его не присылают, и только по имени самого компьютера (`localhost`, `127.0.0.1`, `[::1]`). Другой сайт в том же браузере получает `403`.
 
 ## Лабораторные Web Vitals (`src/node/vitals-lab.ts`)
 

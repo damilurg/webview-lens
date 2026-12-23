@@ -7,8 +7,15 @@ import type http from 'node:http';
 export interface ProxyLimits {
     /** Connections from phones open at once; the next one is refused. */
     connections: number;
+    /** Of those, from one client: the others still get theirs. */
+    clientConnections: number;
+    /** New connections from one client in `clientBurstMs`; more are refused until it is over. */
+    clientBurst: number;
+    clientBurstMs: number;
     /** Requests to the intercepted host answered at once; the next one gets 503. */
     requests: number;
+    /** Of those, from one client. */
+    clientRequests: number;
     /** One request body (kept in memory until the local server has it); a longer one gets 413. */
     bodyBytes: number;
     /** All request bodies kept at once; one that does not fit gets 503. */
@@ -30,7 +37,11 @@ const MINUTE = 60_000;
 
 export const PROXY_LIMITS: Readonly<ProxyLimits> = {
     connections: 1024,
+    clientConnections: 768,
+    clientBurst: 1000,
+    clientBurstMs: 10_000,
     requests: 256,
+    clientRequests: 192,
     bodyBytes: 256 * MIB,
     totalBodyBytes: 512 * MIB,
     firstRequestMs: MINUTE,

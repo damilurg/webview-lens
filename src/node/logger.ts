@@ -118,3 +118,28 @@ export const configureLogging = (options: LoggingOptions) => {
         sinks = [];
     };
 };
+
+const REPORT_EVERY_MS = 60_000;
+const REPORT_LINES = 20;
+
+/**
+ * Says each line once a minute and no more than twenty different ones: many requests are
+ * refused at once, and what they ask for is up to whoever sends them.
+ */
+export const createReporter = (
+    log: (line: string) => void,
+    now: () => number = Date.now,
+): ((line: string) => void) => {
+    const said = new Set<string>();
+    let since = -Infinity;
+
+    return (line) => {
+        if (now() - since >= REPORT_EVERY_MS) {
+            since = now();
+            said.clear();
+        }
+        if (said.has(line) || said.size > REPORT_LINES) return;
+        said.add(line);
+        log(said.size > REPORT_LINES ? 'More refusals are not shown for a minute' : line);
+    };
+};

@@ -52,7 +52,28 @@ npx webview-lens dev http://localhost:5173 --platform ios --remote https://stand
 
 On the iPhone, set **Settings → Wi-Fi → (i) → Configure Proxy → Manual** to the printed LAN IP and port (`8888`). Open your WebView screen in the app — it now loads directly from your local dev server with full HMR.
 
-The proxy listens on all interfaces but only serves clients from loopback, private (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), link-local and CGNAT (`100.64/10`) addresses, so it is not an open proxy on a public interface. Pass `allowClient` to `startIosMitmProxy` to change that rule. An `https://` local dev server (Vite/Angular `--https`) works for WebSocket HMR too; its self-signed certificate is trusted on `localhost` only.
+An `https://` local dev server (Vite/Angular `--https`) works for WebSocket HMR too; its self-signed certificate is trusted on `localhost` only.
+
+### Who may use the proxy, and what it opens
+
+The iPhone comes over Wi-Fi, so while `dev` or `cert` runs, the proxy listens on every network of the computer.
+
+| Client                                                                                                             | What it reaches                                                                                                                                                                                                                                                  |
+| ------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A device with a private (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), link-local or CGNAT (`100.64/10`) address | your local server through the `--remote` host, the internet, the networks this computer is in. Not what listens on `localhost` only (a database, `adb`, DevTools): `403`, and a line in the terminal. The one exception is the `--local` server, at its own port |
+| Programs on this computer: `curl`, the iOS Simulator                                                               | the same and `localhost`, which they reach without the proxy too                                                                                                                                                                                                 |
+| Any other address                                                                                                  | nothing, the connection closes. `allowClient` of `startIosMitmProxy` changes who is let in                                                                                                                                                                       |
+
+- **There is no password yet.** A private address says that a device is near, not whose it is: anyone on the same Wi-Fi can open
+  your local server through the proxy, and what this computer reaches over a VPN. The terminal names each device when it comes for the first time.
+  Do not run `dev --platform ios` on a Wi-Fi you do not trust, and stop it when you are done.
+- A name is resolved once and the connection goes to the address that was checked, so a name that later points at `localhost` does not get through.
+- The proxy does not follow redirects: the phone gets them and asks again, by the same rules.
+- `ios_webkit_debug_proxy` (`devtools`, `--logs`) is a separate program. It listens on every network as well (ports `9221`, `9222` and
+  up, seen in [its source](https://github.com/google/ios-webkit-debug-proxy/blob/master/src/socket_manager.c)), without a password: whoever
+  reaches these ports controls the inspected page. Turn on the firewall of the computer on a shared network.
+
+Covered by tests and by runs from the computer's own network address, not checked with an iPhone.
 
 ### What the proxy takes on at once
 
@@ -62,7 +83,8 @@ sockets. They are fixed and have no setting. The terminal says when the connecti
 | What                                     | Limit                           | Over it                                                                                |
 | ---------------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------- |
 | Connections from phones                  | 1024                            | the new one is refused                                                                 |
-| Requests to the `--remote` host at once  | 256                             | `503`                                                                                  |
+| Connections from one phone               | 768, and 1000 new ones in 10 s  | the new one is refused                                                                 |
+| Requests to the `--remote` host at once  | 256, from one phone 192         | `503`                                                                                  |
 | One request body (an upload)             | 256 MiB                         | `413`                                                                                  |
 | All request bodies at once               | 512 MiB                         | `503`                                                                                  |
 | Reaching a host                          | 15 s                            | the connection closes                                                                  |
@@ -95,18 +117,19 @@ it from your local dev server, and tunnels every other host untouched.
 
 ### When it does not work
 
-| Symptom                                                              | Cause                                                                 | Fix                                                                                                                                                                          |
-| -------------------------------------------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Safari cannot open `https://<mac-ip>:8888/` (TLS error)              | the proxy port speaks plain HTTP                                      | open `http://<mac-ip>:8888/`                                                                                                                                                 |
-| `http://webview-lens.check/` does not open                           | the iPhone does not use the proxy                                     | Configure Proxy → Manual on the Wi-Fi network you are on; Server = the IP the terminal prints (check for typos), Port `8888`                                                 |
-| The check opens but `…/__webview-lens/ok` shows "Not Private"        | the CA is installed but not trusted                                   | step 3: Certificate Trust Settings → enable full trust                                                                                                                       |
-| Both checks pass, the app still shows the stand                      | the app pins its certificates, or the page came from a cache          | test build without SSL pinning; reload the screen (or press Enter in the terminal)                                                                                           |
-| No `200 GET …` lines, only `[console…]` lines                        | `--logs` runs over USB, the page itself does not go through the proxy | step 5 first                                                                                                                                                                 |
-| `MITM FAIL … (UNABLE_TO_VERIFY_LEAF_SIGNATURE)` for `--bypass` paths | the stand uses a private CA that Node does not trust                  | start with `NODE_EXTRA_CA_CERTS=/path/to/stand-ca.pem`                                                                                                                       |
-| `No device has connected to the proxy at … in 30 s`                  | the iPhone does not reach this computer                               | the same Wi-Fi, not a guest network that isolates devices, no VPN on the phone ([details](troubleshooting.md#the-phone-cannot-reach-your-computer-keep-them-on-one-network)) |
-| `This computer's network address changed: A → B`                     | another network or a new DHCP lease                                   | Configure Proxy → Server B                                                                                                                                                   |
-| `Proxy refused client … (not a private network)`                     | the client is not on a private network                                | use the Mac's LAN IP on the same Wi-Fi                                                                                                                                       |
-| No internet on the iPhone after you stopped `dev`                    | the Wi-Fi proxy still points at the Mac                               | Configure Proxy → Off                                                                                                                                                        |
+| Symptom                                                              | Cause                                                                  | Fix                                                                                                                                                                          |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Safari cannot open `https://<mac-ip>:8888/` (TLS error)              | the proxy port speaks plain HTTP                                       | open `http://<mac-ip>:8888/`                                                                                                                                                 |
+| `http://webview-lens.check/` does not open                           | the iPhone does not use the proxy                                      | Configure Proxy → Manual on the Wi-Fi network you are on; Server = the IP the terminal prints (check for typos), Port `8888`                                                 |
+| The check opens but `…/__webview-lens/ok` shows "Not Private"        | the CA is installed but not trusted                                    | step 3: Certificate Trust Settings → enable full trust                                                                                                                       |
+| Both checks pass, the app still shows the stand                      | the app pins its certificates, or the page came from a cache           | test build without SSL pinning; reload the screen (or press Enter in the terminal)                                                                                           |
+| No `200 GET …` lines, only `[console…]` lines                        | `--logs` runs over USB, the page itself does not go through the proxy  | step 5 first                                                                                                                                                                 |
+| `MITM FAIL … (UNABLE_TO_VERIFY_LEAF_SIGNATURE)` for `--bypass` paths | the stand uses a private CA that Node does not trust                   | start with `NODE_EXTRA_CA_CERTS=/path/to/stand-ca.pem`                                                                                                                       |
+| `No device has connected to the proxy at … in 30 s`                  | the iPhone does not reach this computer                                | the same Wi-Fi, not a guest network that isolates devices, no VPN on the phone ([details](troubleshooting.md#the-phone-cannot-reach-your-computer-keep-them-on-one-network)) |
+| `This computer's network address changed: A → B`                     | another network or a new DHCP lease                                    | Configure Proxy → Server B                                                                                                                                                   |
+| `Proxy refused client … (not a private network)`                     | the client is not on a private network                                 | use the Mac's LAN IP on the same Wi-Fi                                                                                                                                       |
+| `Proxy refused … → localhost:4000: only programs on this computer …` | the app asks for a server on `localhost` that is not the `--local` one | let that server listen on the network (`0.0.0.0`) and use `http://<mac-ip>:4000` in the app                                                                                  |
+| No internet on the iPhone after you stopped `dev`                    | the Wi-Fi proxy still points at the Mac                                | Configure Proxy → Off                                                                                                                                                        |
 
 ## Linux: not checked with an iPhone yet
 

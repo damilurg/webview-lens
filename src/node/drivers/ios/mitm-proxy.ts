@@ -9,7 +9,7 @@ import { pipeline } from 'node:stream';
 import tls from 'node:tls';
 
 import { errorMessage, unbracketHost } from '../../../shared/utils.ts';
-import { createLogger } from '../../logger.ts';
+import { createLogger, createReporter } from '../../logger.ts';
 import { connectAndPipe, createSocketSet } from '../../fs-utils.ts';
 import {
     createUrlMapper,
@@ -20,6 +20,14 @@ import {
     type UrlMapper,
 } from '../../override.ts';
 import { buildIosMobileConfig, type CertPair, ensureRootCa, generateLeafCert } from './certs.ts';
+import {
+    createDestinationGuard,
+    createRate,
+    createShare,
+    isNowhere,
+    isThisComputer as isLoopbackClient,
+    type LookupAll,
+} from './mitm-access.ts';
 import { detectLanAddresses } from './network.ts';
 import { createBodyReader, PROXY_LIMITS, type ProxyLimits } from './mitm-limits.ts';
 import { certLandingPage, INTERCEPT_CHECK_PATH, page, PROXY_CHECK_HOST } from './mitm-pages.ts';
@@ -340,11 +348,21 @@ export interface IosMitmProxy {
     close(): Promise<void>;
 }
 
+/** The way for one client to a host. */
+interface Route {
+    /** Whether the address is closed to the client: known at once, or after `lookup`. */
+    isRefused: () => boolean;
+    /** For a device on the network: finds and checks the address, over connections of its own. */
+    lookup?: net.LookupFunction;
+    agent?: http.Agent;
+}
+
 /** Forwards an absolute-form plain HTTP proxy request (`GET http://host/path`) as is. */
 const forwardPlainHttp = (
     req: http.IncomingMessage,
     res: http.ServerResponse,
     target: URL,
+    { isRefused, lookup, agent }: Route,
     connectMs: number,
 ): void => {
     const headers = stripHopByHopHeaders(req.headers);
@@ -358,6 +376,8 @@ const forwardPlainHttp = (
             method: req.method,
             path: `${target.pathname}${target.search}`,
             headers,
+            ...(agent ? { agent } : {}),
+            ...(lookup ? { lookup } : {}),
         },
         (upstreamRes) => {
             res.writeHead(upstreamRes.statusCode ?? 502, stripHopByHopHeaders(upstreamRes.headers));
@@ -385,7 +405,7 @@ const forwardPlainHttp = (
 
             return;
         }
-        res.writeHead(502).end();
+        res.writeHead(isRefused() ? 403 : 502).end();
     });
     // The phone left: nobody reads the answer any more.
     res.on('close', () => upstream.destroy());
@@ -398,6 +418,13 @@ const forwardPlainHttp = (
  */
 export const startIosMitmProxy = (options: IosMitmProxyOptions): Promise<IosMitmProxy> =>
     startLimitedProxy(options, PROXY_LIMITS);
+
+/** What a test puts in the place of the network. */
+export interface ProxyInternals {
+    /** Whether a client is a program of this computer and not a device on the network. */
+    isThisComputer?: (address: string | undefined) => boolean;
+    lookup?: LookupAll;
+}
 
 /** `startIosMitmProxy` with other limits, for tests: reaching the real ones takes too long there. */
 export const startLimitedProxy = async (
@@ -418,6 +445,7 @@ export const startLimitedProxy = async (
         logger = { request: debugLog.info, error: debugLog.error },
     }: IosMitmProxyOptions,
     limits: ProxyLimits,
+    { isThisComputer = isLoopbackClient, lookup }: ProxyInternals = {},
 ): Promise<IosMitmProxy> => {
     const mapper = createUrlMapper({ remote, local, remoteBase, localBase });
     const targetHost = new URL(mapper.remoteOrigin).hostname;
@@ -433,16 +461,50 @@ export const startLimitedProxy = async (
         clearTimeout(waiting.get(socket));
         waiting.delete(socket);
     };
-    const reportedAt = new Map<string, number>();
-    /** A limit is met by many requests at once: once a minute says it. */
-    const reportLimit = (line: string) => {
-        const now = Date.now();
-
-        if (now - (reportedAt.get(line) ?? -Infinity) < 60_000) return;
-        reportedAt.set(line, now);
-        logger.error(line);
-    };
+    const reportLimit = createReporter(logger.error);
+    const connectionShare = createShare(limits.clientConnections);
+    const requestShare = createShare(limits.clientRequests);
+    const keepsPace = createRate(limits.clientBurst, limits.clientBurstMs);
+    const guard = createDestinationGuard({ localUrl, lookup });
+    /** Not the shared agent: it may hold connections that no device was allowed to open. */
+    const networkAgent = new http.Agent({ keepAlive: true });
     let answering = 0;
+
+    /** Closed addresses are for devices only; `onRefused` is called while the client still listens. */
+    const routeFor = (
+        client: string | undefined,
+        { host: name, port: targetPort }: ConnectTarget,
+        onRefused = () => {},
+    ): Route => {
+        let refused = false;
+        const isRefused = () => refused;
+
+        if (isThisComputer(client)) return { isRefused };
+
+        const refuseAddress = (address: string) => {
+            const shown = `${name.slice(0, 253).replace(/[^\w.:-]/g, '?')}:${targetPort}`;
+
+            debugLog.info(`refused ${client ?? 'unknown'} → ${shown}`, { address });
+            refused = true;
+            onRefused();
+            if (isNowhere(address)) return;
+            reportLimit(
+                `Proxy refused ${client ?? 'unknown'} → ${shown}: only programs on this computer reach ${address}. A server the phone needs has to listen on the network; open it at this computer's address there instead.`,
+            );
+        };
+
+        if (net.isIP(name) !== 0 && !guard.allows(name, targetPort)) {
+            refuseAddress(name);
+
+            return { isRefused };
+        }
+
+        return {
+            isRefused,
+            lookup: guard.lookupFor(targetPort, refuseAddress),
+            agent: networkAgent,
+        };
+    };
 
     /** Refuses a request over a limit; the rest of its body is not waited for. */
     const refuse = (res: http.ServerResponse, status: 413 | 503, reason: string) => {
@@ -472,8 +534,16 @@ export const startLimitedProxy = async (
 
             return;
         }
+
+        const client = req.socket.remoteAddress ?? 'unknown';
+
         if (answering >= limits.requests) {
             refuse(res, 503, `${limits.requests} requests are being answered already`);
+
+            return;
+        }
+        if (!requestShare.take(client)) {
+            refuse(res, 503, `${client} has ${limits.clientRequests} requests being answered`);
 
             return;
         }
@@ -559,6 +629,7 @@ export const startLimitedProxy = async (
         } finally {
             release();
             answering -= 1;
+            requestShare.giveBack(client);
         }
     });
 
@@ -639,7 +710,18 @@ export const startLimitedProxy = async (
 
                 return;
             }
-            forwardPlainHttp(req, res, url, limits.connectMs);
+
+            const route = routeFor(req.socket.remoteAddress, {
+                host: unbracketHost(url.hostname),
+                port: Number(url.port) || 80,
+            });
+
+            if (route.isRefused()) {
+                res.writeHead(403).end();
+
+                return;
+            }
+            forwardPlainHttp(req, res, url, route, limits.connectMs);
 
             return;
         }
@@ -672,6 +754,8 @@ export const startLimitedProxy = async (
     });
 
     let connections = 0;
+    /** Devices named in the terminal already. */
+    const named = new Set<string>();
 
     proxyServer.timeout = limits.httpIdleMs;
     proxyServer.maxConnections = limits.connections;
@@ -680,15 +764,38 @@ export const startLimitedProxy = async (
     });
     proxyServer.on('connection', (socket: net.Socket) => {
         sockets.add(socket);
-        if (allowClient(socket.remoteAddress)) {
-            connections += 1;
+
+        const client = socket.remoteAddress ?? 'unknown';
+
+        if (!allowClient(socket.remoteAddress)) {
+            reportLimit(`Proxy refused client ${client} (not a private network)`);
+            socket.destroy();
 
             return;
         }
-        logger.error(
-            `Proxy refused client ${socket.remoteAddress ?? 'unknown'} (not a private network)`,
+        connections += 1;
+        if (!keepsPace(client)) {
+            reportLimit(
+                `Proxy refused a connection of ${client}: more than ${limits.clientBurst} new connections in ${limits.clientBurstMs / 1000} s`,
+            );
+            socket.destroy();
+
+            return;
+        }
+        if (!connectionShare.take(client)) {
+            reportLimit(
+                `Proxy refused a connection of ${client}: ${limits.clientConnections} connections are open already`,
+            );
+            socket.destroy();
+
+            return;
+        }
+        socket.once('close', () => connectionShare.giveBack(client));
+        if (isThisComputer(socket.remoteAddress) || named.has(client) || named.size >= 100) return;
+        named.add(client);
+        logger.request(
+            `${client} uses the proxy. Not your phone? Stop this command: any device on this network can open your local server through it`,
         );
-        socket.destroy();
     });
 
     let lastTlsError = '';
@@ -718,6 +825,14 @@ export const startLimitedProxy = async (
             { client: clientSocket.remoteAddress },
         );
         if (!shouldInterceptHost(target.host, targetHost)) {
+            const forbid = () => clientSocket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+            const route = routeFor(clientSocket.remoteAddress, target, forbid);
+
+            if (route.isRefused()) {
+                clientSocket.destroySoon();
+
+                return;
+            }
             sockets.add(
                 connectAndPipe(
                     target.port,
@@ -727,7 +842,11 @@ export const startLimitedProxy = async (
                         clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
                         if (head.length > 0) upstream.write(head);
                     },
-                    { connectMs: limits.connectMs, idleMs: limits.tunnelIdleMs },
+                    {
+                        connectMs: limits.connectMs,
+                        idleMs: limits.tunnelIdleMs,
+                        lookup: route.lookup,
+                    },
                 ),
             );
 
@@ -786,6 +905,7 @@ export const startLimitedProxy = async (
                 // Open pages, tunnels and hot reload sockets would otherwise hold close() forever:
                 // Node no longer counts a socket as the server's after CONNECT or an upgrade.
                 sockets.destroyAll();
+                networkAgent.destroy();
             }),
     };
 };

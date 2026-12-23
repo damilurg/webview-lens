@@ -33,10 +33,11 @@ const connectTab = async (port: number): Promise<net.Socket> => {
     return tab;
 };
 
-const upgrade = (path: string): string =>
+const upgrade = (path: string, { host = 'localhost', origin = '' } = {}): string =>
     [
         `GET ${path} HTTP/1.1`,
-        'host: localhost',
+        `host: ${host}`,
+        ...(origin ? [`origin: ${origin}`] : []),
         'connection: Upgrade',
         'upgrade: websocket',
         'sec-websocket-version: 13',
@@ -47,6 +48,7 @@ const upgrade = (path: string): string =>
 
 const start = async () => {
     const port = await freePort();
+    const lines: string[] = [];
     const link = startDevtoolsHttpServer({
         port,
         label: 'DevTools link',
@@ -55,12 +57,12 @@ const start = async () => {
         onUpgrade: (_request, socket) => {
             socket.write('HTTP/1.1 101 Switching Protocols\r\n\r\n');
         },
-        log: () => undefined,
+        log: (line) => lines.push(line),
     });
 
     await sleep(50);
 
-    return { port, link };
+    return { port, link, lines };
 };
 
 describe('DevTools server', () => {
@@ -91,6 +93,93 @@ describe('DevTools server', () => {
             assert.match(answer.toString('latin1'), /^HTTP\/1\.1 400/);
             assert.equal((await fetch(link.url)).status, 200);
             tab.destroy();
+        } finally {
+            link.close();
+        }
+    });
+});
+
+describe('DevTools server: a site open in the same browser is not DevTools', () => {
+    const answerTo = async (port: number, headers: { host?: string; origin?: string }) => {
+        const tab = await connectTab(port);
+
+        tab.write(upgrade('/devtools/page/A', headers));
+
+        const [answer] = (await once(tab, 'data')) as [Buffer];
+
+        tab.destroy();
+
+        return answer.toString('latin1').split('\r\n')[0];
+    };
+
+    it('refuses the socket to other origins, among them a page of another local server', async () => {
+        const { port, link, lines } = await start();
+        const host = `localhost:${port}`;
+
+        try {
+            for (const origin of [
+                'https://evil.example.test',
+                `http://evil.example.test:${port}`,
+                `http://localhost.evil.example.test:${port}`,
+                `https://localhost:${port}`,
+                'http://localhost:1',
+                'http://localhost',
+                'null',
+                'file://',
+            ]) {
+                assert.match((await answerTo(port, { host, origin })) ?? '', / 403 /, origin);
+            }
+            assert.match(lines[0] ?? '', /refused https:\/\/evil\.example\.test/);
+        } finally {
+            link.close();
+        }
+    });
+
+    it('keeps its own tab at any name of this computer, chrome://inspect and scripts', async () => {
+        const { port, link, lines } = await start();
+        const host = `localhost:${port}`;
+
+        try {
+            for (const headers of [
+                { host, origin: `http://localhost:${port}` },
+                { host, origin: `http://127.0.0.1:${port}` },
+                { host: `127.0.0.1:${port}`, origin: `http://localhost:${port}` },
+                { host: `[::1]:${port}`, origin: `http://[::1]:${port}` },
+                { host, origin: 'devtools://devtools' },
+                { host },
+            ]) {
+                assert.match((await answerTo(port, headers)) ?? '', / 101 /, headers.origin);
+            }
+            assert.deepEqual(lines, []);
+        } finally {
+            link.close();
+        }
+    });
+
+    it('refuses a name that only points here (DNS rebinding), for pages and for the socket', async () => {
+        const { port, link } = await start();
+        const get = (host: string): Promise<number | undefined> =>
+            new Promise((resolve, reject) => {
+                http.get(
+                    { host: 'localhost', port, path: '/', headers: { host }, agent: false },
+                    (res) => {
+                        res.resume();
+                        resolve(res.statusCode);
+                    },
+                ).on('error', reject);
+            });
+
+        try {
+            const evil = `evil.example.test:${port}`;
+
+            assert.equal(await get(evil), 403);
+            assert.equal(await get('localhost.evil.example.test'), 403);
+            assert.equal(await get(`localhost:${port}`), 200);
+            assert.equal(await get(`127.0.0.1:${port}`), 200);
+            assert.match(
+                (await answerTo(port, { host: evil, origin: `http://${evil}` })) ?? '',
+                / 403 /,
+            );
         } finally {
             link.close();
         }

@@ -113,6 +113,8 @@ export interface PipeOptions {
     secure?: tls.ConnectionOptions | undefined;
     /** Give up when the target has not answered by then. */
     connectMs?: number;
+    /** Finds the addresses of the target's name. Default: as the system does. */
+    lookup?: net.LookupFunction | undefined;
     /** Close both sides after this long without a byte either way. Default: never. */
     idleMs?: number;
 }
@@ -127,7 +129,7 @@ export const connectAndPipe = (
     host: string,
     clientSocket: net.Socket,
     onConnect: (upstream: net.Socket) => void,
-    { secure, connectMs = 15_000, idleMs = 0 }: PipeOptions = {},
+    { secure, connectMs = 15_000, lookup, idleMs = 0 }: PipeOptions = {},
 ): net.Socket => {
     const ready = () => {
         clearTimeout(connecting);
@@ -137,7 +139,7 @@ export const connectAndPipe = (
     };
     const upstream: net.Socket = secure
         ? tls.connect({ ...secure, port, host }, ready)
-        : net.connect(port, host, ready);
+        : net.connect({ port, host, ...(lookup ? { lookup } : {}) }, ready);
     const cleanup = () => {
         upstream.destroy();
         clientSocket.destroy();

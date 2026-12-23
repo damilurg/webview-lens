@@ -46,6 +46,8 @@ iPhone (WKWebView)                         │   └─ --logs:   console / exce
   in memory.
 - `upgrade /devtools/*` is piped as raw TCP to the forwarded port, and the handshake is rewritten without
   `Origin`, which the debugging port rejects.
+- That `Origin` is checked first: only the tab opened at this address, `chrome://inspect` and programs that send none may
+  connect, and only by a name of this computer (`localhost`, `127.0.0.1`, `[::1]`). Another site open in the same browser gets `403`.
 
 ## Lab vitals (`src/node/vitals-lab.ts`)
 

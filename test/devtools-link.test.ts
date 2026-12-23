@@ -173,7 +173,7 @@ describe('DevTools link', () => {
                 [
                     'GET /devtools/page/OLD HTTP/1.1',
                     `host: localhost:${port}`,
-                    'origin: http://localhost:3300',
+                    `origin: http://localhost:${port}`,
                     'connection: Upgrade',
                     'upgrade: websocket',
                     'sec-websocket-version: 13',

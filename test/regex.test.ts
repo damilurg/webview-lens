@@ -405,6 +405,12 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
         negative: [no('::1:443'), no('[::1]:')],
         edge: [no('[]:443'), no('[::1]:443x'), no('[a]b]:1'), no('x[::1]:443')],
     },
+    [String.raw`node/drivers/ios/mitm-proxy.ts /[^\w.:-]/g`]: {
+        purpose: 'what a client put in a host name and must not reach the terminal as it is',
+        positive: [yes('a\u001b[31m', { count: 2 }), yes('a b', { count: 1 })],
+        negative: [no('api.example.test'), no('fe80::1'), no('my-mac_2.local')],
+        edge: [no(''), yes('\u009b'), yes('хост', { count: 4 }), yes('[::1]', { count: 2 })],
+    },
     [String.raw`node/drivers/ios/mitm-proxy.ts /unknown[_\s]ca|certificate[_\s]unknown|bad[_\s]certificate|alert.*certificate/i`]:
         {
             purpose: 'TLS errors that mean iOS does not trust the proxy CA',
