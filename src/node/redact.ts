@@ -85,7 +85,8 @@ const ENCODED_QUERIES = /(%(?:25)*(?:3f|23))[\w.~+-]+%(?:25)*3d(?:[^\s"'<>)]|[')
 /*
  * JSON kept in a string has a backslash before each of its quotes, and JSON inside that has three:
  * `{"a":"{\"b\":\"{\\\"token\\\":…}\"}"}`. So a quote below is `\\*["']`, a value without quotes does not
- * take the backslashes of the quote after it, and a word may follow an escaped line break (`\n`).
+ * take the backslashes of the quote after it, and a word may follow an escaped line break (`\n`). Some
+ * serializers write such a quote as `\u0022`, with the same count of backslashes.
  */
 
 /** `Authorization` and `Cookie` / `Set-Cookie` without quotes: the value runs to the end of the line. */
@@ -99,63 +100,245 @@ const JWTS = /(?:\b|(?<=\\[nrt]))eyJ(?<!(?:\b|(?<=\\[nrt]))eyJ[\w-]*?eyJ)[\w-]+\
 /** Two or more `name=value` joined by `;`: a cookie string (`document.cookie`). */
 const COOKIE_LISTS = /(?<![\w.-])[\w.-]+=(?<![\w.-]=[^;\s]*?=)[^;\s]*(?:;\s*[\w.-]+=[^;\s]*)+/g;
 
-/** `name: value`, `name=value`, `"name":value`; the value is cut when the name is a secret's. */
-const PAIRS =
-    /([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)((?:\\*["'])?\s*[:=]\s*)(?:[^\s"'&;,)}\][\\]|\\+(?!["'\\]))(?:[^\s"'&;,)}\]\\]|\\+(?!["'\\]))*/gi;
+/** Up to the value of `name: value`, `name=value`, `"name":value`, `name => value`. */
+const NAMES =
+    /([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)(?:(\\*)(?:["']|(?<=\\)u002[27]))?\s*(?:[:=]>?|\\+u003[ad])\s*/gi;
 
-/** `isSecretName` for a name found in a text: in `\npwd=…` the `n` belongs to the line break. */
+/** Up to the value of a list of two, a name and its value: `["accessToken","…"]`. */
+const ENTRIES = /\[\s*(\\*)(["']|(?<=\\)u002[27])([^\s"'\\]*)\1\2\s*,\s*/g;
+
+/** The same in fields, `{"name":"sid","value":"…"}`, and in a list as a page prints it: `{0: sid, 1: …}`. */
+const FIELDS =
+    /(?:(?:\b|(?<=\\u0022))(?:name|key|id|type)|\{0)(?:\\*["']|\\+u0022)?\s*:\s*(?:\\*["']|\\+u0022)?([^\s"'\\,]{1,99})(?:\\*["']|\\+u0022)?\s*,\s*(?:\\*["']|\\+u0022)?(?:value|1)(?:(\\*)(?:["']|(?<=\\)u0022))?\s*:\s*/g;
+
+/** Up to the value of a pair that is percent-encoded, once or more: `%22token%22%3A…`, `token%3D…`. */
+const ENCODED_NAMES =
+    /([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)(?:(?:%(?:25)*5c){0,31}%(?:25)*2[27](?:%(?:25)*20|\+)*(?:%(?:25)*3[ad]|[:=])|%(?:25)*3[ad])/gi;
+
+/** Up to the word after a name: `console.log('token', token)` prints `token …`. */
+const SPACED_NAMES = /([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)\s+/gi;
+
+/** What opens a value that ends at its own closing mark. */
+const OPENING = /(\\*)(["']|(?<=\\)u002[27]|[[{])/y;
+
+/** A value without quotes. */
+const BARE_VALUE =
+    /(?:[^\s"'&;,)}\][\\]|\\+(?!["'\\]|u002[267]))(?:[^\s"'&;,)}\]\\]|\\+(?!["'\\]|u002[267]))*/y;
+
+/** The rest of a percent-encoded word: where its value ends is encoded as well. */
+const ENCODED_VALUE = /(?:[^\s"'<>)]|[')]{1,99}(?=[\w&%=]))+/y;
+
+/** A word as long as a key. */
+const KEY = /[\w+-]{16,}[\w.~+/=-]*/y;
+
+/** `isSecretName` for a name found in a text: in `\npwd=…` and `%7Bpwd%3D…` it starts with a code's end. */
 const isSecretAt = (text: string, index: number, name: string): boolean =>
-    isSecretName(name) || (text[index - 1] === '\\' && isSecretName(name.slice(1)));
+    isSecretName(name) ||
+    (text[index - 1] === '\\' && isSecretName(name.slice(name.startsWith('u00') ? 5 : 1))) ||
+    (text[index - 1] === '%' && isSecretName(name.slice(2))) ||
+    (text[index - 2] === '%' && isSecretName(name.slice(1)));
+
+/** Where the backslashes before `at` start. */
+const startOfSlashes = (text: string, start: number, at: number): number => {
+    let first = at;
+
+    while (first > start && text[first - 1] === '\\') first -= 1;
+
+    return first;
+};
 
 /**
  * Where a quoted value ends: after the quote that closes it, or before the one that closes a string
  * around it (the value was cut short). A quote inside the value has more backslashes than the one that
  * opened it. Without either the rest of the text is the value.
  */
-const endOfValue = (text: string, start: number, slashes: number, quote: string): number => {
-    for (let at = text.indexOf(quote, start); at !== -1; at = text.indexOf(quote, at + 1)) {
-        let first = at;
+const endOfQuoted = (text: string, start: number, slashes: number, quote: string): number => {
+    const isCode = quote.startsWith('u');
+    // What an escaped backslash of the value takes here: 2, in JSON inside a string 4, one deeper 8.
+    const period = 2 ** (33 - Math.clz32(slashes));
+    const quotes = isCode ? /"|(?<=\\)u002[27]/g : /["']/g;
 
-        while (first > start && text[first - 1] === '\\') first -= 1;
+    quotes.lastIndex = start;
+    for (let match = quotes.exec(text); match !== null; match = quotes.exec(text)) {
+        const [found] = match;
+        const isOuter = found === '"' && isCode;
 
-        const before = at - first;
+        if (found !== quote && !isOuter) continue;
 
-        if (before < slashes) return first;
+        const first = startOfSlashes(text, start, match.index);
+        const before = match.index - first;
+
+        if (isOuter || before < slashes) return first;
         // The value itself may end with backslashes, each of them escaped.
-        if ((before - slashes) % (2 * slashes + 2) === 0) return at + 1;
+        if ((before - slashes) % period === 0) return quotes.lastIndex;
     }
 
     return text.length;
 };
 
 /**
- * Quoted values under a secret's name, `"name":"value"`, also in JSON inside a string. Only those are
- * skipped as a whole: any other value is searched, since it may hold JSON, a form body or headers.
+ * Where an object or a list ends that starts at `start`: after the bracket that closes it, or before a
+ * quote with fewer backslashes than its name's has, which closes the string around it.
  */
-const redactQuoted = (text: string): string => {
-    const starts = /([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)(?:\\*["'])?\s*[:=]\s*(\\*)(["'])/gi;
+const endOfGroup = (text: string, start: number, slashes: number): number => {
+    const marks = /[[\]{}"']|(?<=\\)u002[27]/g;
+    let depth = 0;
+
+    marks.lastIndex = start;
+    for (let match = marks.exec(text); match !== null; match = marks.exec(text)) {
+        const [mark] = match;
+
+        if (mark === '{' || mark === '[') {
+            depth += 1;
+            continue;
+        }
+        if (mark === '}' || mark === ']') {
+            depth -= 1;
+            if (depth === 0) return marks.lastIndex;
+            continue;
+        }
+
+        const first = startOfSlashes(text, start, match.index);
+        const before = match.index - first;
+
+        if (before < slashes) return first;
+        // Not a quote inside a word: an object printed without quotes has apostrophes (`note: don't`).
+        if ('[{:,=>( \t\r\n'.includes(text[first - 1] ?? '')) {
+            marks.lastIndex = endOfQuoted(text, marks.lastIndex, before, mark);
+        }
+    }
+
+    return text.length;
+};
+
+/** Where a quoted value, an object or a list at `start` ends; `slashes` are those of its name's quote. */
+const endOfOpened = (text: string, start: number, slashes: number): number | undefined => {
+    OPENING.lastIndex = start;
+
+    const [, before = '', mark = ''] = OPENING.exec(text) ?? [];
+
+    if (mark === '') return undefined;
+    if (mark === '{' || mark === '[') return endOfGroup(text, start, slashes);
+
+    return endOfQuoted(text, OPENING.lastIndex, before.length, mark);
+};
+
+const endOfMatch = (text: string, start: number, value: RegExp): number | undefined => {
+    value.lastIndex = start;
+
+    return value.test(text) ? value.lastIndex : undefined;
+};
+
+/**
+ * Cuts the values that follow the matches of `starts`. `endOf` says where the value ends; without an
+ * end nothing is cut and the value is searched, since it may hold JSON, a form body or another pair.
+ */
+const cutAfter = (
+    text: string,
+    starts: RegExp,
+    endOf: (match: RegExpExecArray, start: number) => number | undefined,
+): string => {
     let clean = '';
     let from = 0;
 
+    starts.lastIndex = 0;
     for (let match = starts.exec(text); match !== null; match = starts.exec(text)) {
-        const [, name = '', slashes = '', quote = ''] = match;
+        const start = starts.lastIndex;
+        const end = endOf(match, start);
 
-        if (!isSecretAt(text, match.index, name)) continue;
+        if (end === undefined) continue;
 
-        const opened = starts.lastIndex;
-
-        clean += text.slice(from, opened - slashes.length - 1) + REDACTED;
-        from = endOfValue(text, opened, slashes.length, quote);
-        starts.lastIndex = from;
+        clean += text.slice(from, start) + REDACTED;
+        from = end;
+        starts.lastIndex = end;
     }
 
     return clean + text.slice(from);
 };
 
+/** Quoted values, objects and lists under a secret's name, also in JSON inside a string. */
+const redactOpened = (text: string): string =>
+    cutAfter(text, NAMES, ({ index, 1: name = '', 2: slashes = '' }, start) =>
+        isSecretAt(text, index, name) ? endOfOpened(text, start, slashes.length) : undefined,
+    );
+
+/**
+ * Where a value ends that stands next to its name, not under it. A comma after it means a longer list,
+ * of names for one: `["token","user","page"]`.
+ */
+const endOfListed = (text: string, start: number, slashes: number): number | undefined => {
+    const end = endOfOpened(text, start, slashes) ?? endOfMatch(text, start, BARE_VALUE);
+
+    return end !== undefined && text[end] === ',' ? undefined : end;
+};
+
+const redactEntries = (text: string): string =>
+    cutAfter(text, ENTRIES, ({ 1: slashes = '', 3: name = '' }, start) =>
+        isSecretName(name) ? endOfListed(text, start, slashes.length) : undefined,
+    );
+
+const redactFields = (text: string): string =>
+    cutAfter(text, FIELDS, ({ 0: whole, 1: name = '', 2: slashes = '' }, start) => {
+        if (!isSecretName(name)) return undefined;
+        if (whole.startsWith('{0')) return endOfListed(text, start, slashes.length);
+
+        return endOfOpened(text, start, slashes.length) ?? endOfMatch(text, start, BARE_VALUE);
+    });
+
+/** Files whose name stands before a line number: `session.ts:10:5`. */
+const SOURCE_FILES = [
+    '.js',
+    '.mjs',
+    '.cjs',
+    '.jsx',
+    '.ts',
+    '.mts',
+    '.tsx',
+    '.vue',
+    '.svelte',
+    '.html',
+];
+
+/** A line in a file or a port of a host (`//session.example.test:8443`), not a value under a name. */
+const isPlace = (text: string, index: number, name: string, start: number): boolean =>
+    text[start - 1] === ':' &&
+    '0123456789'.includes(text[start] ?? ' ') &&
+    (text.startsWith('//', index - 2) || SOURCE_FILES.some((end) => name.endsWith(end)));
+
+/** Values without quotes under a secret's name. */
+const redactBare = (text: string): string =>
+    cutAfter(text, NAMES, ({ index, 1: name = '' }, start) =>
+        isSecretAt(text, index, name) && !isPlace(text, index, name, start)
+            ? endOfMatch(text, start, BARE_VALUE)
+            : undefined,
+    );
+
+const redactEncoded = (text: string): string =>
+    cutAfter(text, ENCODED_NAMES, ({ index, 1: name = '' }, start) =>
+        isSecretAt(text, index, name) ? endOfMatch(text, start, ENCODED_VALUE) : undefined,
+    );
+
+/** Letters with digits, in mixed case or with several digits: made by a machine, not a word. */
+const looksRandom = (word: string): boolean => {
+    const digits = [...word].filter((char) => char >= '0' && char <= '9').length;
+    const hasLower = word !== word.toUpperCase();
+    const hasUpper = word !== word.toLowerCase();
+
+    return digits > 0 && (hasLower || hasUpper) && ((hasLower && hasUpper) || digits >= 4);
+};
+
+/** A word that looks like a key after a secret's name and a space; an ordinary word stays. */
+const redactSpaced = (text: string): string =>
+    cutAfter(text, SPACED_NAMES, ({ index, 1: name = '' }, start) => {
+        const end = isSecretAt(text, index, name) ? endOfMatch(text, start, KEY) : undefined;
+
+        return end !== undefined && looksRandom(text.slice(start, end)) ? end : undefined;
+    });
+
 /** The text with tokens, cookies, credentials and address queries replaced by `[redacted]`. */
-export const redactSecrets = (text: string): string =>
-    // Quoted values first: the rules after it stop at a quote, also at one inside a value.
-    redactQuoted(text)
+export const redactSecrets = (text: string): string => {
+    // Values with an end of their own first: the rules after them stop at a quote, also at one inside.
+    const clean = redactFields(redactEntries(redactOpened(text)))
         .replace(URLS, (rest, scheme: string) =>
             ['?', '#', '@'].some((mark) => rest.includes(mark))
                 ? withoutSecrets(`${scheme}${rest}`).slice(scheme.length)
@@ -172,10 +355,10 @@ export const redactSecrets = (text: string): string =>
         .replace(CREDENTIALS, '$1')
         .replace(QUERIES, `$1${REDACTED}`)
         .replace(PATH_TAILS, `$1${REDACTED}`)
-        .replace(ENCODED_QUERIES, `$1${REDACTED}`)
-        .replace(PAIRS, (match, name: string, separator: string, index: number, whole: string) =>
-            isSecretAt(whole, index, name) ? `${name}${separator}${REDACTED}` : match,
-        );
+        .replace(ENCODED_QUERIES, `$1${REDACTED}`);
+
+    return redactSpaced(redactBare(redactEncoded(clean)));
+};
 
 /**
  * `isSecretName` for names in markup, where a short secret name is often one part of a longer one:
@@ -193,15 +376,6 @@ const BASE64 = /(?<![\w.:/+-])[\w+/]{32,}={0,2}/g;
 
 /** A word long enough for a key, a session id or a UUID. */
 const LONG_WORDS = /[\w-]{20,}/g;
-
-/** Letters with digits, in mixed case or with several digits: made by a machine, not a word. */
-const looksRandom = (word: string): boolean => {
-    const digits = [...word].filter((char) => char >= '0' && char <= '9').length;
-    const hasLower = word !== word.toUpperCase();
-    const hasUpper = word !== word.toLowerCase();
-
-    return digits > 0 && (hasLower || hasUpper) && ((hasLower && hasUpper) || digits >= 4);
-};
 
 const redactRandom = (word: string): string => (looksRandom(word) ? REDACTED : word);
 

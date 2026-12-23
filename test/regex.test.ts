@@ -619,40 +619,161 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
                 yes('x !=a=1=2;b=3', { count: 1 }),
             ],
         },
-    [String.raw`node/redact.ts /([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)((?:\\*["'])?\s*[:=]\s*)(?:[^\s"'&;,)}\][\\]|\\+(?!["'\\]))(?:[^\s"'&;,)}\]\\]|\\+(?!["'\\]))*/gi`]:
+    [String.raw`node/redact.ts /([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)(?:(\\*)(?:["']|(?<=\\)u002[27]))?\s*(?:[:=]>?|\\+u003[ad])\s*/gi`]:
         {
-            purpose: 'name: value / name=value pairs whose value is cut when the name is a secret',
+            purpose: 'a name up to its value, also in JSON inside a string (read_logs, read_dom)',
             positive: [
                 yes('token: abc, user=anna', { count: 2 }),
-                yes('{"otp":123}', { groups: ['otp', '":'] }),
-                yes(String.raw`{\"otp\" : 123}`, { groups: ['otp', String.raw`\" : `] }),
+                yes('{"otp":123}', { count: 1 }),
+                yes(String.raw`{\"otp\" : 123}`, { count: 1 }),
+                yes('user: token=x', { count: 2 }),
+                yes(String.raw`\u0022token\u0022:\u0022x`, { count: 1 }),
             ],
-            negative: [no('just words'), no('1=2'), no('{"password":"two words"}'), no('')],
+            negative: [no('just words'), no('1=2'), no('"token","abc"'), no('')],
             edge: [
                 yes('A=1', { count: 1 }),
                 no('!a!=1'),
-                no('token: [redacted]'),
-                no(String.raw`\"token\":\"abc\"`),
-                yes(String.raw`a=b\/c\"`, { count: 1 }),
                 yes('1a.b1=2 "c-d":3', { count: 2 }),
+                yes('a => 1', { count: 1 }),
+                yes(String.raw`pwd\u003dx`, { count: 1 }),
+                no('tokenu0022 x'),
             ],
         },
-    [String.raw`node/redact.ts /([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)(?:\\*["'])?\s*[:=]\s*(\\*)(["'])/gi`]:
+    [String.raw`node/redact.ts /\[\s*(\\*)(["']|(?<=\\)u002[27])([^\s"'\\]*)\1\2\s*,\s*/g`]: {
+        purpose: 'a list that starts with a name, up to what follows it (read_logs, read_dom)',
+        positive: [
+            yes('["accessToken","x"]', { count: 1 }),
+            yes(String.raw`[[\"a\", \"x\"],[\"b\",1]]`, { count: 2 }),
+            yes(String.raw`[\u0022a\u0022,1]`, { count: 1 }),
+        ],
+        negative: [no('["token"]'), no('{"token":"x"}'), no('')],
+        edge: [
+            no('["two words","x"]'),
+            no(String.raw`["a\",1]`),
+            yes("[ 'a' , 1", { count: 1 }),
+            no('[a, 1]'),
+            no('[xax,1]'),
+        ],
+    },
+    [String.raw`node/redact.ts /(?:(?:\b|(?<=\\u0022))(?:name|key|id|type)|\{0)(?:\\*["']|\\+u0022)?\s*:\s*(?:\\*["']|\\+u0022)?([^\s"'\\,]{1,99})(?:\\*["']|\\+u0022)?\s*,\s*(?:\\*["']|\\+u0022)?(?:value|1)(?:(\\*)(?:["']|(?<=\\)u0022))?\s*:\s*/g`]:
         {
-            purpose: 'the start of a quoted value and its name, also in JSON inside a string',
+            purpose: 'a name in a field and the field of its value after it (read_logs, read_dom)',
             positive: [
-                yes('{"password":"two words"}', { groups: ['password', '', '"'] }),
-                yes(String.raw`{\"token\":\"abc\"}`, { groups: ['token', '\\', '"'] }),
-                yes('sid = \'x\' pwd: "y"', { count: 2 }),
+                yes('{"name":"sid","value":"x"}', { count: 1 }),
+                yes('{name: sid, value: x}', { count: 1 }),
+                yes('{0: sid, 1: x}', { count: 1 }),
+                yes(String.raw`{\"key\":\"sid\",\"value\":\"x\"}`, { count: 1 }),
+                yes(String.raw`{\u0022name\u0022:\u0022sid\u0022,\u0022value\u0022:1}`, {
+                    count: 1,
+                }),
             ],
-            negative: [no('token: abc'), no('"token","abc"'), no('')],
+            negative: [no('{"name":"sid","path":"/"}'), no('{0: sid}'), no('')],
             edge: [
-                yes("TOKEN='", { groups: ['TOKEN', '', "'"] }),
-                yes(String.raw`\\\"a.b-c\\\" : \\\"`, { groups: ['a.b-c', '\\'.repeat(3), '"'] }),
-                no(String.raw`token:\n"`),
-                no('1="x"'),
+                no('{hostname: a, value: 1}'),
+                no('{names: a, value: 1}'),
+                no('{name: two words, value: 1}'),
+                no('{name: , value: 1}'),
+                no(`{name: ${'a'.repeat(100)}, value: 1}`),
+                yes('type : a , value : 1', { count: 1 }),
             ],
         },
+    [String.raw`node/redact.ts /([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)(?:(?:%(?:25)*5c){0,31}%(?:25)*2[27](?:%(?:25)*20|\+)*(?:%(?:25)*3[ad]|[:=])|%(?:25)*3[ad])/gi`]:
+        {
+            purpose: 'a percent-encoded name up to its value (read_logs, read_dom)',
+            positive: [
+                yes('%22token%22%3A%22x%22', { count: 1 }),
+                yes('token%3Dx sid%253Dx', { count: 2 }),
+                yes('%5C%22a%5C%22%3A1', { count: 1 }),
+            ],
+            negative: [no('%22token%22'), no('token=x'), no('')],
+            edge: [
+                yes('%22a%22:1', { count: 1 }),
+                yes('A%22+%3a+1', { count: 1 }),
+                no('1%3A2'),
+                yes('%2522a%2522%2520%253A1', { count: 1 }),
+                no('%22a%22%2C1'),
+            ],
+        },
+    [String.raw`node/redact.ts /([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)\s+/gi`]: {
+        purpose: 'a word up to the next one: console.log("token", token) (read_logs, read_dom)',
+        positive: [yes('token x', { count: 1 }), yes('the token\tx', { count: 2 })],
+        negative: [no('token'), no('1 2'), no('')],
+        edge: [
+            yes('Token X', { count: 1 }),
+            yes('a.b-c 1', { count: 1 }),
+            no('token: 1'),
+            yes('A 1', { count: 1 }),
+        ],
+    },
+    [String.raw`node/redact.ts /(\\*)(["']|(?<=\\)u002[27]|[[{])/y`]: {
+        purpose:
+            'what opens a value that has a closing mark: a quote, a bracket (read_logs, read_dom)',
+        positive: [
+            yes('"x"', { groups: ['', '"'] }),
+            yes(String.raw`\"x`, { groups: ['\\', '"'] }),
+            yes('[1]', { groups: ['', '['] }),
+            yes('{', { groups: ['', '{'] }),
+        ],
+        negative: [no('x"'), no(']'), no('')],
+        edge: [
+            yes(String.raw`\\u0022x`, { groups: ['\\'.repeat(2), 'u0022'] }),
+            no('u0022'),
+            no(' "'),
+        ],
+    },
+    [String.raw`node/redact.ts /(?:[^\s"'&;,)}\][\\]|\\+(?!["'\\]|u002[267]))(?:[^\s"'&;,)}\]\\]|\\+(?!["'\\]|u002[267]))*/y`]:
+        {
+            purpose: 'a value without quotes (read_logs, read_dom)',
+            positive: [yes('abc, d'), yes('123}'), yes(String.raw`b\/c\"`)],
+            negative: [no('"x"'), no('[1]'), no(''), no(' x')],
+            edge: [
+                yes('{x'),
+                no(String.raw`\"x`),
+                no(String.raw`\u0022x`),
+                no(String.raw`\u0026`),
+                yes(String.raw`\x`),
+            ],
+        },
+    [String.raw`node/redact.ts /(?:[^\s"'<>)]|[')]{1,99}(?=[\w&%=]))+/y`]: {
+        purpose: 'the rest of a percent-encoded word (read_logs, read_dom)',
+        positive: [yes('%22x%22%7D'), yes("a''b")],
+        negative: [no(' x'), no('"x"'), no('')],
+        edge: [no("')"), no(') x'), yes("')x")],
+    },
+    [String.raw`node/redact.ts /[\w+-]{16,}[\w.~+/=-]*/y`]: {
+        purpose: 'a word as long as a key after a name and a space (read_logs, read_dom)',
+        positive: [yes('a'.repeat(16)), yes('a1b2c3d4e5f6a7b8/x+y==')],
+        negative: [no('refreshed'), no('a'.repeat(15)), no('')],
+        edge: [
+            no(`/${'a'.repeat(16)}`),
+            no(`${'a'.repeat(8)}.${'a'.repeat(8)}`),
+            yes('+'.repeat(16)),
+        ],
+    },
+    [String.raw`node/redact.ts /"|(?<=\\)u002[27]/g`]: {
+        purpose: 'the end of a value whose quotes are written as \\u0022 (read_logs, read_dom)',
+        positive: [
+            yes(String.raw`x\u0022,"`, { count: 2 }),
+            yes(String.raw`x\\u0027`, { count: 1 }),
+        ],
+        negative: [no('u0022'), no("'"), no('')],
+        edge: [no(String.raw`\u0023`), yes(String.raw`\"`, { count: 1 })],
+    },
+    [String.raw`node/redact.ts /["']/g`]: {
+        purpose: 'the end of a quoted value (read_logs, read_dom)',
+        positive: [yes('x"', { count: 1 }), yes(`'"`, { count: 2 })],
+        negative: [no('x'), no('')],
+        edge: [yes(String.raw`\"`, { count: 1 }), no('`')],
+    },
+    [String.raw`node/redact.ts /[[\]{}"']|(?<=\\)u002[27]/g`]: {
+        purpose: 'brackets and quotes inside an object or a list (read_logs, read_dom)',
+        positive: [
+            yes('{"a":[1]}', { count: 6 }),
+            yes(String.raw`{\u0022a\u0022:1}`, { count: 4 }),
+        ],
+        negative: [no('a: (1)'), no('')],
+        edge: [no('u0022'), yes("don't", { count: 1 })],
+    },
     [String.raw`node/redact.ts /([?#])[^\s"'<>)=?#]+=(?:[^\s"'<>)]|[')](?=[\w&%=]))*/g`]: {
         purpose: 'the query or fragment of an address that may be relative (read_logs, read_dom)',
         positive: [

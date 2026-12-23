@@ -146,7 +146,9 @@ pages (addresses without the query string), `read_logs` gives the console, uncau
 failed requests of the page on screen. Its first call returns what the console still holds, each next
 call what came since the previous one. Tokens, cookies, `Authorization` values and address queries
 (of relative addresses too: `/login?ticket=…`, `#access_token=…`) are replaced by `[redacted]` before
-they reach the agent, also in JSON kept as a string inside other JSON.
+they reach the agent, also in JSON kept as a string inside other JSON; an object under such a name
+(`"tokens":{…}`) goes as a whole. Secrets are found by their names and shape, so one without a telling name
+(`/reset/…`, `pin: 1234`) stays: use a test account.
 
 `read_dom` gives the elements of the page on screen as indented HTML: attributes, visible text and open
 shadow roots. On a long page the agent asks for one part with a CSS `selector`. Form values, text in

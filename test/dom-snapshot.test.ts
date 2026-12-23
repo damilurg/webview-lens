@@ -111,6 +111,8 @@ const LEAKY: readonly FakeNode[] = [
     // Attributes whose value holds a secret.
     el('div', { 'data-state': '{"accessToken":"SYNTH13","step":2}' }),
     el('div', { 'x-data': "{ apiKey: 'SYNTH14' }" }),
+    el('div', { 'data-session': '{"tokens":{"access":"SYNTH47"},"list":[["pwd","SYNTH47"]]}' }),
+    el('div', { 'data-state': '{"tokens":{"access":"SYNTH48"},"list":[["pwd","SYNTH48"]]}' }),
     el('div', { 'data-store': String.raw`{"user":"{\"accessToken\":\"SYNTH46 a\\\"SYNTH46\"}"}` }),
     el('div', { 'data-key': OPAQUE }),
     el('div', { 'data-blob': BASE64 }),

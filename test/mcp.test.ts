@@ -303,6 +303,8 @@ describe('read_logs', () => {
             { level: 'log', text: '[console.log] cookie sid=SYNTH3; theme=dark' },
             { level: 'error', text: '[network] 401 GET https://api.example.test/x?key=SYNTH4' },
             { level: 'error', text: '[exception] Error: {"refresh_token":"SYNTH5"}' },
+            { level: 'log', text: '[console.log] {"tokens":{"access":"SYNTH8"},"n":1}' },
+            { level: 'log', text: '[console.log] user: token=SYNTH9' },
             { level: 'error', text: '[network] 401 GET /login?ticket=SYNTH6' },
             {
                 level: 'error',
@@ -315,12 +317,14 @@ describe('read_logs', () => {
         assert.equal(result.page, 'https://stand.example.test/cabinet');
         assert.deepEqual(
             result.entries.map(({ level }) => level),
-            ['info', 'log', 'log', 'log', 'error', 'error', 'error', 'error'],
+            ['info', 'log', 'log', 'log', 'error', 'error', 'log', 'log', 'error', 'error'],
         );
         assert.equal(result.entries[4]?.text, '[network] 401 GET https://api.example.test/x');
-        assert.equal(result.entries[6]?.text, '[network] 401 GET /login?[redacted]');
+        assert.equal(result.entries[6]?.text, '[console.log] {"tokens":[redacted],"n":1}');
+        assert.equal(result.entries[7]?.text, '[console.log] user: token=[redacted]');
+        assert.equal(result.entries[8]?.text, '[network] 401 GET /login?[redacted]');
         assert.equal(
-            result.entries[7]?.text,
+            result.entries[9]?.text,
             String.raw`[console.error] POST /pay 500 {"body":"{\"access_token\":[redacted],\"n\":1}"}`,
         );
     });

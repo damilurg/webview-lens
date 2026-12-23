@@ -173,6 +173,116 @@ const NESTED: readonly (readonly [line: string, clean: string])[] = [
     ],
 ];
 
+/** Values that are not one quoted string right after their name; then what is left of the line. */
+const SHAPES: readonly (readonly [line: string, clean: string])[] = [
+    // An object or a list under a secret's name goes as a whole, brackets and quotes in it included.
+    [
+        '[console.log] {"tokens":{"access":"SYNTH1","n":[1,{"r":"SYNTH1"}]},"page":1}',
+        '[console.log] {"tokens":[redacted],"page":1}',
+    ],
+    [
+        '[console.log] {"session":["SYNTH2",{"id":"SYNTH2"}],"page":1}',
+        '[console.log] {"session":[redacted],"page":1}',
+    ],
+    [
+        String.raw`[console.log] {"tokens" : { "a": "}\"]SYNTH3", "b": "SYNTH3" }, "page": 1}`,
+        '[console.log] {"tokens" : [redacted], "page": 1}',
+    ],
+    [
+        "[console.log] {tokens: {access: 'SYNTH4', note: don't, id: SYNTH4}, page: 1}",
+        '[console.log] {tokens: [redacted], page: 1}',
+    ],
+    ['[console.log] tokens = [SYNTH5, SYNTH5] done', '[console.log] tokens = [redacted] done'],
+    [
+        String.raw`[console.log] {"b":"{\"tokens\":{\"a\":\"}SYNTH6\"},\"n\":1}","n":1}`,
+        String.raw`[console.log] {"b":"{\"tokens\":[redacted],\"n\":1}","n":1}`,
+    ],
+    // Cut short by the page inside the object: what is around the string stays.
+    [
+        String.raw`[console.log] {"b":"{\"tokens\":{\"a\":\"SYNTH7…","n":1}`,
+        String.raw`[console.log] {"b":"{\"tokens\":[redacted]","n":1}`,
+    ],
+    [
+        String.raw`[console.log] {"b":"{\"tokens\":{\"a\":77977","n":1}`,
+        String.raw`[console.log] {"b":"{\"tokens\":[redacted]","n":1}`,
+    ],
+    ['[console.log] {"tokens":{"a":["SYNTH8", ', '[console.log] {"tokens":[redacted]'],
+    // A pair right after another name.
+    ['[console.log] user: token=SYNTH9 ok', '[console.log] user: token=[redacted] ok'],
+    ['[console.log] body=token=SYNTH10&n=1', '[console.log] body=token=[redacted]&n=1'],
+    ['[console.log] a:b:pwd:SYNTH11', '[console.log] a:b:pwd:[redacted]'],
+    [
+        '[console.log] at https://a.example.test/token=SYNTH12/x',
+        '[console.log] at https://a.example.test/token=[redacted]',
+    ],
+    ['[console.log] {token => SYNTH13}', '[console.log] {token => [redacted]}'],
+    ['[console.log] {"token" => "SYNTH14"}', '[console.log] {"token" => [redacted]}'],
+    // Quotes and `=` written as \u0022 and \u003d, as PHP and Gson do.
+    [
+        String.raw`[console.log] {"b":"{\u0022token\u0022:\u0022two SYNTH15\u0022,\u0022n\u0022:1}"}`,
+        String.raw`[console.log] {"b":"{\u0022token\u0022:[redacted],\u0022n\u0022:1}"}`,
+    ],
+    [
+        String.raw`[console.log] {"b":"{\u0022pwd\u0022:\u0022a\\\u0022SYNTH16\u0022,\u0022otp\u0022:77977}"}`,
+        String.raw`[console.log] {"b":"{\u0022pwd\u0022:[redacted],\u0022otp\u0022:[redacted]}"}`,
+    ],
+    [
+        String.raw`[console.log] {"b":"{\u0022tokens\u0022:{\u0022a\u0022:\u0022SYNTH17\u0022}}"}`,
+        String.raw`[console.log] {"b":"{\u0022tokens\u0022:[redacted]}"}`,
+    ],
+    [
+        String.raw`[console.log] {"b":"{\u0022token\u0022:\u0022SYNTH18…","n":1}`,
+        String.raw`[console.log] {"b":"{\u0022token\u0022:[redacted]","n":1}`,
+    ],
+    [
+        String.raw`[console.log] {"b":"n=1\u0026pwd\u003dSYNTH19\u0026m=1"}`,
+        String.raw`[console.log] {"b":"n=1\u0026pwd\u003d[redacted]\u0026m=1"}`,
+    ],
+    // JSON and pairs percent-encoded, once and twice: from the secret on the word is cut.
+    [
+        '[console.log] %7B%22n%22%3A1%2C%22token%22%3A%22SYNTH20%22%7D done',
+        '[console.log] %7B%22n%22%3A1%2C%22token%22%3A[redacted] done',
+    ],
+    [
+        '[console.log] %257B%2522tokens%2522%253A%257B%2522a%2522%253A%2522SYNTH21',
+        '[console.log] %257B%2522tokens%2522%253A[redacted]',
+    ],
+    ['[console.log] user=%7Bsid%3ASYNTH22%7D', '[console.log] user=%7Bsid%3A[redacted]'],
+    ['[console.log] {%22otp%22:%22SYNTH23%22}', '[console.log] {%22otp%22:[redacted]'],
+    [
+        '[console.log] %7B%22b%22%3A%22%7B%5C%22token%5C%22%3A%5C%22SYNTH24%5C%22%7D%22%7D',
+        '[console.log] %7B%22b%22%3A%22%7B%5C%22token%5C%22%3A[redacted]',
+    ],
+    // A name and its value side by side: `Object.entries`, headers, cookies.
+    [
+        '[console.log] [["accessToken","SYNTH25"],["theme","dark"]]',
+        '[console.log] [["accessToken",[redacted]],["theme","dark"]]',
+    ],
+    [
+        String.raw`[console.log] {"b":"[[\"sid\",\"SYNTH26\"],[\"otp\", 77977]]"}`,
+        String.raw`[console.log] {"b":"[[\"sid\",[redacted]],[\"otp\", [redacted]]]"}`,
+    ],
+    ['[console.log] ["tokens",{"a":"SYNTH27"}]', '[console.log] ["tokens",[redacted]]'],
+    ['[console.log] ["token","SYNTH28 SYN', '[console.log] ["token",[redacted]'],
+    [
+        '[console.log] {"name":"connect.sid","value":"SYNTH29","path":"/"}',
+        '[console.log] {"name":"connect.sid","value":[redacted],"path":"/"}',
+    ],
+    [
+        String.raw`[console.log] {"b":"{\u0022name\u0022:\u0022sid\u0022,\u0022value\u0022:\u0022SYNTH32\u0022}"}`,
+        String.raw`[console.log] {"b":"{\u0022name\u0022:\u0022sid\u0022,\u0022value\u0022:[redacted]}"}`,
+    ],
+    ["[console.log] %22pwd%22%3A%22a''SYNTH33%22", '[console.log] %22pwd%22%3A[redacted]'],
+    // The same as a page prints an object and a list without quotes.
+    ['[console.log] {name: sid, value: SYNTH30}', '[console.log] {name: sid, value: [redacted]}'],
+    ['[console.log] {0: accessToken, 1: SYNTH31}', '[console.log] {0: accessToken, 1: [redacted]}'],
+    // `console.log('token', token)`: only a value that looks like a key.
+    [
+        '[console.log] token SYNTHa1b2c3d4e5f6 (/src/app.ts:10:5)',
+        '[console.log] token [redacted] (/src/app.ts:10:5)',
+    ],
+];
+
 /** What a page logs as one word of any length, and what made a rule start over at every character. */
 const LONG: readonly (readonly [what: string, part: string])[] = [
     ['base64', 'iVBORw0KGgo/AAAANSUhEUg+'],
@@ -197,6 +307,24 @@ const LONG: readonly (readonly [what: string, part: string])[] = [
     ['names without an end of their value', '"token":\\"'],
     ['names of secrets, each quoted deeper', '\\\\\\"token\\\\\\":\\\\\\"a\\"'],
     ['headers with backslashes', 'cookie:\\\\"'],
+    ['objects without an end', '"token":{'],
+    ['objects under a secret name', '"token":{"a":"b"},'],
+    ['lists in lists', '["token",['],
+    ['a name and a value without an end', '["token","a'],
+    ['a name and a value in different quotes', `['token',"b' `],
+    ['named values', '{"name":"sid","value":"a'],
+    ['pairs in pairs', 'a:token='],
+    ['names and pairs', 'a:b='],
+    ['escaped quote codes', '\\u0022'],
+    ['quote codes with a name', '\\u0022token\\u0022:\\u0022a'],
+    ['percent signs', '%25'],
+    ['fields without a value', 'name:'],
+    ['brackets after an encoded name', "token%3D'')"],
+    ['encoded quotes', 'a%22'],
+    ['encoded backslashes', 'a%5C'],
+    ['encoded pairs', 'a%3Ab%22'],
+    ['secret names and spaces', 'token '],
+    ['opening brackets', '["'],
 ];
 
 describe('redactSecrets: what reaches a coding agent', () => {
@@ -240,6 +368,10 @@ describe('redactSecrets: what reaches a coding agent', () => {
         for (const [line, clean] of NESTED) assert.equal(redactSecrets(line), clean);
     });
 
+    it('cuts objects, lists, pairs after a name, encoded quotes and names next to their value', () => {
+        for (const [line, clean] of SHAPES) assert.equal(redactSecrets(line), clean);
+    });
+
     it('JSON inside JSON is cut at any depth: a token, text with quotes, a number, headers', () => {
         const secrets = {
             access_token: 'SYNTH1',
@@ -250,6 +382,10 @@ describe('redactSecrets: what reaches a coding agent', () => {
                 Cookie: 'a=1; t=SYNTH4',
             },
             url: 'https://a.example.test/in?ticket=SYNTH5',
+            tokens: { access: 'SYNTH7 "}" \\', list: ['SYNTH7', { id: 779911 }] },
+            entries: [['refreshToken', 'SYNTH8 "]']],
+            cookies: [{ name: 'sid', value: 'SYNTH9' }],
+            form: 'user: token=SYNTH10',
             log: `line\nBearer SYNTH6\n${JWT}`,
             page: 'cart',
         };
@@ -267,7 +403,16 @@ describe('redactSecrets: what reaches a coding agent', () => {
 
     it('JSON inside JSON cut short at any character leaves no part of a token', () => {
         for (const depth of [0, 1, 2, 3]) {
-            const line = nested({ page: 1, token: 'SYNTH "SYNTH" SYNTH', pwd: 'SYNTH' }, depth);
+            const line = nested(
+                {
+                    page: 1,
+                    token: 'SYNTH "SYNTH" SYNTH',
+                    pwd: 'SYNTH',
+                    tokens: { a: 'SYNTH "}" SYNTH', b: ['SYNTH'] },
+                    list: [['token', 'SYNTH "]" SYNTH']],
+                },
+                depth,
+            );
 
             for (let length = 1; length <= line.length; length += 1) {
                 assert.doesNotMatch(
@@ -353,6 +498,14 @@ describe('redactSecrets: what reaches a coding agent', () => {
             '[console.log] mail anna@example.test // todo @anna',
             String.raw`[console.log] {"b":"{\"user\":\"Anna \\\"A\\\"\",\"path\":\"C:\\\\new\"}"}`,
             '[console.log] {"message":"Unexpected token","user":"anna"}',
+            // A place in the code and a port are not a value, whatever the file or the host is called.
+            '[console.log] (webpack:///src/session.ts:10:5) (/src/auth/token.js:3:1)',
+            '[exception] Error: x\n    at f (https://session.example.test:8443/token-a1b2.js:10:5)',
+            '[console.log] {"steps":["token","user","page"],"errors":["bad token","retry"]}',
+            '[console.log] {0: token, 1: user, 2: page} {name: anna, value: 5}',
+            '[console.log] token refreshed, session checkout-delivery-address',
+            '[console.log] {"items":{"a":[1,{"b":"x"}]},"user":{"name":"anna"}} a:b:c=1',
+            String.raw`[console.log] {"b":"{\u0022page\u0022:\u0022cart\u0022}"} %7B%22page%22%3A1%7D`,
             '',
         ]) {
             assert.equal(redactSecrets(line), line);
@@ -360,7 +513,10 @@ describe('redactSecrets: what reaches a coding agent', () => {
     });
 
     it('is stable: redacting twice changes nothing more', () => {
-        for (const line of [...LEAKY, ...[...ADDRESSES, ...NESTED].map(([text]) => text)]) {
+        for (const line of [
+            ...LEAKY,
+            ...[...ADDRESSES, ...NESTED, ...SHAPES].map(([text]) => text),
+        ]) {
             const once = redactSecrets(line);
 
             assert.equal(redactSecrets(once), once);
@@ -370,8 +526,11 @@ describe('redactSecrets: what reaches a coding agent', () => {
 
 describe('redactMarkup: text and attributes of a page (read_dom)', () => {
     it('cuts all that redactSecrets cuts', () => {
-        for (const line of [...LEAKY, ...[...ADDRESSES, ...NESTED].map(([text]) => text)]) {
-            assert.doesNotMatch(redactMarkup(line), /SYNTH|U1lOVEg|eyJ/, line);
+        for (const line of [
+            ...LEAKY,
+            ...[...ADDRESSES, ...NESTED, ...SHAPES].map(([text]) => text),
+        ]) {
+            assert.doesNotMatch(redactMarkup(line), /SYNTH|77977|U1lOVEg|eyJ/, line);
         }
     });
 
