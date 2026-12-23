@@ -520,21 +520,23 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
         negative: [no('localhost'), no('127.0.0.1')],
         edge: [yes('[::1', { count: 1 }), no(''), no('a]b'), no('a[b')],
     },
-    [String.raw`node/redact.ts /\b[a-z][\w+.-]*:\/\/(?:[^\s"'<>)]|[')](?=[\w&%=]))+/gi`]: {
-        purpose: 'absolute addresses in a log line, to cut their query (read_logs)',
-        positive: [
-            yes('fetch https://api.test/me?token=x', { count: 1 }),
-            yes('wss://a.test/live http://b.test/', { count: 2 }),
-        ],
-        negative: [no('/relative?token=x'), no('localhost:5173'), no('')],
-        edge: [
-            yes('HTTPS://STAND.TEST/', { count: 1 }),
-            yes('a+1://x', { count: 1 }),
-            no('1http://x'),
-            yes('(https://a.test/x)', { count: 1 }),
-            yes('https://a.test/?f=(1)&t=http://b.test/', { count: 1 }),
-        ],
-    },
+    [String.raw`node/redact.ts /:\/\/(?<=(\b[a-z][\w+.-]*):\/\/)(?:[^\s"'<>)]|[')](?=[\w&%=]))+/gi`]:
+        {
+            purpose: 'absolute addresses in a log line, to cut their query (read_logs)',
+            positive: [
+                yes('fetch https://api.test/me?token=x', { count: 1 }),
+                yes('wss://a.test/live http://b.test/', { count: 2 }),
+            ],
+            negative: [no('/relative?token=x'), no('localhost:5173'), no('')],
+            edge: [
+                yes('HTTPS://STAND.TEST/', { count: 1 }),
+                yes('a+1://x', { count: 1 }),
+                no('1http://x'),
+                yes('1.http://x', { count: 1 }),
+                yes('(https://a.test/x)', { count: 1 }),
+                yes('https://a.test/?f=(1)&t=http://b.test/', { count: 1 }),
+            ],
+        },
     [String.raw`node/redact.ts /\/\/[^\s"'<>/?#@]+@/g`]: {
         purpose: 'credentials in an address without a scheme (read_logs, read_dom)',
         positive: [yes('//user:pw@a.test/', { count: 1 }), yes('//a@b //c@d', { count: 2 })],
@@ -557,19 +559,31 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
         negative: [no('bearerabc'), no('the bearer'), no('')],
         edge: [no('Bearer )'), no('xbearer a'), yes('BEARER\tx', { count: 1 })],
     },
-    [String.raw`node/redact.ts /\beyJ[\w-]+\.[\w-]+\.[\w-]*/g`]: {
+    [String.raw`node/redact.ts /\beyJ(?<!\beyJ[\w-]*?eyJ)[\w-]+\.[\w-]+\.[\w-]*/g`]: {
         purpose: 'a JSON Web Token in a log line (read_logs)',
         positive: [yes('t=eyJhbGci.eyJzdWIi.c2ln', { count: 1 }), yes('eyJa.b.', { count: 1 })],
         negative: [no('eyJa.b'), no('eyj.a.b'), no('')],
-        edge: [no('eyJ.a.b'), no('eyJ!.a.b'), no('xeyJa.b.c')],
+        edge: [
+            no('eyJ.a.b'),
+            no('eyJ!.a.b'),
+            no('xeyJa.b.c'),
+            yes('eyJ-eyJa.b. eyJc.d.', { count: 2 }),
+        ],
     },
-    [String.raw`node/redact.ts /[\w.-]+=[^;\s]*(?:;\s*[\w.-]+=[^;\s]*)+/g`]: {
-        purpose: 'a cookie string (two or more name=value joined by ;) in a log line (read_logs)',
-        positive: [yes('sid=1; theme=dark', { count: 1 }), yes('a=1;b=2;c=', { count: 1 })],
-        negative: [no('sid=1'), no('a=1, b=2'), no('')],
-        edge: [no('!=1; b=2'), yes('a.b=1; c-d=2', { count: 1 }), no('a=1 b=2')],
-    },
-    [String.raw`node/redact.ts /(["']?)([a-z_$][\w$.-]*)\1(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s"'&;,)}\][][^\s"'&;,)}\]]*)/gi`]:
+    [String.raw`node/redact.ts /(?<![\w.-])[\w.-]+=(?<![\w.-]=[^;\s]*?=)[^;\s]*(?:;\s*[\w.-]+=[^;\s]*)+/g`]:
+        {
+            purpose:
+                'a cookie string (two or more name=value joined by ;) in a log line (read_logs)',
+            positive: [yes('sid=1; theme=dark', { count: 1 }), yes('a=1;b=2;c=', { count: 1 })],
+            negative: [no('sid=1'), no('a=1, b=2'), no('')],
+            edge: [
+                no('!=1; b=2'),
+                yes('a.b=1; c-d=2', { count: 1 }),
+                no('a=1 b=2'),
+                yes('x !=a=1=2;b=3', { count: 1 }),
+            ],
+        },
+    [String.raw`node/redact.ts /(["']?)([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)\1(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s"'&;,)}\][][^\s"'&;,)}\]]*)/gi`]:
         {
             purpose: 'name: value / name=value pairs whose value is cut when the name is a secret',
             positive: [
@@ -582,6 +596,7 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
                 no('!a!=1'),
                 no('token: [redacted]'),
                 yes("'sid' = 'x'", { count: 1 }),
+                yes('1a.b1=2 "c-d":3', { count: 2 }),
             ],
         },
     [String.raw`node/redact.ts /([?#])[^\s"'<>)=?#]+=(?:[^\s"'<>)]|[')](?=[\w&%=]))*/g`]: {

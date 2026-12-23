@@ -20,6 +20,7 @@ All notable changes to `webview-lens` are documented in this file.
 ### Fixed
 
 - `webview-lens mcp`: `read_logs` passed the query of a relative address when its name does not sound like a secret (`/login?ticket=…`). `read_logs` and `read_dom` now cut queries and fragments of relative addresses the same way: with or without a name, percent-encoded inside another address, after a bracket or an apostrophe in a value, in a long address that a logged object shows without its middle, and credentials in `//user:password@host`. Covered by tests only (synthetic secrets), not checked on a phone.
+- `webview-lens mcp`: a long word in the page's log or markup (a base64url or hex dump, a long `key=value&…` body) held the server up while secrets were cut: 100,000 characters took 41 s. The time now grows with the length, not with its square (about 10 ms for the same word), nothing is shortened to get there, and the same secrets are cut. Covered by tests only (synthetic lines up to 1,000,000 characters), not checked on a phone.
 - Two Android phones on one `--port`: the second command took the port over, and the first could show and debug the other phone's page. With `--serial` it now stops and names the ports to pass. Covered by tests with a stand-in for adb, not checked on two phones.
 - A stuck adb server or phone no longer hangs webview-lens forever: an adb call that gives no answer in 15 s is stopped, with a message that says what to do. Covered by tests only, not checked on a phone.
 

@@ -48,11 +48,19 @@ export const isSecretName = (name: string): boolean => {
     return SECRET_NAMES.includes(last) || SECRET_PARTS.some((part) => key.includes(part));
 };
 
-/**
- * Absolute addresses; cut to `withoutSecrets` when they carry a query, fragment or credentials. Here
- * and below, a `)` or `'` inside a value (`?f=fn(1)&t=…`) does not end the address.
+/*
+ * A page logs words of any length (base64url, a hex dump), so no rule may start over at each character
+ * of one: that takes the square of its length. A rule that could start in the middle of a word checks,
+ * once it has matched a start, that there is no earlier one: the rest of the word is the same for both,
+ * so a later start finds nothing the first did not. The check is lazy and stops at the nearest start.
  */
-const URLS = /\b[a-z][\w+.-]*:\/\/(?:[^\s"'<>)]|[')](?=[\w&%=]))+/gi;
+
+/**
+ * Absolute addresses, from the `://` on (the scheme is the group); cut to `withoutSecrets` when they
+ * carry a query, fragment or credentials. Here and below, a `)` or `'` inside a value
+ * (`?f=fn(1)&t=…`) does not end the address.
+ */
+const URLS = /:\/\/(?<=(\b[a-z][\w+.-]*):\/\/)(?:[^\s"'<>)]|[')](?=[\w&%=]))+/gi;
 
 /** Credentials in an address without a scheme, or in one that does not parse: `//user:pw@host`. */
 const CREDENTIALS = /\/\/[^\s"'<>/?#@]+@/g;
@@ -74,20 +82,22 @@ const HEADERS = /\b(authorization|cookie)(["']?\s*[:=]\s*["']?)[^"'\r\n,}]+/gi;
 
 const BEARER = /\bbearer\s+[\w~+/.=-]+/gi;
 
-const JWTS = /\beyJ[\w-]+\.[\w-]+\.[\w-]*/g;
+const JWTS = /\beyJ(?<!\beyJ[\w-]*?eyJ)[\w-]+\.[\w-]+\.[\w-]*/g;
 
 /** Two or more `name=value` joined by `;`: a cookie string (`document.cookie`). */
-const COOKIE_LISTS = /[\w.-]+=[^;\s]*(?:;\s*[\w.-]+=[^;\s]*)+/g;
+const COOKIE_LISTS = /(?<![\w.-])[\w.-]+=(?<![\w.-]=[^;\s]*?=)[^;\s]*(?:;\s*[\w.-]+=[^;\s]*)+/g;
 
 /** `name: value`, `name=value`, `"name":"value"`; the value is cut when the name is a secret's. */
 const PAIRS =
-    /(["']?)([a-z_$][\w$.-]*)\1(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s"'&;,)}\][][^\s"'&;,)}\]]*)/gi;
+    /(["']?)([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)\1(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s"'&;,)}\][][^\s"'&;,)}\]]*)/gi;
 
 /** The text with tokens, cookies, credentials and address queries replaced by `[redacted]`. */
 export const redactSecrets = (text: string): string =>
     text
-        .replace(URLS, (url) =>
-            ['?', '#', '@'].some((mark) => url.includes(mark)) ? withoutSecrets(url) : url,
+        .replace(URLS, (rest, scheme: string) =>
+            ['?', '#', '@'].some((mark) => rest.includes(mark))
+                ? withoutSecrets(`${scheme}${rest}`).slice(scheme.length)
+                : rest,
         )
         .replace(
             HEADERS,

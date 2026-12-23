@@ -106,6 +106,26 @@ const ADDRESSES: readonly (readonly [line: string, clean: string])[] = [
     ],
 ];
 
+/** What a page logs as one word of any length, and what made a rule start over at every character. */
+const LONG: readonly (readonly [what: string, part: string])[] = [
+    ['base64', 'iVBORw0KGgo/AAAANSUhEUg+'],
+    ['base64url or a hex dump', 'aB3dE5gH7j'],
+    ['one letter', 'a'],
+    ['digits', '1'],
+    ['words with dots', 'a.'],
+    ['words with dashes', 'a-'],
+    ['numbers with dashes', '1-'],
+    ['key=value joined by &', 'key=value&'],
+    ['key=value without a separator', 'a='],
+    ['a cookie string', 'theme=dark; '],
+    ['the start of a JWT over and over', 'eyJ-'],
+    ['an address path', '/static/a.b-c'],
+    ['addresses in one word', 'a://b.test/'],
+    ['quoted names', '"a'],
+    ['words and spaces', 'a '],
+    ['spaces', ' '],
+];
+
 describe('redactSecrets: what reaches a coding agent', () => {
     it('no synthetic secret survives, in any of the places a page puts one', () => {
         for (const line of LEAKY) {
@@ -151,6 +171,54 @@ describe('redactSecrets: what reaches a coding agent', () => {
 
             redactSecrets(line);
             assert.ok(performance.now() - start < 2000, line.slice(0, 6));
+        }
+    });
+
+    for (const [what, part] of LONG) {
+        it(`${what}: the time grows with the length, not with its square`, () => {
+            // The shorter one first: a slow rule fails here, and does not hang on the longer one.
+            for (const length of [50_000, 1_000_000]) {
+                const line = `[console.log] ${part.repeat(Math.ceil(length / part.length))}`;
+                const start = performance.now();
+
+                redactMarkup(line);
+
+                const took = Math.round(performance.now() - start);
+
+                // Milliseconds in practice; a rule that rescans the line takes minutes for the longer.
+                assert.ok(took < (length === 50_000 ? 500 : 5000), `${length}: ${took} ms`);
+            }
+        });
+    }
+
+    it('a secret inside, before or after a very long string is cut like in a short line', () => {
+        const long = 'aB3dE5gH7j'.repeat(5_000);
+
+        for (const line of [
+            `[console.log] ${long} token=SYNTH1`,
+            `[console.log] token=SYNTH2 ${long}`,
+            `[console.log] {"image":"${long}","access_token":"SYNTH3"}`,
+            `[console.log] {"password":"SYNTH4${long}SYNTH4"}`,
+            `[console.log] token: SYNTH5${long}SYNTH5`,
+            `[console.log] a=${long}&session=SYNTH6&b=${long}`,
+            `[console.log] ${'k=v&'.repeat(50_000)}token=SYNTH7`,
+            `[network] 401 GET https://a.example.test/${long}?t=SYNTH8${long}SYNTH8`,
+            `[console.log] /${long}?ticket=SYNTH9`,
+            `[console.log] ${'a.'.repeat(50_000)}b://user:SYNTH10@a.example.test/in#t=SYNTH10`,
+            `[console.log] theme=${long}; sid=SYNTH11; img=${long}`,
+            `[console.log] ${long}=1; t=SYNTH12`,
+            `[console.log] Authorization: Basic SYNTH13${long}SYNTH13`,
+            `[console.log] bearer SYNTH14${long}SYNTH14`,
+            `[console.log] ${'eyJ-'.repeat(50_000)}.eyJzdWIi${long}.U1lOVEg1${long}`,
+            `[console.log] ${long}.token=SYNTH16`,
+            `[console.log] data:image/png;base64,${long}?t=SYNTH17&token=SYNTH17`,
+        ]) {
+            const what = line.replaceAll(long, '<long>').slice(0, 120);
+
+            // Not `doesNotMatch`: it would print the whole line.
+            for (const clean of [redactSecrets(line), redactMarkup(line)]) {
+                assert.equal(/SYNTH|U1lOVEg|eyJzdWIi/.exec(clean)?.[0], undefined, what);
+            }
         }
     });
 
