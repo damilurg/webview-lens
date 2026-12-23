@@ -5,6 +5,7 @@ import http from 'node:http';
 import net from 'node:net';
 
 import { errorMessage, stripTrailingSlashes } from '../shared/utils.ts';
+import { createSocketSet } from './fs-utils.ts';
 import { createLogger } from './logger.ts';
 
 // Silent unless logging is configured (--verbose); callers pass their own callbacks to show it.
@@ -91,7 +92,14 @@ export const startDevtoolsHttpServer = ({
     loadFrontendFile = sharedFrontendLoader,
     log = frontendLog.warn,
 }: DevtoolsHttpServerOptions): DevtoolsServerHandle => {
+    const sockets = createSocketSet();
     const server = http.createServer(async (request, response) => {
+        if (!URL.canParse(request.url ?? '/', 'http://localhost')) {
+            response.writeHead(400).end();
+
+            return;
+        }
+
         const url = new URL(request.url ?? '/', 'http://localhost');
 
         try {
@@ -124,7 +132,11 @@ export const startDevtoolsHttpServer = ({
         }
     });
 
+    server.on('connection', (socket: net.Socket) => sockets.add(socket));
     server.on('upgrade', (request, socket, head) => {
+        // The tab may close before the phone answers, when nothing else listens yet.
+        socket.on('error', () => socket.destroy());
+
         // An HTTP server hands upgrades a net.Socket; the type says only Duplex.
         if (!(socket instanceof net.Socket)) {
             socket.destroy();
@@ -138,5 +150,12 @@ export const startDevtoolsHttpServer = ({
     });
     server.listen(Number(port), 'localhost');
 
-    return { url: `http://localhost:${port}`, close: () => server.close() };
+    return {
+        url: `http://localhost:${port}`,
+        close: () => {
+            server.close();
+            // An open DevTools tab would otherwise keep the process running.
+            sockets.destroyAll();
+        },
+    };
 };

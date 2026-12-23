@@ -54,6 +54,28 @@ On the iPhone, set **Settings → Wi-Fi → (i) → Configure Proxy → Manual**
 
 The proxy listens on all interfaces but only serves clients from loopback, private (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), link-local and CGNAT (`100.64/10`) addresses, so it is not an open proxy on a public interface. Pass `allowClient` to `startIosMitmProxy` to change that rule. An `https://` local dev server (Vite/Angular `--https`) works for WebSocket HMR too; its self-signed certificate is trusted on `localhost` only.
 
+### What the proxy takes on at once
+
+An ordinary phone does not meet these limits; they keep a stuck app or a broken page from taking the computer's memory and
+sockets. They are fixed and have no setting. The terminal says when the connection, request or body limit is met.
+
+| What                                     | Limit                           | Over it                                                                                |
+| ---------------------------------------- | ------------------------------- | -------------------------------------------------------------------------------------- |
+| Connections from phones                  | 1024                            | the new one is refused                                                                 |
+| Requests to the `--remote` host at once  | 256                             | `503`                                                                                  |
+| One request body (an upload)             | 256 MiB                         | `413`                                                                                  |
+| All request bodies at once               | 512 MiB                         | `503`                                                                                  |
+| Reaching a host                          | 15 s                            | the connection closes                                                                  |
+| TLS handshake and the first request      | 60 s                            | the connection closes                                                                  |
+| An HTTP connection without a byte        | 10 min                          | the connection closes                                                                  |
+| Silence of the local server in an answer | 5 min                           | `502`, or the answer breaks off; `EventSource` connects again by itself                |
+| A tunnel to another host without a byte  | 1 h                             | the tunnel closes                                                                      |
+| A hot reload WebSocket                   | none, it may be silent for days | a phone that is gone is noticed by TCP keep-alive, which starts after 5 min of silence |
+
+Answers have no size limit: they pass through as they come, no faster than the phone takes them, so Server-Sent Events
+reach the page too. When the page leaves, its request to the local server is cancelled. Covered by tests and by runs with
+`curl`, not checked with an iPhone.
+
 ### How the proxy flow works, step by step
 
 `webview-lens dev --platform ios` starts one HTTP proxy on your Mac (port `8888`). The iPhone sends

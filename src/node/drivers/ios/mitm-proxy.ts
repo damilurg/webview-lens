@@ -2,13 +2,15 @@
 // Intercepts ONLY the configured --remote hostname (forwarding HTTP and native WebSocket HMR to
 // your local dev server) while tunneling all other domains untouched via raw TCP CONNECT.
 
+import { once } from 'node:events';
 import http from 'node:http';
 import net from 'node:net';
+import { pipeline } from 'node:stream';
 import tls from 'node:tls';
 
 import { errorMessage, unbracketHost } from '../../../shared/utils.ts';
 import { createLogger } from '../../logger.ts';
-import { connectAndPipe } from '../../fs-utils.ts';
+import { connectAndPipe, createSocketSet } from '../../fs-utils.ts';
 import {
     createUrlMapper,
     DROP_RESPONSE_HEADERS,
@@ -19,6 +21,7 @@ import {
 } from '../../override.ts';
 import { buildIosMobileConfig, type CertPair, ensureRootCa, generateLeafCert } from './certs.ts';
 import { detectLanAddresses } from './network.ts';
+import { createBodyReader, PROXY_LIMITS, type ProxyLimits } from './mitm-limits.ts';
 import { certLandingPage, INTERCEPT_CHECK_PATH, page, PROXY_CHECK_HOST } from './mitm-pages.ts';
 
 export { INTERCEPT_CHECK_PATH, PROXY_CHECK_HOST };
@@ -32,12 +35,16 @@ const DROP_REQUEST_HEADERS = new Set([
     'keep-alive',
     'transfer-encoding',
     'accept-encoding',
+    // Answered by the proxy itself; fetch refuses to send it.
+    'expect',
 ]);
 
 export interface ConnectTarget {
     host: string;
     port: number;
 }
+
+const isPort = (port: number): boolean => Number.isInteger(port) && port > 0 && port <= 65535;
 
 /** Parses an HTTP CONNECT authority (`host:port` or `[::1]:443`). */
 export const parseConnectTarget = (authority: string): ConnectTarget | null => {
@@ -50,7 +57,9 @@ export const parseConnectTarget = (authority: string): ConnectTarget | null => {
 
         if (!match?.[1]) return null;
 
-        return { host: match[1], port: match[2] ? Number(match[2]) : 443 };
+        const port = match[2] ? Number(match[2]) : 443;
+
+        return isPort(port) ? { host: match[1], port } : null;
     }
 
     const idx = trimmed.lastIndexOf(':');
@@ -60,7 +69,7 @@ export const parseConnectTarget = (authority: string): ConnectTarget | null => {
     const host = trimmed.slice(0, idx);
     const port = Number(trimmed.slice(idx + 1));
 
-    if (!host || !Number.isInteger(port) || port <= 0 || port > 65535) return null;
+    if (!host || !isPort(port)) return null;
 
     return { host, port };
 };
@@ -163,17 +172,24 @@ export interface DecryptedResponseOutput {
     bypassed: boolean;
 }
 
-/** Handles one decrypted HTTPS request: proxies to local server or bypasses to real stand. */
-export const handleDecryptedRequest = async ({
-    method,
-    url,
-    headers,
-    body,
-    mapper,
-    bypassPrefixes = [],
-    forwardedHeaders = false,
-    fetchImpl = fetch,
-}: DecryptedRequestInput): Promise<DecryptedResponseOutput> => {
+/** The answer to a decrypted request with its headers for the phone; the body is not read yet. */
+interface OpenedResponse extends Omit<DecryptedResponseOutput, 'body'> {
+    response: Response;
+}
+
+const openDecryptedResponse = async (
+    {
+        method,
+        url,
+        headers,
+        body,
+        mapper,
+        bypassPrefixes = [],
+        forwardedHeaders = false,
+        fetchImpl = fetch,
+    }: DecryptedRequestInput,
+    signal?: AbortSignal,
+): Promise<OpenedResponse> => {
     const remoteUrl = `${mapper.remoteOrigin}${url.startsWith('/') ? url : `/${url}`}`;
     const remotePath = new URL(remoteUrl).pathname;
     const bypassed =
@@ -210,6 +226,7 @@ export const handleDecryptedRequest = async ({
         method,
         headers: outHeaders,
         redirect: 'manual',
+        ...(signal ? { signal } : {}),
     };
 
     if (body && body.byteLength > 0 && method !== 'GET' && method !== 'HEAD') {
@@ -224,17 +241,36 @@ export const handleDecryptedRequest = async ({
         responseHeaders[name] = !bypassed && name === 'location' ? mapper.toRemote(value) : value;
     });
 
-    const setCookies = response.headers.getSetCookie();
-    const responseBody = Buffer.from(await response.arrayBuffer());
-
     return {
+        response,
         status: response.status,
         headers: responseHeaders,
-        setCookies,
-        body: responseBody,
+        setCookies: response.headers.getSetCookie(),
         targetUrl,
         bypassed,
     };
+};
+
+/** Handles one decrypted HTTPS request: proxies to local server or bypasses to real stand. */
+export const handleDecryptedRequest = async (
+    input: DecryptedRequestInput,
+): Promise<DecryptedResponseOutput> => {
+    const { response, ...answer } = await openDecryptedResponse(input);
+
+    return { ...answer, body: Buffer.from(await response.arrayBuffer()) };
+};
+
+/** Passes an answer on as it comes, no faster than the phone takes it. */
+const sendBody = async (
+    { body }: Response,
+    res: http.ServerResponse,
+    signal: AbortSignal,
+): Promise<void> => {
+    for await (const chunk of body ?? []) {
+        if (signal.aborted) return;
+        if (!res.write(chunk)) await once(res, 'drain', { signal });
+    }
+    res.end();
 };
 
 interface UpgradeRequestLike {
@@ -264,6 +300,8 @@ export const buildWsUpgradeHandshake = (request: UpgradeRequestLike, mapper: Url
 
     return [`${request.method ?? 'GET'} ${localPath} HTTP/1.1`, ...headers, '', ''].join('\r\n');
 };
+
+const megabytes = (bytes: number): string => `${Math.round(bytes / (1024 * 1024))} MiB`;
 
 /** Returns non-internal IPv4 LAN addresses of this machine for iPhone Wi-Fi Proxy setup. */
 
@@ -303,17 +341,12 @@ export interface IosMitmProxy {
 }
 
 /** Forwards an absolute-form plain HTTP proxy request (`GET http://host/path`) as is. */
-const forwardPlainHttp = (req: http.IncomingMessage, res: http.ServerResponse): void => {
-    let target: URL;
-
-    try {
-        target = new URL(req.url ?? '');
-    } catch {
-        res.writeHead(400).end();
-
-        return;
-    }
-
+const forwardPlainHttp = (
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    target: URL,
+    connectMs: number,
+): void => {
     const headers = stripHopByHopHeaders(req.headers);
 
     headers.host = target.host;
@@ -328,56 +361,102 @@ const forwardPlainHttp = (req: http.IncomingMessage, res: http.ServerResponse): 
         },
         (upstreamRes) => {
             res.writeHead(upstreamRes.statusCode ?? 502, stripHopByHopHeaders(upstreamRes.headers));
-            upstreamRes.pipe(res);
+            // An answer that breaks off closes the phone's connection: it must not look complete.
+            pipeline(upstreamRes, res, () => undefined);
         },
     );
+    const connecting = setTimeout(
+        () => upstream.destroy(new Error(`${target.host} does not answer`)),
+        connectMs,
+    );
 
-    upstream.on('error', () => {
-        if (!res.headersSent) res.writeHead(502);
-        res.end();
+    upstream.on('socket', (socket) => {
+        if (!socket.connecting) {
+            clearTimeout(connecting);
+
+            return;
+        }
+        socket.once('connect', () => clearTimeout(connecting));
     });
+    upstream.on('close', () => clearTimeout(connecting));
+    upstream.on('error', () => {
+        if (res.headersSent) {
+            res.destroy();
+
+            return;
+        }
+        res.writeHead(502).end();
+    });
+    // The phone left: nobody reads the answer any more.
+    res.on('close', () => upstream.destroy());
     req.pipe(upstream);
-};
-
-const readBody = async (req: http.IncomingMessage): Promise<Buffer> => {
-    const chunks: Buffer[] = [];
-
-    for await (const chunk of req) {
-        chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
-    }
-
-    return Buffer.concat(chunks);
 };
 
 /**
  * Starts the selective HTTPS MITM proxy for iOS `webview-lens dev`.
  * Also serves the Root CA profile at `/webview-lens.mobileconfig` and `/ca.cer`.
  */
-export const startIosMitmProxy = async ({
-    remote,
-    local,
-    remoteBase = '',
-    localBase = '',
-    port = 8888,
-    host = '0.0.0.0',
-    allowClient = isPrivateNetworkAddress,
-    bypassPrefixes = [],
-    quietPrefixes = [],
-    forwardedHeaders = false,
-    ca,
-    certDir,
-    fetchImpl = fetch,
-    logger = { request: debugLog.info, error: debugLog.error },
-}: IosMitmProxyOptions): Promise<IosMitmProxy> => {
+export const startIosMitmProxy = (options: IosMitmProxyOptions): Promise<IosMitmProxy> =>
+    startLimitedProxy(options, PROXY_LIMITS);
+
+/** `startIosMitmProxy` with other limits, for tests: reaching the real ones takes too long there. */
+export const startLimitedProxy = async (
+    {
+        remote,
+        local,
+        remoteBase = '',
+        localBase = '',
+        port = 8888,
+        host = '0.0.0.0',
+        allowClient = isPrivateNetworkAddress,
+        bypassPrefixes = [],
+        quietPrefixes = [],
+        forwardedHeaders = false,
+        ca,
+        certDir,
+        fetchImpl = fetch,
+        logger = { request: debugLog.info, error: debugLog.error },
+    }: IosMitmProxyOptions,
+    limits: ProxyLimits,
+): Promise<IosMitmProxy> => {
     const mapper = createUrlMapper({ remote, local, remoteBase, localBase });
     const targetHost = new URL(mapper.remoteOrigin).hostname;
     const localUrl = new URL(mapper.localOrigin);
     const rootCa = ca ?? ensureRootCa(certDir);
     const leafCert = generateLeafCert(targetHost, rootCa);
     const mobileConfig = buildIosMobileConfig(rootCa.certPem);
+    const sockets = createSocketSet();
+    const readBody = createBodyReader(limits);
+    /** Decrypted connections without a whole request yet. */
+    const waiting = new Map<net.Socket, NodeJS.Timeout>();
+    const stopWaiting = (socket: net.Socket) => {
+        clearTimeout(waiting.get(socket));
+        waiting.delete(socket);
+    };
+    const reportedAt = new Map<string, number>();
+    /** A limit is met by many requests at once: once a minute says it. */
+    const reportLimit = (line: string) => {
+        const now = Date.now();
+
+        if (now - (reportedAt.get(line) ?? -Infinity) < 60_000) return;
+        reportedAt.set(line, now);
+        logger.error(line);
+    };
+    let answering = 0;
+
+    /** Refuses a request over a limit; the rest of its body is not waited for. */
+    const refuse = (res: http.ServerResponse, status: 413 | 503, reason: string) => {
+        reportLimit(`Proxy answered ${status}: ${reason}`);
+        res.writeHead(status, {
+            'content-type': 'text/plain; charset=utf-8',
+            connection: 'close',
+        });
+        res.end(`webview-lens: ${reason}`);
+    };
 
     // Internal HTTP server receiving decrypted TLS sockets for `targetHost`.
     const decryptedServer = http.createServer(async (req, res) => {
+        stopWaiting(req.socket);
         if (req.url === INTERCEPT_CHECK_PATH) {
             logger.request(`interception check OK for ${targetHost}`);
             res.writeHead(200, {
@@ -393,43 +472,97 @@ export const startIosMitmProxy = async ({
 
             return;
         }
-        try {
-            const body = await readBody(req);
-            const result = await handleDecryptedRequest({
-                method: req.method ?? 'GET',
-                url: req.url ?? '/',
-                headers: req.headers,
-                body,
-                mapper,
-                bypassPrefixes,
-                forwardedHeaders,
-                fetchImpl,
-            });
+        if (answering >= limits.requests) {
+            refuse(res, 503, `${limits.requests} requests are being answered already`);
 
-            res.statusCode = result.status;
-            for (const [name, value] of Object.entries(result.headers)) {
+            return;
+        }
+
+        const left = new AbortController();
+        let release = () => {};
+
+        // The page left or was closed: the local server need not go on either.
+        res.on('close', () => left.abort());
+        answering += 1;
+        try {
+            const read = await readBody(req);
+
+            if (read.status !== 200) {
+                refuse(
+                    res,
+                    read.status,
+                    read.status === 413
+                        ? `a request body is over ${megabytes(limits.bodyBytes)}`
+                        : `request bodies together are over ${megabytes(limits.totalBodyBytes)}`,
+                );
+
+                return;
+            }
+            release = read.release;
+
+            const { response, ...answer } = await openDecryptedResponse(
+                {
+                    method: req.method ?? 'GET',
+                    url: req.url ?? '/',
+                    headers: req.headers,
+                    body: read.body,
+                    mapper,
+                    bypassPrefixes,
+                    forwardedHeaders,
+                    fetchImpl,
+                },
+                left.signal,
+            );
+
+            release();
+            res.statusCode = answer.status;
+            for (const [name, value] of Object.entries(answer.headers)) {
                 res.setHeader(name, value);
             }
-            if (result.setCookies.length > 0) {
-                res.setHeader('set-cookie', result.setCookies);
+            if (answer.setCookies.length > 0) {
+                res.setHeader('set-cookie', answer.setCookies);
             }
-            res.end(result.body);
 
-            const reqPath = new URL(result.targetUrl).pathname;
+            const length = response.headers.get('content-length');
+
+            // fetch has undone the compression, so the length holds only without one.
+            if (length && !response.headers.has('content-encoding')) {
+                res.setHeader('content-length', length);
+            }
+            // An event stream may stay silent for long: the page has to know that it is open.
+            res.flushHeaders();
+
+            const reqPath = new URL(answer.targetUrl).pathname;
 
             if (!quietPrefixes.some((prefix) => reqPath.startsWith(prefix))) {
                 logger.request(
-                    `${result.status} ${req.method ?? 'GET'} ${reqPath}${result.bypassed ? ' (bypass)' : ''}`,
+                    `${answer.status} ${req.method ?? 'GET'} ${reqPath}${answer.bypassed ? ' (bypass)' : ''}`,
                 );
             }
+            await sendBody(response, res, left.signal);
         } catch (error) {
+            if (left.signal.aborted) {
+                debugLog.debug(`the page left ${req.method ?? 'GET'} before the answer ended`);
+
+                return;
+            }
             logger.error(
                 `MITM FAIL ${req.method ?? 'GET'} ${req.url ?? '/'}: ${describeFetchError(error)}`,
             );
+            if (res.headersSent) {
+                res.destroy();
+
+                return;
+            }
             res.statusCode = 502;
             res.end('webview-lens local proxy error');
+        } finally {
+            release();
+            answering -= 1;
         }
     });
+
+    decryptedServer.timeout = limits.httpIdleMs;
 
     // Native WebSocket HMR tunneling over the decrypted HTTPS connection.
     decryptedServer.on('upgrade', (req, clientSocket, head) => {
@@ -439,6 +572,10 @@ export const startIosMitmProxy = async ({
 
             return;
         }
+        stopWaiting(clientSocket);
+        // Hot reload may have nothing to say for hours; a phone that is gone is found by keep-alive.
+        clientSocket.setTimeout(0);
+
         const isHttps = localUrl.protocol === 'https:';
         const localPort = Number(localUrl.port) || (isHttps ? 443 : 80);
         const localHost = unbracketHost(localUrl.hostname);
@@ -451,24 +588,46 @@ export const startIosMitmProxy = async ({
               }
             : undefined;
 
-        connectAndPipe(
-            localPort,
-            localHost,
-            clientSocket,
-            (upstream) => {
-                upstream.write(buildWsUpgradeHandshake(req, mapper));
-                if (head.length > 0) upstream.write(head);
-            },
-            secure,
+        let handshake: string;
+
+        try {
+            handshake = buildWsUpgradeHandshake(req, mapper);
+        } catch {
+            clientSocket.destroy();
+
+            return;
+        }
+        sockets.add(
+            connectAndPipe(
+                localPort,
+                localHost,
+                clientSocket,
+                (upstream) => {
+                    upstream.write(handshake);
+                    if (head.length > 0) upstream.write(head);
+                },
+                { secure, connectMs: limits.connectMs },
+            ),
         );
     });
 
     // Outer HTTP proxy + CA download server.
-    const proxyServer = http.createServer((req, res) => {
+    const serverOptions = { keepAlive: true, keepAliveInitialDelay: limits.keepAliveMs };
+    const proxyServer = http.createServer(serverOptions, (req, res) => {
+        const base = `http://${req.headers.host ?? 'localhost'}`;
+
+        if (!URL.canParse(req.url ?? '/', base)) {
+            res.writeHead(400).end();
+
+            return;
+        }
+
+        const url = new URL(req.url ?? '/', base);
+
         // With the iPhone's Wi-Fi proxy set, plain http:// traffic arrives in absolute form
         // (`GET http://host/path`): forward it instead of answering with the landing page.
         if (/^http:\/\//i.test(req.url ?? '')) {
-            if (new URL(req.url ?? '').hostname === PROXY_CHECK_HOST) {
+            if (url.hostname === PROXY_CHECK_HOST) {
                 logger.request(`proxy check OK from ${req.socket.remoteAddress ?? 'unknown'}`);
                 res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
                 res.end(
@@ -480,13 +639,12 @@ export const startIosMitmProxy = async ({
 
                 return;
             }
-            forwardPlainHttp(req, res);
+            forwardPlainHttp(req, res, url, limits.connectMs);
 
             return;
         }
 
-        const urlPath = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`)
-            .pathname;
+        const urlPath = url.pathname;
 
         if (urlPath === '/webview-lens.mobileconfig') {
             res.writeHead(200, {
@@ -515,7 +673,13 @@ export const startIosMitmProxy = async ({
 
     let connections = 0;
 
+    proxyServer.timeout = limits.httpIdleMs;
+    proxyServer.maxConnections = limits.connections;
+    proxyServer.on('drop', () => {
+        reportLimit(`Proxy refused a connection: ${limits.connections} are open already`);
+    });
     proxyServer.on('connection', (socket: net.Socket) => {
+        sockets.add(socket);
         if (allowClient(socket.remoteAddress)) {
             connections += 1;
 
@@ -537,6 +701,10 @@ export const startIosMitmProxy = async ({
 
             return;
         }
+        // From here on the HTTP server no longer watches this socket.
+        clientSocket.setTimeout(0);
+        clientSocket.on('error', () => clientSocket.destroy());
+
         const target = parseConnectTarget(req.url ?? '');
 
         if (!target) {
@@ -550,10 +718,18 @@ export const startIosMitmProxy = async ({
             { client: clientSocket.remoteAddress },
         );
         if (!shouldInterceptHost(target.host, targetHost)) {
-            connectAndPipe(target.port, target.host, clientSocket, (upstream) => {
-                clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-                if (head.length > 0) upstream.write(head);
-            });
+            sockets.add(
+                connectAndPipe(
+                    target.port,
+                    target.host,
+                    clientSocket,
+                    (upstream) => {
+                        clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+                        if (head.length > 0) upstream.write(head);
+                    },
+                    { connectMs: limits.connectMs, idleMs: limits.tunnelIdleMs },
+                ),
+            );
 
             return;
         }
@@ -577,14 +753,24 @@ export const startIosMitmProxy = async ({
             tlsSocket.destroy();
         });
 
+        waiting.set(
+            tlsSocket,
+            setTimeout(() => tlsSocket.destroy(), limits.firstRequestMs),
+        );
+        tlsSocket.on('close', () => stopWaiting(tlsSocket));
+
         decryptedServer.emit('connection', tlsSocket);
         if (head.length > 0) tlsSocket.unshift(head);
     });
 
     await new Promise<void>((resolve, reject) => {
         proxyServer.once('error', reject);
-        proxyServer.listen(port, host, () => resolve());
+        proxyServer.listen(port, host, () => {
+            proxyServer.off('error', reject);
+            resolve();
+        });
     });
+    proxyServer.on('error', (error) => logger.error(`Proxy: ${error.message}`));
 
     const address = proxyServer.address();
     const listeningPort = address && typeof address !== 'string' ? address.port : port;
@@ -596,11 +782,10 @@ export const startIosMitmProxy = async ({
         connections: () => connections,
         close: () =>
             new Promise<void>((resolve) => {
-                decryptedServer.close();
-                decryptedServer.closeAllConnections();
                 proxyServer.close(() => resolve());
-                // Keep-alive and tunneled sockets would otherwise hold close() open indefinitely.
-                proxyServer.closeAllConnections();
+                // Open pages, tunnels and hot reload sockets would otherwise hold close() forever:
+                // Node no longer counts a socket as the server's after CONNECT or an upgrade.
+                sockets.destroyAll();
             }),
     };
 };

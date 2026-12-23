@@ -91,6 +91,9 @@ const INTERNAL_ID_BASE = 1_000_000_000;
 /** Upper bound for bytes buffered from the DevTools client before frames are decoded. */
 const MAX_CLIENT_BUFFER_BYTES = 32 * 1024 * 1024;
 
+/** What may wait for a DevTools tab that does not read (stopped in its own debugger, frozen). */
+const MAX_TAB_QUEUE_BYTES = 64 * 1024 * 1024;
+
 /** Comments and whitespace before the last statement's code. */
 const LEADING_COMMENTS = /^(?:\s+|\/\/.*|\/\*[\s\S]*?\*\/)+/;
 const STATEMENT_START = /^(const|let|var|function|class|if|for|while|do|try|switch|throw|return)\b/;
@@ -378,7 +381,16 @@ export const startIosDevtoolsLink = ({
                 deliver: (raw) => {
                     const translated = translator.fromUpstream(raw);
 
-                    if (translated && !socket.destroyed) socket.write(encodeWsFrame(translated));
+                    if (!translated || socket.destroyed) return;
+                    if (socket.writableLength > MAX_TAB_QUEUE_BYTES) {
+                        log(
+                            'The DevTools tab does not read what the page sends: closed. Reload it.',
+                        );
+                        closeAll();
+
+                        return;
+                    }
+                    socket.write(encodeWsFrame(translated));
                 },
             });
             const assembler = createWsFrameAssembler();

@@ -25,6 +25,10 @@ iPhone (WKWebView)                         │   └─ --logs:   console / exce
 - `Fetch.enable` перехватывает запросы к origin стенда (с поддержкой subpath `--remote-base` / `--local-base` и обхода `--bypass`). Каждый запрос перенаправляется на локальный dev-сервер с куками стенда (`Network.getCookies`), перезаписью `Origin` и `Referer` и удалением hop-by-hop заголовков (RFC 9110 §7.6.1). Заголовки `Location` мапятся обратно на домен стенда, `Set-Cookie` прокидываются в WebView.
 - Для `text/event-stream` (SSE) поток немедленно отменяется, чтобы не вешать CDP `Fetch`.
 - WebSocket (HMR) не перехватывается доменом `Fetch`, поэтому `Page.addScriptToEvaluateOnNewDocument` устанавливает прокси `WebSocket`, пересылающий фреймы через `Runtime.addBinding` (включая отдельные HMR-порты `--hmr-port`, обходя Mixed Content).
+- Лимиты: ответ больше 64 МиБ не проходит, но падает только он, и терминал подсказывает `--bypass` (ответ идёт в WebView одним
+  сообщением DevTools, а при 100 МБ Chromium закрывает всё соединение); страница держит не больше 64 сокетов через мост;
+  сокет закрывается, когда 32 МиБ ждут страницу или локальный сервер, которые не читают. При новой загрузке страницы сокеты
+  предыдущей закрываются.
 
 ## Постоянный адрес DevTools (`src/node/devtools-frontend.ts`, `src/node/devtools-link.ts`)
 
@@ -40,7 +44,7 @@ iPhone (WKWebView)                         │   └─ --logs:   console / exce
 
 - **USB discovery (`usbmux.ts`)**: общается напрямую по протоколу v1 XML plist с `/var/run/usbmuxd` (macOS/Linux) или `127.0.0.1:27015` (Apple Mobile Device Support на Windows).
 - **Инспектор и DevTools (`iwdp.ts`, `wip-cdp-bridge.ts`, `devtools-bridge.ts`)**: находит или сам запускает `ios_webkit_debug_proxy`, поднимает локальный RFC 6455 WebSocket-сервер (`src/node/ws-server.ts`) и двунаправленно транслирует CDP ↔ WebKit Inspector Protocol (WIP).
-- **Selective HTTPS MITM (`certs.ts`, `mitm-proxy.ts`)**: генерирует локальный ECDSA P-256 X.509 v3 Root CA и SAN leaf-сертификаты без `openssl` и внешних пакетов, отдаёт профиль `.mobileconfig` с QR-кодом в терминале (`src/node/qr.ts`) и перехватывает только целевой хост `--remote` (HTTP + нативный WebSocket HMR), пропуская остальной трафик сырым TCP `CONNECT`.
+- **Selective HTTPS MITM (`certs.ts`, `mitm-proxy.ts`)**: генерирует локальный ECDSA P-256 X.509 v3 Root CA и SAN leaf-сертификаты без `openssl` и внешних пакетов, отдаёт профиль `.mobileconfig` с QR-кодом в терминале (`src/node/qr.ts`) и перехватывает только целевой хост `--remote` (HTTP + нативный WebSocket HMR), пропуская остальной трафик сырым TCP `CONNECT`. Ответы передаются потоком, а то, что прокси берёт на себя сразу, ограничено (`mitm-limits.ts`, [числа](ios.md#сколько-прокси-берёт-на-себя-сразу)).
 
 ## RUM (`src/rum`)
 

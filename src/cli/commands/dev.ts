@@ -91,6 +91,10 @@ const devIos = async (ctx: CliContext, driver: DeviceDriver, settings: DevSettin
     }
 
     const server = await ensureServer(settings.local, serverOptions(cfg.cmd));
+
+    // Before the proxy: its port may be taken, and the server must not outlive the command then.
+    if (server) registerCleanup(server.stop);
+
     const proxy = await startIosMitmProxy({
         remote: remoteOrigin,
         local: settings.local,
@@ -103,7 +107,6 @@ const devIos = async (ctx: CliContext, driver: DeviceDriver, settings: DevSettin
 
     registerCleanup(() => {
         void proxy.close();
-        server?.stop();
     });
 
     const lanIp = detectLanAddresses()[0] ?? 'localhost';

@@ -34,6 +34,9 @@ iPhone (WKWebView)                         │   └─ --logs:   console / exce
 - WebSockets are not covered by `Fetch`. `Page.addScriptToEvaluateOnNewDocument` installs a `WebSocket` proxy that,
   for the bridged prefixes, sends frames through `Runtime.addBinding`. This process opens the real socket to the
   local server and pushes frames back with `Runtime.evaluate`. Binary frames travel as base64.
+- Limits: an answer over 64 MiB fails alone and names `--bypass` (it goes to the WebView as one DevTools message, and Chromium
+  closes the whole connection at 100 MB); a page holds at most 64 bridged sockets; a socket closes when 32 MiB wait for a
+  page or a local server that does not read. Loading the page again closes the sockets of the page before.
 
 ## DevTools link (`src/node/devtools-link.ts`)
 
@@ -67,4 +70,4 @@ with `Page.navigate`. The tool waits for `load` plus a settle time, reads the va
   and translates CDP ↔ WebKit Inspector Protocol (WIP) bidirectionally.
 - **Selective HTTPS MITM (`certs.ts`, `mitm-proxy.ts`)**: generates a local ECDSA P-256 X.509 v3 Root CA and per-host
   SAN leaf certificates with zero external binaries, serves an Apple `.mobileconfig` profile with a terminal QR code
-  (`src/node/qr.ts`), and intercepts only the configured `--remote` hostname while passing all other traffic through raw TCP `CONNECT`.
+  (`src/node/qr.ts`), and intercepts only the configured `--remote` hostname while passing all other traffic through raw TCP `CONNECT`. Answers are streamed; what it takes on at once is limited (`mitm-limits.ts`, [the numbers](ios.md#what-the-proxy-takes-on-at-once)).

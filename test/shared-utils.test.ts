@@ -7,6 +7,7 @@ import { describe, it } from 'node:test';
 import {
     findFileInDirs,
     isFile,
+    descendantsOf,
     killProcessTree,
     listDirs,
     readPackageJson,
@@ -83,6 +84,15 @@ describe('node/fs-utils (filesystem & process helpers)', () => {
         }
     });
 
+    it('descendantsOf finds children of children, in any order, and nobody else', () => {
+        const ps =
+            '    1     0\n   12    11\n   11    10\n   10     1\n   20     1\n   13    11\n\n';
+
+        assert.deepEqual(descendantsOf(10, ps), [11, 12, 13]);
+        assert.deepEqual(descendantsOf(20, ps), []);
+        assert.deepEqual(descendantsOf(10, ''), []);
+    });
+
     it('killProcessTree skips already exited or pid-less processes and sends SIGTERM on POSIX', () => {
         const killed: (NodeJS.Signals | number | undefined)[] = [];
 
@@ -114,7 +124,8 @@ describe('node/fs-utils (filesystem & process helpers)', () => {
 
         killProcessTree(
             {
-                pid: 9999,
+                // No system numbers its processes this high: `ps` must find nobody to stop.
+                pid: 5_000_000,
                 exitCode: null,
                 kill(sig) {
                     killed.push(sig);

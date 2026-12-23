@@ -53,6 +53,32 @@ const DROP_REQUEST = new Set([
     'accept-encoding',
 ]);
 
+const MIB = 1024 * 1024;
+
+/**
+ * The longest answer passed to the WebView: it goes as one DevTools message in base64, a third
+ * longer, and Chromium closes the whole connection at 100 MB.
+ */
+const MAX_ANSWER_BYTES = 64 * MIB;
+/** Sockets one page may hold through the bridge: more is a loop, not hot reload. */
+const MAX_BRIDGED_SOCKETS = 64;
+/** Frames waiting for a page that does not run, or for a local server that does not read. */
+const MAX_BRIDGE_QUEUE_BYTES = 32 * MIB;
+
+/** The body, or undefined (and the rest not downloaded) when it is longer than `maxBytes`. */
+const readAtMost = async ({ body }: Response, maxBytes: number): Promise<Buffer | undefined> => {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+
+    for await (const chunk of body ?? []) {
+        size += chunk.byteLength;
+        if (size > maxBytes) return undefined;
+        chunks.push(chunk);
+    }
+
+    return Buffer.concat(chunks);
+};
+
 /** A frame the bridge shim posts through the binding. Any page script can call it: untrusted. */
 interface BridgeMessage {
     sid: number;
@@ -383,6 +409,8 @@ export const startOverride = async ({
     const cdp = await connect(page.webSocketDebuggerUrl);
     const mapper = createUrlMapper({ remote, local, remoteBase, localBase });
     const forwarded = forwardedHeadersFor(mapper);
+    /** Aborted when the page goes away: its requests to the local server are of no use then. */
+    const gone = new AbortController();
     let isLocalDownReported = false;
 
     const handle = async ({ requestId, request }: PausedRequest) => {
@@ -428,6 +456,7 @@ export const startOverride = async ({
                     ? {}
                     : { body: typeof body === 'string' ? body : new Uint8Array(body) }),
                 redirect: 'manual',
+                signal: gone.signal,
             });
 
             if (isEventStream(response.headers.get('content-type'))) {
@@ -461,7 +490,18 @@ export const startOverride = async ({
                 responseHeaders.push({ name: 'set-cookie', value: cookie });
             }
 
-            const buffer = Buffer.from(await response.arrayBuffer());
+            const buffer = await readAtMost(response, MAX_ANSWER_BYTES);
+
+            if (!buffer) {
+                logger.error(
+                    `FAIL ${request.method} ${remotePath}: the answer is over ${MAX_ANSWER_BYTES / MIB} MiB, more than the DevTools connection carries. Take it from the stand with --bypass ${remotePath}`,
+                );
+                await bestEffort(
+                    cdp.send('Fetch.failRequest', { requestId, errorReason: 'Failed' }),
+                );
+
+                return;
+            }
 
             await cdp.send('Fetch.fulfillRequest', {
                 requestId,
@@ -477,6 +517,8 @@ export const startOverride = async ({
             }
             isLocalDownReported = false;
         } catch (error) {
+            if (gone.signal.aborted) return;
+
             const cause = error instanceof Error ? error.cause : undefined;
             const code =
                 (typeof cause === 'object' && cause && 'code' in cause && String(cause.code)) ||
@@ -497,13 +539,29 @@ export const startOverride = async ({
     };
 
     const sockets = new Map<number, WebSocket>();
-    // A socket message for a page that navigated away has no receiver any more.
-    const deliver = (sid: number, type: string, data = '', binary = false) =>
-        bestEffort(
+    let waitingBytes = 0;
+    const deliver = async (sid: number, type: string, data = '', binary = false) => {
+        waitingBytes += data.length;
+        // A socket message for a page that navigated away has no receiver any more.
+        await bestEffort(
             cdp.send('Runtime.evaluate', {
                 expression: `window.${RECEIVER}?.(${sid}, ${JSON.stringify(type)}, ${JSON.stringify(data)}, ${binary})`,
             }),
         );
+        waitingBytes -= data.length;
+    };
+    const refuseSocket = (sid: number) =>
+        void deliver(sid, 'error').then(() => deliver(sid, 'close'));
+    /** Closes a socket without a word to the page: the page that opened it is gone. */
+    const dropSocket = (sid: number) => {
+        const socket = sockets.get(sid);
+
+        sockets.delete(sid);
+        socket?.close();
+    };
+    const dropAllSockets = () => {
+        for (const sid of sockets.keys()) dropSocket(sid);
+    };
 
     const onBinding = ({ name, payload }: BindingCall) => {
         if (name !== BINDING) return;
@@ -521,7 +579,17 @@ export const startOverride = async ({
             // Only the stand's origin (mapped to local) and configured HMR ports: never an
             // arbitrary host the page asks for.
             if (!hmr && !mapper.matchesRemote(url)) {
-                void deliver(sid, 'error').then(() => deliver(sid, 'close'));
+                refuseSocket(sid);
+
+                return;
+            }
+            // Each document counts its sockets from 1: this id belonged to the page before.
+            dropSocket(sid);
+            if (sockets.size >= MAX_BRIDGED_SOCKETS) {
+                logger.error(
+                    `WebSocket refused: the page has ${MAX_BRIDGED_SOCKETS} open through webview-lens already`,
+                );
+                refuseSocket(sid);
 
                 return;
             }
@@ -536,17 +604,35 @@ export const startOverride = async ({
                 headers: { origin: targetOrigin },
             });
 
+            const isCurrent = () => sockets.get(sid) === socket;
+
             socket.binaryType = 'arraybuffer';
-            socket.onopen = () => deliver(sid, 'open', socket.protocol);
-            socket.onmessage = ({ data: frame }) =>
-                typeof frame === 'string'
-                    ? deliver(sid, 'message', frame)
-                    : deliver(sid, 'message', Buffer.from(frame).toString('base64'), true);
-            socket.onclose = () => {
-                sockets.delete(sid);
-                deliver(sid, 'close');
+            socket.onopen = () => {
+                if (isCurrent()) void deliver(sid, 'open', socket.protocol);
             };
-            socket.onerror = () => deliver(sid, 'error');
+            socket.onmessage = ({ data: frame }) => {
+                if (!isCurrent()) return;
+                if (waitingBytes > MAX_BRIDGE_QUEUE_BYTES) {
+                    logger.error('WebSocket closed: the page does not take its messages');
+                    socket.close();
+
+                    return;
+                }
+                if (typeof frame === 'string') {
+                    void deliver(sid, 'message', frame);
+
+                    return;
+                }
+                void deliver(sid, 'message', Buffer.from(frame).toString('base64'), true);
+            };
+            socket.onclose = () => {
+                if (!isCurrent()) return;
+                sockets.delete(sid);
+                void deliver(sid, 'close');
+            };
+            socket.onerror = () => {
+                if (isCurrent()) void deliver(sid, 'error');
+            };
             sockets.set(sid, socket);
 
             return;
@@ -554,8 +640,14 @@ export const startOverride = async ({
         if (type === 'send') {
             const socket = sockets.get(sid);
 
-            if (socket?.readyState === WebSocket.OPEN)
-                socket.send(binary ? Buffer.from(data, 'base64') : data);
+            if (socket?.readyState !== WebSocket.OPEN) return;
+            if (socket.bufferedAmount > MAX_BRIDGE_QUEUE_BYTES) {
+                logger.error('WebSocket closed: the local server does not take its messages');
+                socket.close();
+
+                return;
+            }
+            socket.send(binary ? Buffer.from(data, 'base64') : data);
 
             return;
         }
@@ -564,6 +656,8 @@ export const startOverride = async ({
 
     subscribe(cdp, 'Fetch.requestPaused', decodePausedRequest, (params) => void handle(params));
     subscribe(cdp, 'Runtime.bindingCalled', decodeBindingCall, onBinding);
+    // The page was loaded again or left: its sockets went with it, and nobody else closes ours.
+    cdp.on('Runtime.executionContextsCleared', dropAllSockets);
 
     const detachTelemetry = telemetry
         ? attachTelemetry(cdp, telemetry === true ? {} : telemetry)
@@ -609,8 +703,8 @@ export const startOverride = async ({
 
     void cdp.closed.then(() => {
         detachTelemetry?.();
-        for (const socket of sockets.values()) socket.close();
-        sockets.clear();
+        gone.abort();
+        dropAllSockets();
     });
 
     return { reload, close: () => cdp.close(), closed: cdp.closed };
