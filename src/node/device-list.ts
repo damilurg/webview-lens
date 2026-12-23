@@ -8,6 +8,7 @@ import {
     type AdbTransport,
     type ListedAdbDevice,
     parseDeviceList,
+    reconnectHint,
     runAdb,
 } from './adb.ts';
 import { describeIosDevices, listIosDevices } from './drivers/ios/usbmux.ts';
@@ -33,15 +34,13 @@ export interface DeviceListReport {
     problems: readonly { platform: Platform; message: string }[];
 }
 
-const androidHint = ({ state, transport }: ListedAdbDevice): string => {
+const androidHint = ({ state, serial }: ListedAdbDevice): string => {
     if (state === 'unauthorized') return 'confirm "Allow USB debugging" on its screen';
     if (state === 'no permissions') return 'add a udev rule for this phone, then reconnect it';
     if (state === 'authorizing' || state === 'connecting') return 'wait a few seconds';
     if (state !== 'offline') return 'start Android on it as usual';
 
-    return transport === 'wifi'
-        ? 'turn Wireless debugging off and on in its Developer options'
-        : 'reconnect the cable';
+    return reconnectHint(serial);
 };
 
 const listAndroid = (run: AdbRunner): DeviceListReport => {

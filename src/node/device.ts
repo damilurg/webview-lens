@@ -34,6 +34,17 @@ export interface DiagnoseOptions {
     app?: string;
 }
 
+/** Why `adb devices` gave no answer, with what to do. */
+export const describeAdbError = (error: unknown): string => {
+    if (!(error instanceof AdbNotFoundError)) return `adb does not respond: ${firstLine(error)}`;
+
+    return [
+        'adb not found. Looked in:',
+        ...error.checked.map((place) => `    ${place}`),
+        '  Install Android platform-tools (unpacking the archive into Downloads is enough) or set ADB=/path/to/adb',
+    ].join('\n');
+};
+
 /** Why there is no page yet: one line with what to do. Also refreshes the port forward. */
 export const diagnose = (
     port: string | number,
@@ -47,14 +58,7 @@ export const diagnose = (
 
         if (devicesProblem) return devicesProblem;
     } catch (error) {
-        if (!(error instanceof AdbNotFoundError))
-            return `adb does not respond: ${firstLine(error)}`;
-
-        return [
-            'adb not found. Looked in:',
-            ...error.checked.map((place) => `    ${place}`),
-            '  Install Android platform-tools (unpacking the archive into Downloads is enough) or set ADB=/path/to/adb',
-        ].join('\n');
+        return describeAdbError(error);
     }
 
     if (isKeyguardShowing(deviceRun(['shell', 'dumpsys', 'window']))) {

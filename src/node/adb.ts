@@ -407,6 +407,12 @@ export const removeReversePort = (remotePort: string | number, run: AdbRunner = 
     run(['reverse', '--remove', `tcp:${remotePort}`]);
 };
 
+/** What to do about a phone that adb lists and cannot reach. */
+export const reconnectHint = (serial: string): string =>
+    transportOf(serial) === 'wifi'
+        ? 'turn Wireless debugging off and on in its Developer options'
+        : 'reconnect the cable';
+
 /**
  * What blocks work with the phone, from `adb devices`: a hint for a person, or null when the
  * target phone is connected and allowed debugging.
@@ -429,7 +435,7 @@ export const describeDevices = (output: string, serial?: string): string | null 
             return `Phone "${serial}" has not allowed debugging: confirm "Allow USB debugging" on its screen`;
         }
 
-        return `Phone "${serial}" is "${match.state}": reconnect the cable`;
+        return `Phone "${serial}" is "${match.state}": ${reconnectHint(serial)}`;
     }
 
     const online = devices.filter((device) => device.state === 'device');
@@ -442,7 +448,7 @@ export const describeDevices = (output: string, serial?: string): string | null 
         return 'The phone has not allowed debugging: confirm "Allow USB debugging" on its screen';
     }
 
-    return `The phone is "${devices[0]?.state ?? 'unknown'}": reconnect the cable`;
+    return `The phone is "${devices[0]?.state ?? 'unknown'}": ${reconnectHint(devices[0]?.serial ?? '')}`;
 };
 
 /** Whether the screen is locked, from `dumpsys window`: a locked WebView does not render. */

@@ -123,3 +123,33 @@ describe('--allow-js', () => {
         assert.deepEqual(validateProjectConfig({ allowJs: true, 'allow-js': true }), {});
     });
 });
+
+describe('--transport', () => {
+    it('only dev takes it, and only wifi', () => {
+        assert.equal(contextOf(['dev']).transport, undefined);
+        assert.equal(contextOf(['dev', '--transport', 'wifi']).transport, 'wifi');
+        assert.throws(
+            () => contextOf(['devtools', '--transport', 'wifi']),
+            /--transport works with: dev$/,
+        );
+        assert.throws(
+            () => contextOf(['dev', '--transport', 'bluetooth']),
+            /Unknown --transport "bluetooth"\. Expected "wifi"/,
+        );
+    });
+
+    it('is for Android: an iPhone is refused, and auto does not pick one', async () => {
+        assert.throws(
+            () => contextOf(['dev', '--transport', 'wifi', '--platform', 'ios']),
+            /is for Android/,
+        );
+
+        const driver = await contextOf(['dev', '--transport', 'wifi']).selectDriver();
+
+        assert.equal(driver.platform, 'android');
+    });
+
+    it('webview-lens.config.json cannot set it', () => {
+        assert.deepEqual(validateProjectConfig({ transport: 'wifi' }), {});
+    });
+});

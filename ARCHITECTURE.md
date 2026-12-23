@@ -16,6 +16,7 @@ src/
   node/                  the Node library (`webview-lens`)
     adb.ts device.ts     Android: adb, socket discovery, port forwards, waiting for a page
     adb-pair.ts          pair android: mDNS search, pairing by code (stdin only), connection
+    adb-wifi.ts          dev --transport wifi: which phone, whether it still answers, connecting again
     device-list.ts       devices: Android and iPhone in one list
     cdp.ts               CDP client + TransportAdapter + page picking; protocol.ts decodes frames
     override.ts          `dev` on Android: CDP Fetch interception; bridge-shim.ts is the page side

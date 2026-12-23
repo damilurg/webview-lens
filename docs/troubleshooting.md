@@ -98,6 +98,20 @@ the native sign-in failed with `SocketException`, with USB debugging working all
 The phone can turn Wireless debugging off when it changes networks or restarts, and the port changes when it is
 turned on again. Pairing stays: turn Wireless debugging on again, and `npx webview-lens devices` shows when the phone is back.
 
+## The Wi-Fi connection to the phone drops during `dev`
+
+Start `dev` with `--transport wifi` (Android). Without it nothing may happen at all: adb goes on listing a phone
+that left the network, and the page waits for answers that do not come.
+
+| It says                                          | What happens                                                                      | What to do                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------ | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| "The Wi-Fi connection to the phone is lost …"    | the phone gave no answer for about 12 seconds; `dev` looks for it every 2 seconds | nothing: when it is back, the page loads again with the current code                                                                                                                                                                                                       |
+| "The phone does not answer yet …"                | 15 seconds without the phone                                                      | wake the phone, check its Wi-Fi and Wireless debugging. If Wireless debugging was off and on, the port is new; where the network blocks the search (mDNS), run `adb connect` with "IP address & Port" from the Wireless debugging screen: `dev` takes the phone from there |
+| "Several phones over Wi-Fi …"                    | `dev` does not guess                                                              | `--serial` with the address, or with the id the phone has on a cable                                                                                                                                                                                                       |
+| "This connection is not encrypted (adb tcpip) …" | the phone was connected with `adb tcpip`, not with Wireless debugging             | `npx webview-lens pair android`: that connection is encrypted                                                                                                                                                                                                              |
+
+While the phone is away its page is not served by your computer: what it asks for then may go to the stand.
+
 ## The same console lines again, marked `(earlier)`
 
 When an inspector attaches, WebKit and Chrome resend the messages already in the page's console.

@@ -3,7 +3,14 @@
 
 import readline from 'node:readline';
 
-import { createAdbRunner, removeReversePort, reversePort } from '../../node/adb.ts';
+import {
+    type AdbRunner,
+    createAdbRunner,
+    removeReversePort,
+    reversePort,
+    runAdb,
+} from '../../node/adb.ts';
+import { createWifiLink, type WifiPhone } from '../../node/adb-wifi.ts';
 import { waitForOtherPageOnScreen, waitForPage } from '../../node/device.ts';
 import { startDevtoolsLink } from '../../node/devtools-link.ts';
 import { waitForVisibleTarget } from '../../node/drivers/visible-target.ts';
@@ -143,30 +150,30 @@ const devIos = async (ctx: CliContext, driver: DeviceDriver, settings: DevSettin
     });
 };
 
-/** Forwards each separate HMR port to the phone once (`adb reverse`), and removes them on exit. */
-const createHmrReverser = (serial: string | undefined, hmrPorts: readonly number[]) => {
-    const reversed: number[] = [];
+/**
+ * Forwards each separate HMR port to the phone (`adb reverse`) for every page it attaches to, since
+ * the phone forgets them when it disconnects, and removes them on exit.
+ */
+const createHmrReverser = (hmrPorts: readonly number[]) => {
+    let reversed: { hmrPort: number; deviceRun: AdbRunner }[] = [];
 
     return {
-        reverseAll() {
-            if (hmrPorts.length === 0) return;
+        reverseAll({ serial, run }: Pick<Phone, 'serial' | 'run'>) {
+            const deviceRun = createAdbRunner(serial, run);
 
-            const deviceRun = createAdbRunner(serial);
-
-            for (const hmrPort of hmrPorts) {
-                if (reversed.includes(hmrPort)) continue;
+            reversed = hmrPorts.flatMap((hmrPort) => {
                 try {
                     reversePort(hmrPort, hmrPort, deviceRun);
-                    reversed.push(hmrPort);
+
+                    return [{ hmrPort, deviceRun }];
                 } catch {
                     // The CDP bridge shim still relays WebSockets on this port.
+                    return [];
                 }
-            }
+            });
         },
         removeAll() {
-            const deviceRun = createAdbRunner(serial);
-
-            for (const hmrPort of reversed) {
+            for (const { hmrPort, deviceRun } of reversed) {
                 try {
                     removeReversePort(hmrPort, deviceRun);
                 } catch {
@@ -177,10 +184,39 @@ const createHmrReverser = (serial: string | undefined, hmrPorts: readonly number
     };
 };
 
+/** The phone `dev` works with: the one adb lists, or one kept over Wi-Fi. */
+type Phone = Omit<WifiPhone, 'serial'> & { serial?: string };
+
+const connectPhone = ({ transport, serial, targetOptions }: CliContext): (() => Promise<Phone>) => {
+    if (transport === 'wifi') {
+        return createWifiLink({
+            ...(serial ? { serial } : {}),
+            log: targetOptions.log,
+            warn: terminal.error,
+        }).connect;
+    }
+
+    return () =>
+        Promise.resolve({
+            ...(serial ? { serial } : {}),
+            run: runAdb,
+            lost: new AbortController().signal,
+            watch: () => () => undefined,
+        });
+};
+
+/** Settles once `signal` is aborted. */
+const aborted = (signal: AbortSignal): Promise<'lost'> =>
+    new Promise((resolve) => {
+        if (signal.aborted) resolve('lost');
+        signal.addEventListener('abort', () => resolve('lost'), { once: true });
+    });
+
 const devAndroid = async (ctx: CliContext, settings: DevSettings) => {
     const { cfg, port, isTarget, remoteOrigin } = ctx;
     const server = await ensureServer(settings.local, serverOptions(cfg.cmd));
-    const hmr = createHmrReverser(ctx.serial, settings.hmrPorts);
+    const hmr = createHmrReverser(settings.hmrPorts);
+    const connect = connectPhone(ctx);
 
     if (server || settings.hmrPorts.length > 0) {
         registerCleanup(() => {
@@ -207,15 +243,40 @@ const devAndroid = async (ctx: CliContext, settings: DevSettings) => {
         });
     });
 
-    for (;;) {
-        const page = await waitForPage(port, isTarget, ctx.targetOptions);
-        const remote = remoteOrigin ?? new URL(page.url).origin;
+    /** The page on the phone, or undefined when the phone was lost meanwhile. */
+    const findPage = async ({ serial, run, lost }: Phone) => {
+        try {
+            return await waitForPage(port, isTarget, {
+                ...ctx.targetOptions,
+                ...(serial ? { serial } : {}),
+                run,
+                signal: lost,
+                // What blocks the page no longer matters then.
+                log: (line) => {
+                    if (!lost.aborted) ctx.targetOptions.log(line);
+                },
+            });
+        } catch (error) {
+            if (lost.aborted) return undefined;
+            throw error;
+        }
+    };
 
-        hmr.reverseAll();
+    for (;;) {
+        const phone = await connect();
+        const page = await findPage(phone);
+
+        if (!page) continue;
+
+        const remote = remoteOrigin ?? new URL(page.url).origin;
+        const lost = aborted(phone.lost);
+        const stopWatch = phone.watch(port);
+
+        hmr.reverseAll(phone);
         terminal.line(`WebView: ${page.title} (${remote})`);
         terminal.line(`DevTools of the phone: ${link.url}, open it in Chrome`);
         try {
-            session = await startOverride({
+            const starting = startOverride({
                 page,
                 remote,
                 local: settings.local,
@@ -228,6 +289,18 @@ const devAndroid = async (ctx: CliContext, settings: DevSettings) => {
                 telemetry: ctx.logsEnabled ? pageLog : false,
                 logger: requestLog,
             });
+            // A phone that is gone answers nothing, so the attach alone would never end.
+            const started = await Promise.race([starting, lost]);
+
+            if (started === 'lost') {
+                // Closing the connection to the phone fails the attach: nothing is left of it.
+                starting.then(
+                    (late) => late.close(),
+                    () => undefined,
+                );
+                continue;
+            }
+            session = started;
             terminal.line(
                 `Override on: ${remote} → ${settings.local}. Enter reloads the page, Ctrl+C exits.`,
             );
@@ -244,10 +317,13 @@ const devAndroid = async (ctx: CliContext, settings: DevSettings) => {
             const outcome = await Promise.race([
                 session.closed.then(() => 'closed' as const),
                 otherOnScreen,
+                lost,
             ]).finally(() => watch.abort());
 
             session.close();
             session = undefined;
+            // The Wi-Fi link has said what happened.
+            if (outcome === 'lost') continue;
             terminal.line(
                 outcome === 'closed'
                     ? 'The WebView page closed, waiting for a new one…'
@@ -255,8 +331,11 @@ const devAndroid = async (ctx: CliContext, settings: DevSettings) => {
             );
         } catch (error) {
             session = undefined;
+            if (phone.lost.aborted) continue;
             terminal.error(errorMessage(error));
             await sleep(2000);
+        } finally {
+            stopWatch();
         }
     }
 };

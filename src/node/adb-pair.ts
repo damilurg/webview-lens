@@ -135,6 +135,9 @@ export const findPairingAddress = async ({
     }
 };
 
+/** Whether `adb connect` connected: it ends with code 0 also when it fails. */
+export const isConnected = (output: string): boolean => /^(?:already )?connected to/m.test(output);
+
 const hostOf = (address: string): string => address.slice(0, address.lastIndexOf(':'));
 
 export interface ConnectPairedOptions extends WaitOptions {
@@ -163,8 +166,8 @@ export const connectPaired = async ({
         );
 
         if (!service) return;
-        // `adb connect` ends with code 0 also when it fails, and leaves an offline entry behind.
-        if (/^(?:already )?connected to/m.test(run(['connect', service.address]))) return;
+        // A failed connect can leave an offline entry behind.
+        if (isConnected(run(['connect', service.address]))) return;
         run(['disconnect', service.address]);
     };
 

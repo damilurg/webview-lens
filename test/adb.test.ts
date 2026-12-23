@@ -137,6 +137,21 @@ describe('describeDevices', () => {
         assert.match(describeDevices('List of devices attached\nabc\toffline\n') ?? '', /offline/);
     });
 
+    it('an offline phone: the cable for one on a cable, Wireless debugging for one on Wi-Fi', () => {
+        const wifi = '192.168.1.86:41235';
+        const offline = (serial: string) => `List of devices attached\n${serial}\toffline\n`;
+
+        for (const hint of [
+            describeDevices(offline('abc')),
+            describeDevices(offline('abc'), 'abc'),
+        ])
+            assert.match(hint ?? '', /cable/);
+        for (const hint of [describeDevices(offline(wifi)), describeDevices(offline(wifi), wifi)]) {
+            assert.match(hint ?? '', /Wireless debugging/);
+            assert.doesNotMatch(hint ?? '', /cable/);
+        }
+    });
+
     it('multiple online devices without serial: asks to pass --serial', () => {
         const output = 'List of devices attached\ndev1\tdevice\ndev2\tdevice\n';
 

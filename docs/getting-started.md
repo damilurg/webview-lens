@@ -82,7 +82,18 @@ written to `--log-file` either. Needs platform-tools 30 or newer.
 do about one that cannot be used, and the id for `--serial`. A phone on a cable and on Wi-Fi at once counts as two:
 unplug the cable or pass `--serial`. When something fails: [Wi-Fi pairing](troubleshooting.md#pair-android-does-not-connect-over-wi-fi).
 
-Covered by tests with a stand-in for adb; not yet checked on a phone.
+Your code without a cable, also after the network drops:
+
+```bash
+npx webview-lens dev http://localhost:5173 --remote https://stand.example.com --transport wifi
+```
+
+`--transport wifi` takes the phone on Wi-Fi even when it hangs on a cable too, and notices when the network drops:
+adb itself can go on listing a phone that is gone. It then connects the same phone again, also when its address or
+port has changed, and loads the page anew, so the edits made meanwhile are there. What was typed into the page is
+lost with that. A drop of a few seconds changes nothing. More: [the Wi-Fi connection drops](troubleshooting.md#the-wi-fi-connection-to-the-phone-drops-during-dev).
+
+All of this is covered by tests with a stand-in for adb; not yet checked on a phone.
 
 ## 4. iOS (macOS and Windows)
 

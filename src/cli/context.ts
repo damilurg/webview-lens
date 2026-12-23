@@ -35,6 +35,8 @@ export const parseCliArgs = (argv: string[] = process.argv.slice(2)) =>
             platform: { type: 'string' },
             port: { type: 'string' },
             serial: { type: 'string' },
+            // Not a config key: whether the phone is on a cable is not a property of the project.
+            transport: { type: 'string' },
             app: { type: 'string' },
             match: { type: 'string' },
             logs: { type: 'boolean' },
@@ -83,6 +85,8 @@ export interface CliContext {
     linkPort: string;
     proxyPort: number;
     serial: string | undefined;
+    /** `wifi`: keep the phone over Wi-Fi and connect it again after a drop (dev on Android). */
+    transport: 'wifi' | undefined;
     logsEnabled: boolean;
     /** Progress lines: stdout, or stderr with --json and mcp, where stdout holds only JSON. */
     progress: (line: string) => void;
@@ -120,6 +124,8 @@ const choice = <T extends string>(
     return value;
 };
 
+const isWifi = (value: string): value is 'wifi' => value === 'wifi';
+
 const isSsePolicy = (value: string): value is SsePolicy => value === 'fail' || value === 'continue';
 
 /** The flags that take one of a fixed set of values, checked and narrowed. */
@@ -153,6 +159,9 @@ const checkFlags = (values: CliValues, command: string): void => {
         throw new Error(`--json works with: ${JSON_COMMANDS.join(', ')}`);
     }
     if (values['allow-js'] && command !== 'mcp') throw new Error('--allow-js works with: mcp');
+    if (values.transport !== undefined && command !== 'dev') {
+        throw new Error('--transport works with: dev');
+    }
     if (!Number.isInteger(runs) || runs < 1) {
         throw new Error(`Invalid --runs "${values.runs}". Expected an integer >= 1`);
     }
@@ -216,6 +225,8 @@ export const buildCliContext = (
 
     checkFlags(values, command);
 
+    const transport = choice('transport', values.transport, isWifi, '"wifi"');
+
     // The merged result goes through the same validation as the config file (ports, cpu, …).
     const cfg = validateProjectConfig(
         mergeCliConfig(loadedConfig.config, flagsAsConfig(values, command, args)),
@@ -223,6 +234,13 @@ export const buildCliContext = (
     const explicitPort = cfg.port ?? env.DEVTOOLS_PORT;
     const port = String(explicitPort ?? '9223');
     const serial = cfg.serial ?? env.ANDROID_SERIAL;
+
+    if (transport && cfg.platform === 'ios') {
+        throw new Error(
+            '--transport wifi is for Android. On an iPhone `dev` already serves the page over Wi-Fi, through its proxy',
+        );
+    }
+
     const remoteOrigin = originOf(cfg.remote);
     const progress = values.json || command === 'mcp' ? terminal.error : terminal.line;
 
@@ -236,6 +254,7 @@ export const buildCliContext = (
         linkPort: String(cfg.linkPort ?? env.DEVTOOLS_LINK_PORT ?? '3300'),
         proxyPort: Number(cfg.proxyPort ?? 8888),
         serial,
+        transport,
         logsEnabled: Boolean(cfg.logs),
         progress,
         targetOptions: {
@@ -256,6 +275,6 @@ export const buildCliContext = (
 
             return explicitPort === undefined ? undefined : String(explicitPort);
         },
-        selectDriver: () => resolveDriver(cfg.platform ?? 'auto'),
+        selectDriver: () => resolveDriver(transport ? 'android' : (cfg.platform ?? 'auto')),
     };
 };

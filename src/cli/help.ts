@@ -45,6 +45,8 @@ dev
   --sse <fail|continue>   handling of text/event-stream responses (fail)
   --forwarded             SSR reverse-proxy mode: send X-Forwarded-Host/Proto/Port and Forwarded
                           for the stand, keep Origin/Referer (absolute URLs, OAuth callbacks)
+  --transport wifi        Android: the phone over Wi-Fi, connected again by itself after the
+                          network drops (pair it once: pair android)
   --proxy-port <n>        HTTPS MITM proxy port for iOS dev / cert (8888)
   --link-port <n>         port of the DevTools link (3300, env DEVTOOLS_LINK_PORT)
   Enter reloads the page on the phone, Ctrl+C exits.
