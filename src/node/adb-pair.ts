@@ -9,13 +9,8 @@
 // those), and never into a message or the log.
 
 import { errorMessage, sleep } from '../shared/utils.ts';
-import {
-    type AdbRunner,
-    createAdbProcess,
-    type ListedAdbDevice,
-    parseDeviceList,
-    runAdb,
-} from './adb.ts';
+import { type ListedAdbDevice, parseDeviceList } from './adb.ts';
+import { type AsyncAdbRunner, createAsyncAdbProcess, runAdbAsync } from './adb-async.ts';
 import { createLogger } from './logger.ts';
 
 const debug = createLogger('pair').debug;
@@ -93,21 +88,21 @@ const describeFailure = (text: string, address: string): string => {
 };
 
 export interface WaitOptions {
-    run?: AdbRunner;
+    run?: AsyncAdbRunner;
     timeoutMs?: number;
     intervalMs?: number;
 }
 
 /** The address of the phone whose pairing dialog is open, as soon as one announces it. */
 export const findPairingAddress = async ({
-    run = runAdb,
+    run = runAdbAsync,
     timeoutMs = 120_000,
     intervalMs = 1000,
 }: WaitOptions = {}): Promise<string> => {
     const deadline = Date.now() + timeoutMs;
-    const list = (): MdnsService[] => {
+    const list = async (): Promise<MdnsService[]> => {
         try {
-            return parseMdnsServices(run(['mdns', 'services']));
+            return parseMdnsServices(await run(['mdns', 'services']));
         } catch (error) {
             const text = failureText(error);
 
@@ -117,7 +112,7 @@ export const findPairingAddress = async ({
     };
 
     for (;;) {
-        const pairing = list().filter(({ kind }) => kind === 'pairing');
+        const pairing = (await list()).filter(({ kind }) => kind === 'pairing');
         const [address, ...others] = new Set(pairing.map((service) => service.address));
 
         if (address && others.length === 0) return address;
@@ -152,7 +147,7 @@ export interface ConnectPairedOptions extends WaitOptions {
 export const connectPaired = async ({
     guid,
     address,
-    run = runAdb,
+    run = runAdbAsync,
     autoConnectMs = 4000,
     timeoutMs = 20_000,
     intervalMs = 1000,
@@ -160,30 +155,30 @@ export const connectPaired = async ({
     const started = Date.now();
     const isIt = (name: string, at: string) =>
         (guid !== undefined && name.startsWith(guid)) || hostOf(at) === hostOf(address);
-    const connect = (): void => {
-        const service = parseMdnsServices(run(['mdns', 'services'])).find(
+    const connect = async (): Promise<void> => {
+        const service = parseMdnsServices(await run(['mdns', 'services'])).find(
             ({ kind, instance, address: at }) => kind === 'connect' && isIt(instance, at),
         );
 
         if (!service) return;
         // A failed connect can leave an offline entry behind.
-        if (isConnected(run(['connect', service.address]))) return;
-        run(['disconnect', service.address]);
+        if (isConnected(await run(['connect', service.address]))) return;
+        await run(['disconnect', service.address]);
     };
 
     for (;;) {
         const now = Date.now();
-        const ready = () =>
-            parseDeviceList(run(['devices', '-l'])).find(
+        const ready = async () =>
+            parseDeviceList(await run(['devices', '-l'])).find(
                 ({ serial, state, transport }) =>
                     state === 'device' && transport === 'wifi' && isIt(serial, serial),
             );
 
         try {
-            const device = ready();
+            const device = await ready();
 
             if (device) return device;
-            if (now - started >= autoConnectMs) connect();
+            if (now - started >= autoConnectMs) await connect();
         } catch (error) {
             debug('not connected yet', { reason: errorMessage(error).split('\n')[0] });
         }
@@ -200,7 +195,7 @@ export interface PairAndroidOptions extends Omit<ConnectPairedOptions, 'guid' | 
     /** How to call adb by hand, for the hint when the phone does not connect. */
     adbPath?: string;
     /** An adb that gets `input` on stdin. */
-    runWithInput?: (input: string) => AdbRunner;
+    runWithInput?: (input: string) => AsyncAdbRunner;
 }
 
 /** Pairs a phone by its code and connects it. Throws with what to do when either does not work. */
@@ -209,7 +204,7 @@ export const pairAndroid = async ({
     askCode,
     log = () => undefined,
     adbPath = 'adb',
-    runWithInput = (input) => createAdbProcess({ input, timeoutMs: 30_000 }),
+    runWithInput = (input) => createAsyncAdbProcess({ input, timeoutMs: 30_000 }),
     ...waiting
 }: PairAndroidOptions): Promise<ListedAdbDevice> => {
     const address = given ?? (await findPairingAddress(waiting));
@@ -220,14 +215,14 @@ export const pairAndroid = async ({
 
     if (!code) throw new Error('The pairing code is the 6 digits in the dialog on the phone');
 
-    const pair = (): string => {
+    const pair = async (): Promise<string> => {
         try {
-            return runWithInput(`${code}\n`)(['pair', address]);
+            return await runWithInput(`${code}\n`)(['pair', address]);
         } catch (error) {
             return failureText(error);
         }
     };
-    const output = pair();
+    const output = await pair();
     const paired = parsePaired(output);
 
     if (!paired) {

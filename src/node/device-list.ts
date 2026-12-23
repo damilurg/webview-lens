@@ -4,13 +4,12 @@
 import { errorMessage } from '../shared/utils.ts';
 import {
     AdbNotFoundError,
-    type AdbRunner,
     type AdbTransport,
     type ListedAdbDevice,
     parseDeviceList,
     reconnectHint,
-    runAdb,
 } from './adb.ts';
+import { type AsyncAdbRunner, runAdbAsync } from './adb-async.ts';
 import { describeIosDevices, listIosDevices } from './drivers/ios/usbmux.ts';
 import type { Platform, PlatformSelection } from './drivers/types.ts';
 
@@ -43,22 +42,24 @@ const androidHint = ({ state, serial }: ListedAdbDevice): string => {
     return reconnectHint(serial);
 };
 
-const listAndroid = (run: AdbRunner): DeviceListReport => {
+const listAndroid = async (run: AsyncAdbRunner): Promise<DeviceListReport> => {
     try {
-        const devices = parseDeviceList(run(['devices', '-l'])).map((device): ListedDevice => {
-            const { serial, state, transport, model } = device;
-            const ready = state === 'device';
+        const devices = parseDeviceList(await run(['devices', '-l'])).map(
+            (device): ListedDevice => {
+                const { serial, state, transport, model } = device;
+                const ready = state === 'device';
 
-            return {
-                id: serial,
-                platform: 'android',
-                transport,
-                state,
-                ready,
-                ...(model ? { name: model } : {}),
-                ...(ready ? {} : { hint: androidHint(device) }),
-            };
-        });
+                return {
+                    id: serial,
+                    platform: 'android',
+                    transport,
+                    state,
+                    ready,
+                    ...(model ? { name: model } : {}),
+                    ...(ready ? {} : { hint: androidHint(device) }),
+                };
+            },
+        );
 
         return { devices, problems: [] };
     } catch (error) {
@@ -102,18 +103,18 @@ const listIphones = async (list: typeof listIosDevices): Promise<DeviceListRepor
 
 export interface ListAllDevicesOptions {
     platform?: PlatformSelection;
-    runAdb?: AdbRunner;
+    runAdb?: AsyncAdbRunner;
     listIosDevices?: typeof listIosDevices;
 }
 
 /** Phones of the chosen platforms. A missing adb or usbmuxd is a problem in the report, not an error. */
 export const listAllDevices = async ({
     platform = 'auto',
-    runAdb: run = runAdb,
+    runAdb: run = runAdbAsync,
     listIosDevices: listIos = listIosDevices,
 }: ListAllDevicesOptions = {}): Promise<DeviceListReport> => {
     const none: DeviceListReport = { devices: [], problems: [] };
-    const android = platform === 'ios' ? none : listAndroid(run);
+    const android = platform === 'ios' ? none : await listAndroid(run);
     const ios = platform === 'android' ? none : await listIphones(listIos);
 
     return {

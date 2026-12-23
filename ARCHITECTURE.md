@@ -15,6 +15,7 @@ src/
                          pair, keyboard, mcp, doctor/cert/init)
   node/                  the Node library (`webview-lens`)
     adb.ts device.ts     Android: adb, socket discovery, port forwards, waiting for a page
+    adb-async.ts         adb without blocking: timeout, cancel by AbortSignal; the commands use this one
     adb-pair.ts          pair android: mDNS search, pairing by code (stdin only), connection
     adb-wifi.ts          dev --transport wifi: which phone, whether it still answers, connecting again
     device-list.ts       devices: Android and iPhone in one list
@@ -63,6 +64,8 @@ Tests of the browser modules live in `test/web/`. The package is built in two pa
    configuration (`configureLogging`), set by the entry point.
 3. **Dependencies as parameters.** Anything that touches the outside world can be replaced: `runAdb`,
    `fetchImpl`, `connect`, `listPages`, `win` (viewport), driver `deps`. Tests run without a phone.
+   A sequence of adb calls is a generator (`AdbSteps`): `runSteps` runs it for the synchronous public
+   API, `runStepsAsync` for the commands.
 4. **Options objects with defaults**, destructured in the signature (in the first line when the object is also passed on; enforced by a test). Optional fields are spread only
    when set (`...(serial ? { serial } : {})`).
 5. **Early return, no `else`** (enforced by a test). Guard clauses first, the main path last.

@@ -2,7 +2,8 @@
 // is not echoed; as an argument it is refused, since it would stay in the shell history.
 
 import { isPhoneAddress, pairAndroid } from '../../node/adb-pair.ts';
-import { parseDeviceList, resolveAdb, runAdb } from '../../node/adb.ts';
+import { parseDeviceList, resolveAdb } from '../../node/adb.ts';
+import { runAdbAsync } from '../../node/adb-async.ts';
 import type { CliContext } from '../context.ts';
 import { askHidden } from '../ask.ts';
 import { terminal } from '../output.ts';
@@ -38,7 +39,7 @@ export const pair = async ({ args }: CliContext): Promise<void> => {
         log: terminal.line,
         adbPath,
     });
-    const others = parseDeviceList(runAdb(['devices', '-l'])).filter(
+    const others = parseDeviceList(await runAdbAsync(['devices', '-l'])).filter(
         ({ serial, state }) => state === 'device' && serial !== device.serial,
     );
 

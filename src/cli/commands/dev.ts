@@ -3,15 +3,10 @@
 
 import readline from 'node:readline';
 
-import {
-    type AdbRunner,
-    createAdbRunner,
-    removeReversePort,
-    reversePort,
-    runAdb,
-} from '../../node/adb.ts';
+import { type AdbRunner, removeReversePort } from '../../node/adb.ts';
+import { adbFor, processAdb } from '../../node/adb-async.ts';
 import { createWifiLink, type WifiPhone } from '../../node/adb-wifi.ts';
-import { waitForOtherPageOnScreen, waitForPage } from '../../node/device.ts';
+import { waitForOtherPageOnScreen, waitForPageWithAdb } from '../../node/device.ts';
 import { startDevtoolsLink } from '../../node/devtools-link.ts';
 import { waitForVisibleTarget } from '../../node/drivers/visible-target.ts';
 import { startIosMitmProxy } from '../../node/drivers/ios/mitm-proxy.ts';
@@ -155,27 +150,30 @@ const devIos = async (ctx: CliContext, driver: DeviceDriver, settings: DevSettin
  * the phone forgets them when it disconnects, and removes them on exit.
  */
 const createHmrReverser = (hmrPorts: readonly number[]) => {
-    let reversed: { hmrPort: number; deviceRun: AdbRunner }[] = [];
+    let reversed: { hmrPort: number; atExit: AdbRunner }[] = [];
 
     return {
-        reverseAll({ serial, run }: Pick<Phone, 'serial' | 'run'>) {
-            const deviceRun = createAdbRunner(serial, run);
+        async reverseAll({ serial, adb }: Pick<Phone, 'serial' | 'adb'>) {
+            const { run, atExit } = adbFor(serial, adb);
 
-            reversed = hmrPorts.flatMap((hmrPort) => {
+            reversed = [];
+            for (const hmrPort of hmrPorts) {
+                const rule = { hmrPort, atExit };
+
+                // Kept before adb answers: Ctrl+C may come first.
+                reversed.push(rule);
                 try {
-                    reversePort(hmrPort, hmrPort, deviceRun);
-
-                    return [{ hmrPort, deviceRun }];
+                    await run(['reverse', `tcp:${hmrPort}`, `tcp:${hmrPort}`]);
                 } catch {
                     // The CDP bridge shim still relays WebSockets on this port.
-                    return [];
+                    reversed = reversed.filter((one) => one !== rule);
                 }
-            });
+            }
         },
         removeAll() {
-            for (const { hmrPort, deviceRun } of reversed) {
+            for (const { hmrPort, atExit } of reversed) {
                 try {
-                    removeReversePort(hmrPort, deviceRun);
+                    removeReversePort(hmrPort, atExit);
                 } catch {
                     // Best-effort cleanup on exit: the phone may be gone already.
                 }
@@ -199,7 +197,7 @@ const connectPhone = ({ transport, serial, targetOptions }: CliContext): (() => 
     return () =>
         Promise.resolve({
             ...(serial ? { serial } : {}),
-            run: runAdb,
+            adb: processAdb,
             lost: new AbortController().signal,
             watch: () => () => undefined,
         });
@@ -244,12 +242,12 @@ const devAndroid = async (ctx: CliContext, settings: DevSettings) => {
     });
 
     /** The page on the phone, or undefined when the phone was lost meanwhile. */
-    const findPage = async ({ serial, run, lost }: Phone) => {
+    const findPage = async ({ serial, adb, lost }: Phone) => {
         try {
-            return await waitForPage(port, isTarget, {
+            return await waitForPageWithAdb(port, isTarget, {
                 ...ctx.targetOptions,
                 ...(serial ? { serial } : {}),
-                run,
+                adb,
                 signal: lost,
                 // What blocks the page no longer matters then.
                 log: (line) => {
@@ -272,7 +270,7 @@ const devAndroid = async (ctx: CliContext, settings: DevSettings) => {
         const lost = aborted(phone.lost);
         const stopWatch = phone.watch(port);
 
-        hmr.reverseAll(phone);
+        await hmr.reverseAll(phone);
         terminal.line(`WebView: ${page.title} (${remote})`);
         terminal.line(`DevTools of the phone: ${link.url}, open it in Chrome`);
         try {

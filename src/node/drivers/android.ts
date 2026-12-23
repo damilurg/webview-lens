@@ -4,10 +4,9 @@ import { errorMessage } from '../../shared/utils.ts';
 import {
     AdbNotFoundError,
     type AdbRunner,
-    createAdbRunner,
     describeDevices,
     findAdb,
-    forwardWebView,
+    forwardSteps,
     isKeyguardShowing,
     parseDevices,
     parseFocusedPackage,
@@ -15,8 +14,9 @@ import {
     PortTakenError,
     runAdb,
 } from '../adb.ts';
+import { adbFor, processAdb, runStepsAsync, syncAdb } from '../adb-async.ts';
 import { type Cdp, connectCdp, type DevtoolsPage, getVersion, listPages } from '../cdp.ts';
-import { diagnose, waitForPage } from '../device.ts';
+import { diagnoseSteps, waitForPageWithAdb } from '../device.ts';
 import { decodePerformanceMetrics } from '../protocol.ts';
 import { captureCdpScreen } from '../screenshot.ts';
 import { createProtocolInspectorSession } from './base-session.ts';
@@ -121,11 +121,13 @@ export interface AndroidDriverDeps {
 export const createAndroidDriver = (deps: AndroidDriverDeps = {}): DeviceDriver => {
     const findAdbFn = deps.findAdb ?? findAdb;
     const runAdbFn = deps.runAdb ?? runAdb;
+    const adbAccess = deps.runAdb ? syncAdb(deps.runAdb) : processAdb;
     const listPagesFn = deps.listPages ?? listPages;
     const getVersionFn = deps.getVersion ?? getVersion;
     const connectCdpFn = deps.connectCdp ?? connectCdp;
     const defaultPort = deps.defaultPort ?? '9223';
 
+    // Synchronous, as callers know it: `adb devices` asks the adb server, never the phone.
     const listDevices = (): ConnectedDevice[] => {
         try {
             if (!findAdbFn().adb) return [];
@@ -148,18 +150,26 @@ export const createAndroidDriver = (deps: AndroidDriverDeps = {}): DeviceDriver 
             port = defaultPort,
             serial,
             app,
+            signal,
         }: DriverTargetOptions = {}): Promise<string> {
-            return diagnose(port, runAdbFn, {
+            const { run, atExit } = adbFor(serial, adbAccess);
+            const steps = diagnoseSteps(port, {
                 ...(serial ? { serial } : {}),
                 ...(app ? { app } : {}),
+                release: atExit,
             });
+
+            return runStepsAsync(steps, run, signal ? { signal } : {});
         },
         async doctor({
             port = defaultPort,
             serial,
             app,
+            signal,
         }: DriverTargetOptions = {}): Promise<DoctorReport> {
             const checks: DoctorCheck[] = [];
+            const { run, atExit } = adbFor(serial, adbAccess);
+            const callOptions = signal ? { signal } : {};
             const { adb, checked } = findAdbFn();
 
             if (!adb) {
@@ -173,7 +183,7 @@ export const createAndroidDriver = (deps: AndroidDriverDeps = {}): DeviceDriver 
             checks.push({ ok: true, message: `adb: ${adb}` });
 
             try {
-                const devicesProblem = describeDevices(runAdbFn(['devices']), serial);
+                const devicesProblem = describeDevices(await run(['devices'], callOptions), serial);
 
                 checks.push({
                     ok: !devicesProblem,
@@ -181,8 +191,7 @@ export const createAndroidDriver = (deps: AndroidDriverDeps = {}): DeviceDriver 
                 });
                 if (devicesProblem) return { platform: 'android', checks, targets: [] };
 
-                const deviceRun = createAdbRunner(serial, runAdbFn);
-                const window = deviceRun(['shell', 'dumpsys', 'window']);
+                const window = await run(['shell', 'dumpsys', 'window'], callOptions);
 
                 checks.push({
                     ok: !isKeyguardShowing(window),
@@ -193,18 +202,24 @@ export const createAndroidDriver = (deps: AndroidDriverDeps = {}): DeviceDriver 
                     message: `app on screen: ${parseFocusedPackage(window) ?? 'unknown'}`,
                 });
 
-                const sockets = parseWebViewSockets(deviceRun(['shell', 'cat', '/proc/net/unix']));
+                const sockets = parseWebViewSockets(
+                    await run(['shell', 'cat', '/proc/net/unix'], callOptions),
+                );
 
                 checks.push({
                     ok: sockets.length > 0,
                     message: `debuggable WebViews: ${sockets.join(', ') || 'none'}`,
                 });
                 // Without the forward the page list below would be empty, or another phone's.
-                forwardWebView(port, deviceRun, {
+                const steps = forwardSteps(port, {
                     ...(app ? { app } : {}),
                     ...(serial ? { serial } : {}),
+                    release: atExit,
                 });
+
+                await runStepsAsync(steps, run, callOptions);
             } catch (error) {
+                signal?.throwIfAborted();
                 checks.push({
                     ok: false,
                     message:
@@ -239,8 +254,8 @@ export const createAndroidDriver = (deps: AndroidDriverDeps = {}): DeviceDriver 
             predicate: TargetPredicate,
             { port = defaultPort, log, intervalMs, serial, app, signal }: DriverTargetOptions = {},
         ): Promise<InspectableTarget> {
-            const page = await waitForPage(port, (p) => predicate(pageToTarget(p)), {
-                run: runAdbFn,
+            const page = await waitForPageWithAdb(port, (p) => predicate(pageToTarget(p)), {
+                adb: adbAccess,
                 listPages: listPagesFn,
                 ...(log ? { log } : {}),
                 ...(intervalMs !== undefined ? { intervalMs } : {}),

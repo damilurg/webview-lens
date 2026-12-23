@@ -11,7 +11,8 @@
 
 import { errorMessage, sleep } from '../shared/utils.ts';
 import { isConnected, isPhoneAddress, parseMdnsServices } from './adb-pair.ts';
-import { type AdbRunner, createAdbProcess, type ListedAdbDevice, parseDeviceList } from './adb.ts';
+import { type ListedAdbDevice, parseDeviceList } from './adb.ts';
+import { type Adb, type AsyncAdbRunner, createAsyncAdbProcess, processAdb } from './adb-async.ts';
 import { listPages } from './cdp.ts';
 import { describeAdbError } from './device.ts';
 import { createLogger } from './logger.ts';
@@ -24,8 +25,8 @@ const PHONE_TIMEOUT_MS = 5000;
 export interface WifiPhone {
     /** What adb calls the phone now. It can differ after each connect(). */
     serial: string;
-    /** adb, watched: a call the phone does not answer settles `lost`. */
-    run: AdbRunner;
+    /** adb, watched: a call the phone does not answer settles `lost`, and `lost` ends the others. */
+    adb: Adb;
     /** Aborted once the connection is gone. */
     lost: AbortSignal;
     /** Checks the phone while a page is attached and nothing else calls adb. Returns the stop. */
@@ -40,7 +41,7 @@ export interface WifiLink {
 export interface WifiLinkOptions {
     /** From --serial: an address, an mDNS name or the id the phone has on a cable. */
     serial?: string;
-    run?: AdbRunner;
+    adb?: Adb;
     listPages?: typeof listPages;
     log?: (line: string) => void;
     warn?: (line: string) => void;
@@ -67,7 +68,10 @@ const STILL_LOST =
 
 export const createWifiLink = ({
     serial: given,
-    run = createAdbProcess({ timeoutMs: PHONE_TIMEOUT_MS }),
+    adb: { run, atExit } = {
+        ...processAdb,
+        run: createAsyncAdbProcess({ timeoutMs: PHONE_TIMEOUT_MS }),
+    },
     listPages: listPagesFn = listPages,
     log = wifiLog.info,
     warn = wifiLog.warn,
@@ -77,11 +81,13 @@ export const createWifiLink = ({
     let known: Wanted | undefined;
     let isLost = false;
     let warnedAbout: string | undefined;
+    /** The dead connection being closed: a new one waits for that. */
+    let closing: Promise<unknown> | undefined;
 
     /** An adb call whose failure means "no": the phone is gone, or there is nothing to close. */
-    const attempt = (args: string[]): string | undefined => {
+    const attempt = async (args: string[]): Promise<string | undefined> => {
         try {
-            return run(args);
+            return await run(args);
         } catch (error) {
             wifiLog.debug(`adb ${args[0] === '-s' ? args.slice(2).join(' ') : args.join(' ')}`, {
                 failed: errorMessage(error).split('\n')[0],
@@ -90,19 +96,19 @@ export const createWifiLink = ({
             return undefined;
         }
     };
-    const property = (serial: string, name: string): string | undefined =>
-        attempt(['-s', serial, 'shell', 'getprop', name])?.trim();
+    const property = async (serial: string, name: string): Promise<string | undefined> =>
+        (await attempt(['-s', serial, 'shell', 'getprop', name]))?.trim();
 
     /** Who answers at `serial`; undefined when nobody does. */
-    const idOf = (serial: string): string | undefined => {
-        const id = property(serial, 'ro.serialno');
+    const idOf = async (serial: string): Promise<string | undefined> => {
+        const id = await property(serial, 'ro.serialno');
 
         return id === '' ? serial : id;
     };
 
     /** Where the phone announces itself now, then where it was. */
-    const addressesOf = ({ id, serial, address }: Wanted): string[] => {
-        const announced = parseMdnsServices(attempt(['mdns', 'services']) ?? '')
+    const addressesOf = async ({ id, serial, address }: Wanted): Promise<string[]> => {
+        const announced = parseMdnsServices((await attempt(['mdns', 'services'])) ?? '')
             .filter(
                 ({ kind, instance }) =>
                     kind === 'connect' &&
@@ -114,24 +120,26 @@ export const createWifiLink = ({
     };
 
     /** Connects to `address`, and lets go of a phone that is not the known one. */
-    const connectTo = (address: string): Phone | undefined => {
-        const output = attempt(['connect', address]) ?? '';
+    const connectTo = async (address: string): Promise<Phone | undefined> => {
+        const output = (await attempt(['connect', address])) ?? '';
 
         if (!isConnected(output)) {
             // A failed connect can leave an offline entry behind.
-            attempt(['disconnect', address]);
+            await attempt(['disconnect', address]);
 
             return undefined;
         }
 
-        const id = idOf(address);
+        const id = await idOf(address);
 
         if (id !== undefined && (!known || known.id === id)) {
             return { id, serial: address, state: 'device', transport: 'wifi' };
         }
         // An entry that does not answer would keep the next `connect` from trying. A connection to
         // another phone that was there before is someone's: it stays.
-        if (id === undefined || output.startsWith('connected')) attempt(['disconnect', address]);
+        if (id === undefined || output.startsWith('connected')) {
+            await attempt(['disconnect', address]);
+        }
 
         return undefined;
     };
@@ -144,15 +152,18 @@ export const createWifiLink = ({
     };
 
     /** The phone, or what to say while there is none. */
-    const find = (): Phone | string => {
-        const listed = parseDeviceList(run(['devices', '-l'])).filter(
+    const find = async (): Promise<Phone | string> => {
+        const listed = parseDeviceList(await run(['devices', '-l'])).filter(
             ({ transport }) => transport === 'wifi',
         );
-        const phones = listed.flatMap((device): Phone[] => {
-            const id = device.state === 'device' ? idOf(device.serial) : undefined;
+        const phones: Phone[] = [];
 
-            return id === undefined ? [] : [{ ...device, id }];
-        });
+        for (const device of listed) {
+            const id = device.state === 'device' ? await idOf(device.serial) : undefined;
+
+            if (id !== undefined) phones.push({ ...device, id });
+        }
+
         const target = wanted();
 
         if (listed.some(({ state }) => state === 'unauthorized') && phones.length === 0) {
@@ -176,8 +187,8 @@ export const createWifiLink = ({
             phones.find(isIt);
 
         if (found) return found;
-        for (const address of addressesOf(target)) {
-            const phone = connectTo(address);
+        for (const address of await addressesOf(target)) {
+            const phone = await connectTo(address);
 
             if (phone) return phone;
         }
@@ -191,41 +202,47 @@ export const createWifiLink = ({
         log('The Wi-Fi connection to the phone is lost, connecting again…');
     };
 
-    const warnIfPlain = (serial: string) => {
+    const warnIfPlain = async (serial: string) => {
         const port = isPhoneAddress(serial) ? serial.split(':').at(-1) : undefined;
 
         if (warnedAbout === serial || !port) return;
-        if (property(serial, 'service.adb.tcp.port') !== port) return;
+        if ((await property(serial, 'service.adb.tcp.port')) !== port) return;
         warnedAbout = serial;
         warn(
             'This connection is not encrypted (adb tcpip): the page and its cookies cross the Wi-Fi in the clear. Use Wireless debugging instead: webview-lens pair android',
         );
     };
 
-    const attach = ({ id, serial, model }: Phone): WifiPhone => {
+    const attach = async ({ id, serial, model }: Phone): Promise<WifiPhone> => {
         if (isLost) log(`The phone is back over Wi-Fi (${serial})`);
         if (!known) log(`Phone over Wi-Fi: ${model ?? 'connected'} (${serial})`);
         isLost = false;
 
         const address = isPhoneAddress(serial)
             ? serial
-            : (addressesOf({ id, serial })[0] ?? known?.address);
+            : ((await addressesOf({ id, serial }))[0] ?? known?.address);
 
         known = { id, serial, ...(address ? { address } : {}) };
-        warnIfPlain(serial);
+        await warnIfPlain(serial);
 
         const lost = new AbortController();
-        const answers = () => attempt(['-s', serial, 'shell', 'echo', 'ok']) !== undefined;
+        const answers = async () =>
+            (await attempt(['-s', serial, 'shell', 'echo', 'ok'])) !== undefined;
         const lose = () => {
             if (lost.signal.aborted) return;
             lost.abort();
             sayLost();
             // Takes the port forwards of the phone along.
-            attempt(['disconnect', serial]);
+            closing = attempt(['disconnect', serial]);
         };
-        const watched: AdbRunner = (args) => {
+        const watched: AsyncAdbRunner = async (args, { signal } = {}) => {
+            const ended =
+                signal && signal !== lost.signal
+                    ? AbortSignal.any([signal, lost.signal])
+                    : lost.signal;
+
             try {
-                const output = run(args);
+                const output = await run(args, { signal: ended });
                 const isReady = () =>
                     parseDeviceList(output).some(
                         (device) => device.serial === serial && device.state === 'device',
@@ -235,14 +252,14 @@ export const createWifiLink = ({
 
                 return output;
             } catch (error) {
-                if (!lost.signal.aborted && !answers()) lose();
+                if (!ended.aborted && !(await answers())) lose();
                 throw error;
             }
         };
 
         return {
             serial,
-            run: watched,
+            adb: { run: watched, atExit },
             lost: lost.signal,
             watch: (port) => {
                 let isOver = false;
@@ -254,7 +271,9 @@ export const createWifiLink = ({
                         const isSilent = (await listPagesFn(port)) === null;
 
                         // An app in the background can be frozen: then the phone still answers.
-                        if (isSilent && !isOver && !answers()) lose();
+                        if (!isSilent || isOver || (await answers())) continue;
+                        // Stopped while the phone was asked: whoever stopped it looks by itself.
+                        if (!isOver) lose();
                     }
                 };
 
@@ -275,10 +294,11 @@ export const createWifiLink = ({
             for (;;) {
                 let hint: string;
 
+                await closing;
                 try {
-                    const found = find();
+                    const found = await find();
 
-                    if (typeof found !== 'string') return attach(found);
+                    if (typeof found !== 'string') return await attach(found);
                     hint = found;
                 } catch (error) {
                     hint = describeAdbError(error);

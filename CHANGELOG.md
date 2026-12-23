@@ -44,6 +44,8 @@ All notable changes to `webview-lens` are documented in this file.
 - Android over Wi-Fi: an offline phone got the advice to reconnect the cable; it now says to turn Wireless debugging off and on. Covered by tests only, not checked on a phone.
 - Two Android phones on one `--port`: the second command took the port over, and the first could show and debug the other phone's page. With `--serial` it now stops and names the ports to pass. Covered by tests with a stand-in for adb, not checked on two phones.
 - A stuck adb server or phone no longer hangs webview-lens forever: an adb call that gives no answer in 15 s is stopped, with a message that says what to do. Covered by tests only, not checked on a phone.
+- Android: while adb waited for a phone that was gone, the whole command stood still for up to 15 seconds a call: the DevTools address did not open, the local server's output stopped and `kill` had no effect. adb now runs beside the command. A call that is no longer needed is cancelled: when the phone is lost over Wi-Fi, when the command ends, and when the `signal` passed to `waitForPage` or to a driver is aborted; no adb process is left behind. The synchronous functions (`runAdb`, `forwardWebView`, `diagnose`, …) and their types stay as they were. Covered by tests with a stand-in for adb, not checked on a phone.
+- Port forwards belong to a phone and a port: two phones in one process that ask for the same port at the same moment no longer take it from each other (the second gets `PortTakenError`), and the port of a cancelled call is freed too. Covered by tests only, not checked on two phones.
 
 ## [0.4.2] - 2026-12-03
 

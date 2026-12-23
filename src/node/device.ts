@@ -1,16 +1,22 @@
 // Waiting for the WebView page on the phone, with one line of what to do while it is not there.
 
-import { errorMessage, sleep } from '../shared/utils.ts';
+import { setTimeout as delay } from 'node:timers/promises';
+
+import { bestEffort, errorMessage, sleep } from '../shared/utils.ts';
 import {
     AdbNotFoundError,
     type AdbRunner,
+    type AdbSteps,
     createAdbRunner,
     describeDevices,
-    forwardWebView,
+    forwardSteps,
+    type ForwardStepsOptions,
     isKeyguardShowing,
     PortTakenError,
     runAdb,
+    runSteps,
 } from './adb.ts';
+import { type Adb, adbFor, processAdb, runStepsAsync, syncAdb } from './adb-async.ts';
 import {
     type DevtoolsPage,
     isPageOnScreen,
@@ -45,29 +51,27 @@ export const describeAdbError = (error: unknown): string => {
     ].join('\n');
 };
 
-/** Why there is no page yet: one line with what to do. Also refreshes the port forward. */
-export const diagnose = (
+/** diagnose for both runners, over an adb that is already set to `serial`. */
+export function* diagnoseSteps(
     port: string | number,
-    run: AdbRunner = runAdb,
-    { serial, app }: DiagnoseOptions = {},
-): string => {
-    const deviceRun = createAdbRunner(serial, run);
-
+    { serial, app, release }: ForwardStepsOptions,
+): AdbSteps<string> {
     try {
-        const devicesProblem = describeDevices(run(['devices']), serial);
+        const devicesProblem = describeDevices(yield ['devices'], serial);
 
         if (devicesProblem) return devicesProblem;
     } catch (error) {
         return describeAdbError(error);
     }
 
-    if (isKeyguardShowing(deviceRun(['shell', 'dumpsys', 'window']))) {
+    if (isKeyguardShowing(yield ['shell', 'dumpsys', 'window'])) {
         return 'The phone screen is locked: unlock it, a locked WebView does not render';
     }
 
-    const socket = forwardWebView(port, deviceRun, {
+    const socket = yield* forwardSteps(port, {
         ...(app ? { app } : {}),
         ...(serial ? { serial } : {}),
+        release,
     });
 
     if (socket) {
@@ -78,6 +82,24 @@ export const diagnose = (
     }
 
     return 'No debuggable WebView: open the WebView screen in the app (its build must call WebView.setWebContentsDebuggingEnabled(true))';
+}
+
+/** Why there is no page yet: one line with what to do. Also refreshes the port forward. */
+export const diagnose = (
+    port: string | number,
+    run: AdbRunner = runAdb,
+    { serial, app }: DiagnoseOptions = {},
+): string => {
+    const deviceRun = createAdbRunner(serial, run);
+
+    return runSteps(
+        diagnoseSteps(port, {
+            ...(app ? { app } : {}),
+            ...(serial ? { serial } : {}),
+            release: deviceRun,
+        }),
+        deviceRun,
+    );
 };
 
 export interface WaitForPageOptions extends DiagnoseOptions {
@@ -85,37 +107,41 @@ export interface WaitForPageOptions extends DiagnoseOptions {
     intervalMs?: number;
     run?: AdbRunner;
     listPages?: typeof listPages;
+    /** Ends the wait and the adb call in flight. */
     signal?: AbortSignal;
 }
 
-/**
- * The WebView page matching predicate. Until it shows up, every interval re-forwards the port to the
- * current socket, prints what blocks it (phone, adb, screen) and waits, so a caller survives app restarts.
- */
-export const waitForPage = async (
+export interface WaitWithAdbOptions extends Omit<WaitForPageOptions, 'run'> {
+    adb?: Adb;
+}
+
+/** waitForPage over an adb that does not block. */
+export const waitForPageWithAdb = async (
     port: string | number,
     predicate: PagePredicate = isAnyPage,
     {
         log = deviceLog.info,
         intervalMs = 2000,
-        run = runAdb,
+        adb = processAdb,
         listPages: listPagesFn = listPages,
         serial,
         app,
         signal,
-    }: WaitForPageOptions = {},
+    }: WaitWithAdbOptions = {},
 ): Promise<DevtoolsPage> => {
     let lastHint = '';
-    const deviceRun = createAdbRunner(serial, run);
-    const targetOptions: DiagnoseOptions = {
+    const { run, atExit } = adbFor(serial, adb);
+    const callOptions = signal ? { signal } : {};
+    const targetOptions: ForwardStepsOptions = {
         ...(serial ? { serial } : {}),
         ...(app ? { app } : {}),
+        release: atExit,
     };
 
     // The app on screen first: the port may still point at another app's WebView, whose page
     // would be found before the right one.
     try {
-        forwardWebView(port, deviceRun, targetOptions);
+        await runStepsAsync(forwardSteps(port, targetOptions), run, callOptions);
     } catch (error) {
         if (error instanceof PortTakenError) throw error;
         // adb unavailable: diagnose below says so.
@@ -131,8 +157,9 @@ export const waitForPage = async (
         let hint: string;
 
         try {
-            hint = diagnose(port, run, targetOptions);
+            hint = await runStepsAsync(diagnoseSteps(port, targetOptions), run, callOptions);
         } catch (error) {
+            signal?.throwIfAborted();
             // Waiting does not free the port, and its pages belong to the other phone.
             if (error instanceof PortTakenError) throw error;
             hint = `adb: ${firstLine(error)}`;
@@ -140,9 +167,21 @@ export const waitForPage = async (
 
         if (hint !== lastHint) log(`… ${hint}`);
         lastHint = hint;
-        await sleep(intervalMs);
+        // An aborted pause ends at once, and the loop throws the reason.
+        await bestEffort(delay(intervalMs, undefined, callOptions));
     }
 };
+
+/**
+ * The WebView page matching predicate. Until it shows up, every interval re-forwards the port to the
+ * current socket, prints what blocks it (phone, adb, screen) and waits, so a caller survives app restarts.
+ */
+export const waitForPage = async (
+    port: string | number,
+    predicate: PagePredicate = isAnyPage,
+    { run, ...options }: WaitForPageOptions = {},
+): Promise<DevtoolsPage> =>
+    waitForPageWithAdb(port, predicate, { ...options, ...(run ? { adb: syncAdb(run) } : {}) });
 
 export interface WatchScreenOptions {
     intervalMs?: number;

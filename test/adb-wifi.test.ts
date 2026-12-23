@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 
 import { createWifiLink, type WifiLinkOptions, type WifiPhone } from '../src/node/adb-wifi.ts';
-import { createAdbRunner, forwardWebView, releaseForwards } from '../src/node/adb.ts';
-import { waitForPage } from '../src/node/device.ts';
+import { forwardSteps, releaseForwards } from '../src/node/adb.ts';
+import { adbFor, runStepsAsync, syncAdb } from '../src/node/adb-async.ts';
+import { waitForPageWithAdb } from '../src/node/device.ts';
 import { sleep, withTimeout } from '../src/shared/utils.ts';
 import {
     addressOf,
@@ -18,7 +19,7 @@ const setup = (phones: FakeWifiPhone[], options: Partial<WifiLinkOptions> = {}) 
     const adb = createFakeAdb({ phones });
     const lines: string[] = [];
     const link = createWifiLink({
-        run: adb.run,
+        adb: syncAdb(adb.run),
         log: (line) => lines.push(line),
         warn: (line) => lines.push(`! ${line}`),
         intervalMs: 1,
@@ -30,8 +31,11 @@ const setup = (phones: FakeWifiPhone[], options: Partial<WifiLinkOptions> = {}) 
     return { adb, lines, link };
 };
 
-const forwardTo = ({ serial, run }: WifiPhone) =>
-    forwardWebView(PORT, createAdbRunner(serial, run), { serial });
+const forwardTo = ({ serial, adb }: WifiPhone) => {
+    const { run, atExit } = adbFor(serial, adb);
+
+    return runStepsAsync(forwardSteps(PORT, { serial, release: atExit }), run);
+};
 
 /** The promise's value; a wait that never ends fails the test instead of hanging it. */
 const soon = async <T>(promise: Promise<T>): Promise<T> => {
@@ -64,7 +68,11 @@ describe('dev --transport wifi: which phone', () => {
             args[0] === 'devices'
                 ? adb.run(args).replace('\n', '\nR5CR30ABCDE device usb:1-1 model:Pixel_7\n')
                 : adb.run(args.map((arg) => (arg === 'R5CR30ABCDE' ? addressOf(phone) : arg)));
-        const withCable = createWifiLink({ run, log: (line) => lines.push(line), intervalMs: 1 });
+        const withCable = createWifiLink({
+            adb: syncAdb(run),
+            log: (line) => lines.push(line),
+            intervalMs: 1,
+        });
 
         assert.equal((await soon(withCable.connect())).serial, addressOf(phone));
         assert.equal((await soon(link.connect())).serial, addressOf(phone));
@@ -147,11 +155,11 @@ describe('dev --transport wifi: which phone', () => {
         const adb = createFakeAdb({ phones: [phone] });
         let isBroken = true;
         const { link, lines } = setup([], {
-            run: (args) => {
+            adb: syncAdb((args) => {
                 if (isBroken) throw new Error('adb exploded\nwith details');
 
                 return adb.run(args);
-            },
+            }),
         });
         const waiting = link.connect();
 
@@ -179,7 +187,7 @@ describe('dev --transport wifi: the network drops', () => {
             listPages: () => Promise.resolve(answers ? [] : null),
         });
 
-        forwardTo(first);
+        await forwardTo(first);
         first.watch(PORT);
         await sleep(20);
         assert.equal(first.lost.aborted, false);
@@ -208,12 +216,59 @@ describe('dev --transport wifi: the network drops', () => {
         assert.equal(adb.calls.length, before, 'nothing is asked after the watch is stopped');
     });
 
+    it('a call in flight ends with the drop, and the next connection waits until the dead one is closed', async () => {
+        const phone = createFakePhone();
+        const adb = createFakeAdb({ phones: [phone] });
+        const isPageCall = (args: string[]) => args.includes('/proc/net/unix');
+        let answers = true;
+        let isClosing = false;
+        const link = createWifiLink({
+            adb: {
+                atExit: adb.run,
+                run: async (args, { signal } = {}) => {
+                    if (isPageCall(args)) {
+                        await new Promise((_resolve, reject) => {
+                            signal?.addEventListener('abort', () => reject(signal.reason));
+                        });
+                    }
+                    if (args[0] === 'disconnect' && !answers) {
+                        isClosing = true;
+                        await sleep(50);
+                        isClosing = false;
+                    }
+                    assert.ok(args[0] !== 'devices' || !isClosing);
+
+                    return adb.run(args);
+                },
+            },
+            listPages: () => Promise.resolve(answers ? [] : null),
+            log: () => undefined,
+            intervalMs: 1,
+        });
+
+        adb.connect(addressOf(phone));
+
+        const first = await soon(link.connect());
+        const forwarding = forwardTo(first);
+
+        forwarding.catch(() => undefined);
+        first.watch(PORT);
+        phone.isReachable = false;
+        answers = false;
+        await assert.rejects(soon(forwarding), { name: 'AbortError' });
+        assert.equal(first.lost.aborted, true);
+        assert.equal(isClosing, true);
+
+        phone.isReachable = true;
+        assert.equal((await soon(link.connect())).serial, first.serial);
+    });
+
     it('while waiting for a page: the wait ends, without advice about a cable', async () => {
         const { adb, first } = await attached();
         const hints: string[] = [];
-        const waiting = waitForPage(PORT, undefined, {
+        const waiting = waitForPageWithAdb(PORT, undefined, {
             serial: first.serial,
-            run: first.run,
+            adb: first.adb,
             listPages: () => Promise.resolve([]),
             signal: first.lost,
             log: (line) => hints.push(line),
@@ -232,7 +287,7 @@ describe('dev --transport wifi: the network drops', () => {
 
         phone.isAnnounced = false;
         phone.isReachable = false;
-        assert.throws(() => first.run(['-s', first.serial, 'shell', 'ps']));
+        await assert.rejects(async () => first.adb.run(['-s', first.serial, 'shell', 'ps']));
         assert.equal(first.lost.aborted, true);
 
         const again = link.connect();
@@ -324,15 +379,15 @@ describe('dev --transport wifi: the network drops', () => {
     it('a forward of the same phone under its old name does not stop the new one', async () => {
         const { adb, phone, link, first } = await attached();
 
-        forwardTo(first);
+        await forwardTo(first);
         phone.isReachable = false;
-        assert.throws(() => first.run(['-s', first.serial, 'shell', 'ps']));
+        await assert.rejects(async () => first.adb.run(['-s', first.serial, 'shell', 'ps']));
         phone.isReachable = true;
         phone.port = 42001;
 
         const again = await soon(link.connect());
 
-        assert.ok(forwardTo(again));
+        assert.ok(await forwardTo(again));
         assert.deepEqual(
             adb.forwards().map(({ serial }) => serial),
             ['192.168.1.86:42001'],

@@ -130,6 +130,10 @@ that left the network, and the page waits for answers that do not come.
 
 While the phone is away its page is not served by your computer: what it asks for then may go to the stand.
 
+In every command, an adb call that gets no answer is stopped after 15 seconds at most (pairing: 30), with
+"adb did not answer in …". Meanwhile the command goes on working: the DevTools address opens, and Ctrl+C does not wait
+for that call.
+
 ## The same console lines again, marked `(earlier)`
 
 When an inspector attaches, WebKit and Chrome resend the messages already in the page's console.

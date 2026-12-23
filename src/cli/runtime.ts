@@ -4,6 +4,7 @@
 import { fileURLToPath } from 'node:url';
 
 import { releaseForwards, resolveAdb } from '../node/adb.ts';
+import { cancelAdbCalls } from '../node/adb-async.ts';
 import type { ProjectConfig } from '../node/config.ts';
 import { ensureIwdp } from '../node/drivers/ios/iwdp.ts';
 import { readPackageJson } from '../node/fs-utils.ts';
@@ -18,6 +19,7 @@ export const registerCleanup = (cleanup: () => void, interruptCode = 0): void =>
     const runOnce = () => {
         if (cleaned) return;
         cleaned = true;
+        cancelAdbCalls();
         cleanup();
     };
 

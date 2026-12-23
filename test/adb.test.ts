@@ -23,6 +23,7 @@ import {
     releaseForwards,
     removeReversePort,
     reversePort,
+    runSteps,
 } from '../src/node/adb.ts';
 import { diagnose, waitForPage } from '../src/node/device.ts';
 import { fromGitBashPath } from '../src/node/paths.ts';
@@ -507,8 +508,8 @@ describe('ps on old Android (toolbox, Android 5–7)', () => {
             return 'USER PID PPID VSIZE RSS WCHAN PC NAME\nu0_a85 13510 512 1 1 0 0 S com.example.app.debug\n';
         };
 
-        assert.equal(readPackagesByPid(run).get(13510), 'com.example.app.debug');
+        assert.equal(runSteps(readPackagesByPid(), run).get(13510), 'com.example.app.debug');
         assert.deepEqual(calls, ['shell ps -A -o PID,NAME', 'shell ps']);
-        assert.equal(readPackagesByPid(() => '').size, 0);
+        assert.equal(runSteps(readPackagesByPid(), () => '').size, 0);
     });
 });
