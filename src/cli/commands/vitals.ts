@@ -14,7 +14,7 @@ import {
 import { METRIC_NAMES } from '../../shared/thresholds.ts';
 import type { CliContext } from '../context.ts';
 import { vitalsJson } from '../json.ts';
-import { ensureIosProxy, logAdbPath } from '../runtime.ts';
+import { ensureIosProxy, logAdbPath, releaseForwardsOnExit } from '../runtime.ts';
 import { terminal } from '../output.ts';
 import { isHttpUrl } from '../../shared/utils.ts';
 
@@ -40,7 +40,11 @@ export const vitals = async (ctx: CliContext): Promise<void> => {
     const driver = await ctx.selectDriver();
     const devtoolsPort = ctx.portFor(driver.platform);
 
-    if (driver.platform === 'android') logAdbPath(ctx.progress);
+    if (driver.platform === 'android') {
+        logAdbPath(ctx.progress);
+        // An interrupted run is not a pass for CI.
+        releaseForwardsOnExit(130);
+    }
     if (driver.platform === 'ios') await ensureIosProxy(ctx.progress);
 
     const result = await measureVitals({

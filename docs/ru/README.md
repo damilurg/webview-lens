@@ -139,6 +139,9 @@ npx webview-lens dev http://localhost:5173 --platform ios --remote https://stand
 | Два Android      | `--serial A --port 9223 --link-port 3300` и `--serial B --port 9224 --link-port 3301`                                   |
 | Два iPhone       | `--serial A --link-port 3300` и `--serial B --link-port 3301`; для `dev` оба iPhone могут ходить через один MITM-прокси |
 
+Если двум Android передать один и тот же `--port`, вторая команда остановится и подскажет порты, так что
+она не подключится к странице чужого телефона. Проброшенные порты команда освобождает при выходе.
+
 С двумя iPhone запустите `ios_webkit_debug_proxy` сами в отдельном терминале: прокси, который запустил
 `webview-lens`, останавливается вместе с этим процессом, и второй процесс потеряет свой iPhone.
 

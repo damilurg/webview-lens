@@ -25,6 +25,7 @@ import {
     ensureIosProxy,
     forever,
     logAdbPath,
+    releaseForwardsOnExit,
     registerCleanup,
     runTelemetryLoop,
 } from '../runtime.ts';
@@ -189,6 +190,7 @@ const devAndroid = async (ctx: CliContext, settings: DevSettings) => {
     }
 
     logAdbPath();
+    releaseForwardsOnExit();
     terminal.line(`Preset: ${settings.presetName} (ws: ${settings.wsPrefixes.join(', ')})`);
 
     const link = startDevtoolsLink({

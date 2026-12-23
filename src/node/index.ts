@@ -15,6 +15,8 @@ export {
     parsePackagesByPid,
     parseWebViewSockets,
     pickWebViewSocket,
+    PortTakenError,
+    releaseForwards,
     removeReversePort,
     resolveAdb,
     reversePort,

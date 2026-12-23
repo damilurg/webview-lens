@@ -140,6 +140,9 @@ Android phone and an iPhone side by side).
 | Two Android phones | `--serial A --port 9223 --link-port 3300` and `--serial B --port 9224 --link-port 3301`                              |
 | Two iPhones        | `--serial A --link-port 3300` and `--serial B --link-port 3301`; for `dev`, both iPhones can use the same MITM proxy |
 
+If two Android phones are given the same `--port`, the second command stops and says which ports to
+pass, so it never attaches to the other phone's page. A command frees the ports it forwarded when it ends.
+
 With two iPhones, start `ios_webkit_debug_proxy` yourself in a separate terminal: a proxy that
 `webview-lens` started is stopped when that process exits, and the other one would lose its iPhone.
 

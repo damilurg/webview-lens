@@ -9,8 +9,14 @@ All notable changes to `webview-lens` are documented in this file.
 - `doctor --json` and `vitals --json`: the result as one JSON document on stdout for scripts, CI and coding agents (`schemaVersion: 1`), with progress on stderr. Page addresses in `doctor --json` have no query, fragment or credentials.
 - `AGENTS.md`: the rules coding agents follow in this repository.
 
+### Changed
+
+- Android: the port forwards a command creates are removed when it ends. A forward that was there before, or that another process has since changed, stays. New exports: `releaseForwards()` for your own scripts, and `PortTakenError`.
+- `doctor` on Android forwards the port itself, so its page check works before `dev` or `devtools` has run.
+
 ### Fixed
 
+- Two Android phones on one `--port`: the second command took the port over, and the first could show and debug the other phone's page. With `--serial` it now stops and names the ports to pass. Covered by tests with a stand-in for adb, not checked on two phones.
 - A stuck adb server or phone no longer hangs webview-lens forever: an adb call that gives no answer in 15 s is stopped, with a message that says what to do. Covered by tests only, not checked on a phone.
 
 ## [0.4.2] - 2026-12-03

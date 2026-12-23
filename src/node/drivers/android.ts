@@ -7,10 +7,12 @@ import {
     createAdbRunner,
     describeDevices,
     findAdb,
+    forwardWebView,
     isKeyguardShowing,
     parseDevices,
     parseFocusedPackage,
     parseWebViewSockets,
+    PortTakenError,
     runAdb,
 } from '../adb.ts';
 import { type Cdp, connectCdp, type DevtoolsPage, getVersion, listPages } from '../cdp.ts';
@@ -153,6 +155,7 @@ export const createAndroidDriver = (deps: AndroidDriverDeps = {}): DeviceDriver 
         async doctor({
             port = defaultPort,
             serial,
+            app,
         }: DriverTargetOptions = {}): Promise<DoctorReport> {
             const checks: DoctorCheck[] = [];
             const { adb, checked } = findAdbFn();
@@ -194,13 +197,18 @@ export const createAndroidDriver = (deps: AndroidDriverDeps = {}): DeviceDriver 
                     ok: sockets.length > 0,
                     message: `debuggable WebViews: ${sockets.join(', ') || 'none'}`,
                 });
+                // Without the forward the page list below would be empty, or another phone's.
+                forwardWebView(port, deviceRun, {
+                    ...(app ? { app } : {}),
+                    ...(serial ? { serial } : {}),
+                });
             } catch (error) {
                 checks.push({
                     ok: false,
                     message:
                         error instanceof AdbNotFoundError
                             ? 'adb not found'
-                            : `adb: ${errorMessage(error)}`,
+                            : `${error instanceof PortTakenError ? '' : 'adb: '}${errorMessage(error)}`,
                 });
 
                 return { platform: 'android', checks, targets: [] };
@@ -213,7 +221,7 @@ export const createAndroidDriver = (deps: AndroidDriverDeps = {}): DeviceDriver 
                 ok: Boolean(pages),
                 message: pages
                     ? `port ${port}: ${pages.length} page(s)`
-                    : `port ${port}: no answer (run dev, devtools or vitals to forward it)`,
+                    : `port ${port}: no answer from the WebView`,
             });
 
             return { platform: 'android', checks, targets };

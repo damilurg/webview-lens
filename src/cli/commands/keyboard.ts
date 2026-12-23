@@ -5,7 +5,7 @@ import { waitForVisibleTarget } from '../../node/drivers/visible-target.ts';
 import { type KeyboardWatchEnd, watchKeyboard } from '../../node/keyboard-probe.ts';
 import { errorMessage, isHttpUrl, sleep } from '../../shared/utils.ts';
 import type { CliContext } from '../context.ts';
-import { ensureIosProxy, logAdbPath } from '../runtime.ts';
+import { ensureIosProxy, logAdbPath, releaseForwardsOnExit } from '../runtime.ts';
 import { terminal } from '../output.ts';
 
 const END_MESSAGES: Readonly<Record<KeyboardWatchEnd, string>> = {
@@ -19,7 +19,10 @@ export const keyboard = async (ctx: CliContext): Promise<void> => {
     const driver = await ctx.selectDriver();
     const port = ctx.portFor(driver.platform);
 
-    if (driver.platform === 'android') logAdbPath();
+    if (driver.platform === 'android') {
+        logAdbPath();
+        releaseForwardsOnExit();
+    }
     if (driver.platform === 'ios') await ensureIosProxy();
 
     const targetOptions = { ...ctx.targetOptions, ...(port !== undefined ? { port } : {}) };

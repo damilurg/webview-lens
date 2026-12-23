@@ -237,18 +237,80 @@ export const pickWebViewSocket = (
 export interface ForwardWebViewOptions {
     /** Pin discovery to a specific Android package name (e.g. `com.example.app.debug`). */
     app?: string;
+    /** The phone `run` talks to. With it, a port that leads to another phone is refused. */
+    serial?: string;
 }
 
-const lastForward = new Map<string, string>();
+export interface AdbForward {
+    serial: string;
+    local: string;
+    remote: string;
+}
+
+/** Port forwards of every connected phone, from `adb forward --list`. */
+export const parseForwards = (output: string): AdbForward[] =>
+    output.split(/\r?\n/).flatMap((line) => {
+        const [serial, local, remote] = line.trim().split(/\s+/);
+
+        return serial && local && remote ? [{ serial, local, remote }] : [];
+    });
+
+/** The port already leads to another phone: attaching through it would show that phone's page. */
+export class PortTakenError extends Error {
+    constructor(port: string, serial: string) {
+        super(
+            `Port ${port} already leads to another phone (${serial}). Give this one its own ports, such as --port ${Number(port) + 1} --link-port 3301. If nothing uses ${serial} now: adb -s ${serial} forward --remove tcp:${port}`,
+        );
+        this.name = 'PortTakenError';
+    }
+}
+
+interface OwnedForward {
+    remote: string;
+    run: AdbRunner;
+    serial: string | undefined;
+}
+
+/** Forwards this process created, by port: the only ones it may remove. */
+const owned = new Map<string, OwnedForward>();
+
+const listForwards = (run: AdbRunner, port: string): AdbForward[] =>
+    parseForwards(run(['forward', '--list'])).filter(({ local }) => local === `tcp:${port}`);
+
+/**
+ * Removes the port forwards this process created. One that another process has since pointed
+ * elsewhere stays, and so do those that were there before.
+ */
+export const releaseForwards = (): void => {
+    for (const [port, { remote, run, serial }] of owned) {
+        owned.delete(port);
+        try {
+            const current = listForwards(run, port).find(
+                (forward) => forward.remote === remote && (!serial || forward.serial === serial),
+            );
+
+            if (!current) continue;
+            // Without --serial a phone plugged in later would make adb ask which one is meant.
+            createAdbRunner(
+                serial ? undefined : current.serial,
+                run,
+            )(['forward', '--remove', `tcp:${port}`]);
+            log.debug(`forward tcp:${port} removed`);
+        } catch {
+            // The phone is gone, and adb dropped its forwards with it.
+        }
+    }
+};
 
 /**
  * Forwards `localhost:port` to the DevTools socket of the WebView on screen (or the pinned `app`).
  * Returns the socket name, or null when no matching WebView with debugging enabled is running.
+ * Throws PortTakenError when the port leads to another phone than `serial`.
  */
 export const forwardWebView = (
     port: string | number,
     run: AdbRunner = runAdb,
-    { app }: ForwardWebViewOptions = {},
+    { app, serial }: ForwardWebViewOptions = {},
 ): string | null => {
     const sockets = parseWebViewSockets(run(['shell', 'cat', '/proc/net/unix']));
 
@@ -267,11 +329,18 @@ export const forwardWebView = (
         return null;
     }
 
-    run(['forward', `tcp:${port}`, `localabstract:${socket}`]);
-    if (lastForward.get(String(port)) !== socket) {
-        log.info(`forward tcp:${port} → ${socket}`, { app: app });
-        lastForward.set(String(port), socket);
-    }
+    const key = String(port);
+    const remote = `localabstract:${socket}`;
+    const current = listForwards(run, key);
+    const other = serial ? current.find((forward) => forward.serial !== serial) : undefined;
+
+    if (other) throw new PortTakenError(key, other.serial);
+    // In place already: made by this process, or by another one on the same phone, which removes it.
+    if (current.some((forward) => forward.remote === remote)) return socket;
+
+    run(['forward', `tcp:${port}`, remote]);
+    owned.set(key, { remote, run, serial });
+    log.info(`forward tcp:${port} → ${socket}`, { app: app });
 
     return socket;
 };

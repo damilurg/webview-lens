@@ -8,6 +8,7 @@ import {
     describeDevices,
     forwardWebView,
     isKeyguardShowing,
+    PortTakenError,
     runAdb,
 } from './adb.ts';
 import {
@@ -60,7 +61,10 @@ export const diagnose = (
         return 'The phone screen is locked: unlock it, a locked WebView does not render';
     }
 
-    const socket = forwardWebView(port, deviceRun, app ? { app } : {});
+    const socket = forwardWebView(port, deviceRun, {
+        ...(app ? { app } : {}),
+        ...(serial ? { serial } : {}),
+    });
 
     if (socket) {
         return `Port ${port} → ${socket}. Waiting for the page: open the WebView screen in the app`;
@@ -107,8 +111,9 @@ export const waitForPage = async (
     // The app on screen first: the port may still point at another app's WebView, whose page
     // would be found before the right one.
     try {
-        forwardWebView(port, deviceRun, app ? { app } : {});
-    } catch {
+        forwardWebView(port, deviceRun, targetOptions);
+    } catch (error) {
+        if (error instanceof PortTakenError) throw error;
         // adb unavailable: diagnose below says so.
     }
 
@@ -124,6 +129,8 @@ export const waitForPage = async (
         try {
             hint = diagnose(port, run, targetOptions);
         } catch (error) {
+            // Waiting does not free the port, and its pages belong to the other phone.
+            if (error instanceof PortTakenError) throw error;
             hint = `adb: ${firstLine(error)}`;
         }
 

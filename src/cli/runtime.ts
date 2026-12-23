@@ -1,15 +1,15 @@
 // What the long-running commands share: cleanup on exit, the "wait for a page, stream its logs,
 // wait again" loop, and the helpers around adb and ios_webkit_debug_proxy.
 
-import { resolveAdb } from '../node/adb.ts';
+import { releaseForwards, resolveAdb } from '../node/adb.ts';
 import type { ProjectConfig } from '../node/config.ts';
 import { ensureIwdp } from '../node/drivers/ios/iwdp.ts';
 import { fromGitBashPath } from '../node/paths.ts';
 import { errorMessage, sleep } from '../shared/utils.ts';
 import { terminal } from './output.ts';
 
-/** Runs `cleanup` once on exit, Ctrl+C or SIGTERM. */
-export const registerCleanup = (cleanup: () => void): void => {
+/** Runs `cleanup` once on exit, Ctrl+C or SIGTERM. `interruptCode`: the exit code of the last two. */
+export const registerCleanup = (cleanup: () => void, interruptCode = 0): void => {
     let cleaned = false;
     const runOnce = () => {
         if (cleaned) return;
@@ -20,11 +20,11 @@ export const registerCleanup = (cleanup: () => void): void => {
     process.on('exit', runOnce);
     process.on('SIGINT', () => {
         runOnce();
-        process.exit(0);
+        process.exit(interruptCode);
     });
     process.on('SIGTERM', () => {
         runOnce();
-        process.exit(0);
+        process.exit(interruptCode);
     });
 };
 
@@ -74,6 +74,10 @@ export const runTelemetryLoop = async <T extends { url: string; title?: string }
         }
     }
 };
+
+/** Frees the ports forwarded to the phone when the command ends. */
+export const releaseForwardsOnExit = (interruptCode?: number): void =>
+    registerCleanup(releaseForwards, interruptCode);
 
 export const logAdbPath = (log: (line: string) => void = terminal.line): void => {
     try {

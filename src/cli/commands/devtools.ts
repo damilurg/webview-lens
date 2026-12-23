@@ -8,7 +8,7 @@ import type { DeviceDriver } from '../../node/drivers/types.ts';
 import { findVisibleTarget, waitForVisibleTarget } from '../../node/drivers/visible-target.ts';
 import { attachTelemetry } from '../../node/telemetry.ts';
 import type { CliContext } from '../context.ts';
-import { ensureIosProxy, logAdbPath, runTelemetryLoop } from '../runtime.ts';
+import { ensureIosProxy, logAdbPath, releaseForwardsOnExit, runTelemetryLoop } from '../runtime.ts';
 import { pageLog, terminal } from '../output.ts';
 
 const devtoolsIos = async (ctx: CliContext, driver: DeviceDriver) => {
@@ -52,6 +52,7 @@ const devtoolsAndroid = async (ctx: CliContext) => {
     const { port, isTarget, targetOptions } = ctx;
 
     logAdbPath();
+    releaseForwardsOnExit();
 
     const link = startDevtoolsLink({
         port: ctx.linkPort,
