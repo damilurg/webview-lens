@@ -6,7 +6,8 @@ none of that. `chrome://inspect` loses the page every time the app restarts, Saf
 needs a Mac, the app cannot load your `localhost`, and the logs stay on the phone.
 
 webview-lens is a command-line tool and three small browser modules for that page. It works from
-macOS, Windows and Linux with an Android phone or an iPhone on USB.
+macOS, Windows and Linux with an Android phone or an iPhone on USB. An iPhone from Linux is
+[not checked yet](ios.md#linux-not-checked-with-an-iphone-yet).
 
 ```bash
 npm i -D webview-lens

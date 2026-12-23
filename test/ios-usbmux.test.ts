@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { findIwdp } from '../src/node/drivers/ios/iwdp.ts';
+import { findIwdp, iwdpInstallDirs, iwdpInstallHint } from '../src/node/drivers/ios/iwdp.ts';
 import {
     buildListDevicesPlist,
     decodeUsbmuxPackets,
@@ -72,6 +72,7 @@ describe('usbmuxd binary framing & plist parsing', () => {
 
     it('uses unix socket on macOS/Linux and TCP 127.0.0.1:27015 on Windows', () => {
         assert.deepEqual(usbmuxAddress('darwin'), { path: '/var/run/usbmuxd' });
+        assert.deepEqual(usbmuxAddress('linux'), { path: '/var/run/usbmuxd' });
         assert.deepEqual(usbmuxAddress('win32'), { host: '127.0.0.1', port: 27015 });
     });
 
@@ -151,5 +152,75 @@ describe('usbmux device list (found on iOS 26.6)', () => {
             ),
             null,
         );
+    });
+});
+
+// usbmuxd on Linux (libimobiledevice/usbmuxd): udev starts it when an iPhone is plugged in and it
+// exits with the last one; client.c always says ConnectionType "USB". Written from its source, not
+// recorded: no iPhone has been connected to a Linux computer yet.
+describe('iPhone on Linux', () => {
+    const down = { available: false, devices: [], error: 'ENOENT' };
+
+    it('no usbmuxd: says that it starts with the iPhone and how to install it', () => {
+        const message = describeIosDevices(down, undefined, 'linux') ?? '';
+
+        assert.match(message, /ENOENT/);
+        assert.match(message, /starts when an iPhone is plugged in/);
+        assert.match(message, /apt install usbmuxd/);
+        assert.doesNotMatch(describeIosDevices(down, undefined, 'darwin') ?? '', /apt|plugged in/);
+    });
+
+    it('reads the device list in the form usbmuxd writes it, tabs and ConnectionSpeed included', () => {
+        const entry = [
+            '\t\t<dict>',
+            '\t\t\t<key>MessageType</key>',
+            '\t\t\t<string>Attached</string>',
+            '\t\t\t<key>DeviceID</key>',
+            '\t\t\t<integer>1</integer>',
+            '\t\t\t<key>Properties</key>',
+            '\t\t\t<dict>',
+            '\t\t\t\t<key>ConnectionSpeed</key>',
+            '\t\t\t\t<integer>480000000</integer>',
+            '\t\t\t\t<key>ConnectionType</key>',
+            '\t\t\t\t<string>USB</string>',
+            '\t\t\t\t<key>DeviceID</key>',
+            '\t\t\t\t<integer>1</integer>',
+            '\t\t\t\t<key>LocationID</key>',
+            '\t\t\t\t<integer>65540</integer>',
+            '\t\t\t\t<key>ProductID</key>',
+            '\t\t\t\t<integer>4776</integer>',
+            '\t\t\t\t<key>SerialNumber</key>',
+            '\t\t\t\t<string>00008150-000000000000001C</string>',
+            '\t\t\t</dict>',
+            '\t\t</dict>',
+        ];
+        const reply = (list: string[]) =>
+            ['<plist version="1.0">', '<dict>', '\t<key>DeviceList</key>', ...list, '</dict>'].join(
+                '\n',
+            );
+
+        assert.deepEqual(
+            parseListDevicesPlist(reply(['\t<array>', ...entry, '\t</array>', '</plist>'])),
+            [
+                {
+                    deviceId: 1,
+                    udid: '00008150-000000000000001C',
+                    connectionType: 'USB',
+                    productId: 4776,
+                },
+            ],
+        );
+        assert.deepEqual(parseListDevicesPlist(reply(['\t<array/>', '</plist>'])), []);
+    });
+
+    it('looks for the proxy where Homebrew puts it on Linux', () => {
+        assert.ok(iwdpInstallDirs('linux', '/home/me').includes('/home/linuxbrew/.linuxbrew/bin'));
+        assert.ok(iwdpInstallDirs('darwin', '/Users/me').includes('/opt/homebrew/bin'));
+    });
+
+    it('says how to install the proxy on each system', () => {
+        assert.match(iwdpInstallHint('linux'), /brew install.*from source/);
+        assert.match(iwdpInstallHint('darwin'), /^brew install ios-webkit-debug-proxy$/);
+        assert.match(iwdpInstallHint('win32'), /scoop install/);
     });
 });

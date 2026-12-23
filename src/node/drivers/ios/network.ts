@@ -9,11 +9,21 @@ type Interfaces = ReturnType<typeof os.networkInterfaces>;
 
 /** VPN and tunnel interfaces: the phone on the Wi-Fi cannot reach their addresses. */
 const TUNNEL = /^(utun|ipsec|ppp|tun|tap|wg)/;
+/** Bridges of containers and virtual machines, mostly on Linux: no phone is behind them. */
+const VIRTUAL = /^(docker|podman|cni|br-|virbr|veth|lxcbr|lxdbr|vboxnet|vmnet)/;
 const LINK_LOCAL = /^169\.254\./;
+
+const rankOf = (name: string, address: string): number => {
+    if (VIRTUAL.test(name)) return 3;
+    if (LINK_LOCAL.test(address)) return 2;
+
+    return TUNNEL.test(name) ? 1 : 0;
+};
 
 /**
  * IPv4 addresses of this computer the phone can use, best first: a Wi-Fi or Ethernet address, then
- * tunnels (VPN), then link-local ones (169.254.x.x, a cable with no network behind it).
+ * tunnels (VPN), then link-local ones (169.254.x.x, a cable with no network behind it), then the
+ * bridges of containers and virtual machines.
  */
 export const detectLanAddresses = (interfaces: Interfaces = os.networkInterfaces()): string[] => {
     const ranked: { address: string; rank: number }[] = [];
@@ -21,10 +31,7 @@ export const detectLanAddresses = (interfaces: Interfaces = os.networkInterfaces
     for (const [name, entries] of Object.entries(interfaces)) {
         for (const { family, internal, address } of entries ?? []) {
             if (family !== 'IPv4' || internal) continue;
-            ranked.push({
-                address,
-                rank: LINK_LOCAL.test(address) ? 2 : TUNNEL.test(name) ? 1 : 0,
-            });
+            ranked.push({ address, rank: rankOf(name, address) });
         }
     }
 

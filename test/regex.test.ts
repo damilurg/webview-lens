@@ -494,6 +494,18 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
         negative: [no('en0'), no('eth0'), no('Wi-Fi')],
         edge: [no('xutun0'), yes('tun', { groups: ['tun'] }), no('')],
     },
+    [String.raw`node/drivers/ios/network.ts /^(docker|podman|cni|br-|virbr|veth|lxcbr|lxdbr|vboxnet|vmnet)/`]:
+        {
+            purpose: 'a bridge of containers or virtual machines (no phone is behind it)',
+            positive: [
+                yes('docker0', { groups: ['docker'] }),
+                yes('br-3f0c9e1a77b2', { groups: ['br-'] }),
+                yes('virbr0', { groups: ['virbr'] }),
+                yes('vboxnet0', { groups: ['vboxnet'] }),
+            ],
+            negative: [no('wlp3s0'), no('eth0'), no('enp0s31f6'), no('en0')],
+            edge: [no('br0'), no('bridge100'), no('xdocker0'), no('')],
+        },
     [String.raw`node/drivers/ios/network.ts /^169\.254\./`]: {
         purpose: 'a link-local address (a cable or adapter with no network behind it)',
         positive: [yes('169.254.30.97'), yes('169.254.0.1')],

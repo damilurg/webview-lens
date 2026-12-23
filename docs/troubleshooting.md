@@ -35,6 +35,8 @@ and macOS: it finds the iPhone over USB (`usbmuxd`, from Apple Devices or iTunes
 at `http://localhost:3300`. The app must set `webView.isInspectable = true` (iOS 16.4+), and Settings
 → Safari → Advanced → Web Inspector must be on. Step by step: [iOS on macOS and Windows](ios.md).
 
+Linux has not been checked with an iPhone yet: [what is known, and how to try](ios.md#linux-not-checked-with-an-iphone-yet).
+
 ## Load your localhost dev server inside the app
 
 Pointing the app at `http://10.0.2.2:3000` or your Mac's IP breaks what you want to test: cleartext

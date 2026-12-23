@@ -27,7 +27,7 @@ every time the app restarts, Safari's inspector needs a Mac, the app cannot load
 and the logs stay on the phone.
 
 `webview-lens` is a command-line tool (and three small browser modules) for that page in **Android
-WebView and iOS WKWebView**, from **macOS, Windows or Linux**:
+WebView and iOS WKWebView**, from **macOS, Windows or Linux** (an iPhone from Linux is [not checked yet](docs/ios.md#linux-not-checked-with-an-iphone-yet)):
 
 - **Chrome DevTools at a fixed `http://localhost:3300`**: after an app restart, one click on
   _Reconnect DevTools_ brings the same tab back on the new page. iPhone included, on Windows too.
@@ -84,7 +84,7 @@ SvelteKit, Angular, Webpack or any HTTP server.
 | Android                          | **5.0** (API 21)                                                                               | `adb reverse` (for `--hmr-port`) needs 5.0; the old `ps` of Android 5–7 is supported.                                                                                                                                                            |
 | Android System WebView / Chrome  | `devtools`: any debuggable WebView · `dev`: **80** · `vitals`: **77** (LCP, CLS), **96** (INP) | CDP `Fetch` (74+) and the injected WebSocket bridge (80+). Android 7+ gets WebView updates from Google Play.                                                                                                                                     |
 | iOS                              | **16.4** with `webView.isInspectable = true`                                                   | Older iOS: only development builds run from Xcode are inspectable. `dev` (MITM) works on any iOS that trusts a user CA.                                                                                                                          |
-| Computer                         | macOS, Windows 10/11, Linux                                                                    | iOS: macOS and Windows (Apple Devices or iTunes, `ios_webkit_debug_proxy`).                                                                                                                                                                      |
+| Computer                         | macOS, Windows 10/11, Linux                                                                    | iOS: macOS and Windows (Apple Devices or iTunes, `ios_webkit_debug_proxy`). Linux with an iPhone is not checked yet: [what is known](docs/ios.md#linux-not-checked-with-an-iphone-yet).                                                          |
 | Frontend                         | any framework or plain HTML                                                                    | Presets for Next.js, Nuxt, SvelteKit, Angular, Vite, Webpack.                                                                                                                                                                                    |
 
 Node.js versions are tested in CI. The phone-side minimums follow from the protocol features and

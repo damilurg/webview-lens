@@ -101,7 +101,8 @@ All of this is covered by tests with a stand-in for adb; not yet checked on a ph
 ## 4. iOS (macOS and Windows)
 
 1. Computer: `ios_webkit_debug_proxy` (`brew install ios-webkit-debug-proxy`, or Scoop on Windows) and, on
-   Windows, Apple Devices or iTunes. webview-lens starts the proxy itself.
+   Windows, Apple Devices or iTunes. webview-lens starts the proxy itself. Linux is not checked with an iPhone
+   yet: [what is known](ios.md#linux-not-checked-with-an-iphone-yet).
 2. iPhone: **Settings → Safari → Advanced → Web Inspector** on. Connect the cable, tap **Trust**.
 3. Check and use:
 

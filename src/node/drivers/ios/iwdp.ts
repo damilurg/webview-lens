@@ -37,6 +37,24 @@ export interface IwdpPage {
     appId?: string;
 }
 
+/** Where the package managers of each system put the proxy, for a `PATH` that lacks them. */
+export const iwdpInstallDirs = (platform: string, home: string): string[] => {
+    if (platform === 'win32') return [path.join(home, 'scoop', 'shims')];
+    if (platform === 'linux') return ['/usr/local/bin', '/home/linuxbrew/.linuxbrew/bin'];
+
+    return ['/opt/homebrew/bin', '/usr/local/bin'];
+};
+
+/** How to install the proxy on this system. Homebrew has it for Linux too; Ubuntu 24.04 has no package. */
+export const iwdpInstallHint = (platform: string): string => {
+    if (platform === 'win32') return 'scoop install ios-webkit-debug-proxy';
+    if (platform === 'linux') {
+        return 'brew install ios-webkit-debug-proxy, or build it from source: https://github.com/google/ios-webkit-debug-proxy#linux';
+    }
+
+    return 'brew install ios-webkit-debug-proxy';
+};
+
 /**
  * Finds `ios_webkit_debug_proxy` without setup: `IWDP` / `IOS_WEBKIT_DEBUG_PROXY`, `PATH`,
  * standard Homebrew/Scoop locations, or an unpacked folder in Downloads.
@@ -56,12 +74,9 @@ export const findIwdp = ({
     }
 
     const pathDirs = (env.PATH ?? env.Path ?? '').split(path.delimiter).filter(Boolean);
-    const extraDirs =
-        platform === 'win32'
-            ? [path.join(home, 'scoop', 'shims')]
-            : ['/opt/homebrew/bin', '/usr/local/bin'];
+    const dirs = [...pathDirs, ...iwdpInstallDirs(platform, home)];
 
-    for (const file of [...pathDirs, ...extraDirs].map((dir) => path.join(dir, binFile))) {
+    for (const file of dirs.map((dir) => path.join(dir, binFile))) {
         if (isFile(file)) return { iwdp: file, checked };
     }
     checked.push('PATH, Homebrew/Scoop');

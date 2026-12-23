@@ -69,6 +69,62 @@ describe('Feature: Cross-platform iOS USB Discovery & WKWebView Inspector (macOS
         });
     });
 
+    describe('Scenario: iPhone on Linux, which nobody has checked with a real one yet', () => {
+        const device = {
+            deviceId: 1,
+            udid: '00008150-000000000000001C',
+            connectionType: 'USB',
+            productId: 4776,
+        };
+        const linux = (deps: Parameters<typeof createIosDriver>[0]) =>
+            createIosDriver({
+                platform: 'linux',
+                listIosDevices: async () => ({ available: true, devices: [device] }),
+                findIwdp: () => ({ iwdp: undefined, checked: ['PATH'] }),
+                listIwdpDevices: async () => null,
+                listIwdpPages: async () => null,
+                lanAddresses: () => ['192.168.1.5'],
+                ...deps,
+            });
+
+        it('Given no usbmuxd, When doctor runs, Then it says how to get one and that iOS on Linux is not checked', async () => {
+            const { checks } = await linux({
+                listIosDevices: async () => ({ available: false, devices: [], error: 'ENOENT' }),
+            }).doctor();
+
+            assert.equal(checks.length, 1);
+            assert.equal(checks[0]?.ok, false);
+            assert.match(checks[0]?.message ?? '', /apt install usbmuxd/);
+            assert.match(checks[0]?.message ?? '', /not been checked with an iPhone/);
+        });
+
+        it('Given an iPhone and no proxy, When doctor runs, Then the passed check does not claim support, and the failed one says what to install', async () => {
+            const { checks } = await linux({}).doctor();
+
+            assert.equal(checks[0]?.ok, true);
+            assert.match(checks[0]?.message ?? '', /not been checked with an iPhone/);
+            assert.equal(checks[1]?.ok, false);
+            assert.match(checks[1]?.message ?? '', /brew install.*from source/);
+        });
+
+        it('Given macOS, When doctor runs, Then there is no such remark', async () => {
+            const { checks } = await linux({ platform: 'darwin' }).doctor();
+
+            assert.doesNotMatch(
+                checks.map(({ message }) => message).join('\n'),
+                /not been checked/,
+            );
+        });
+
+        it('Given the proxy started before the iPhone was plugged in, When a command waits, Then it asks to start again', async () => {
+            const driver = linux({
+                findIwdp: () => ({ iwdp: '/usr/local/bin/ios_webkit_debug_proxy', checked: [] }),
+            });
+
+            assert.match(await driver.diagnose(), /after the iPhone is plugged in.*again/);
+        });
+    });
+
     describe('Scenario: doctor discovers a connected iPhone and its inspectable WKWebView pages', () => {
         it('Given usbmuxd lists an iPhone and IWDP exposes a WKWebView page, When doctor runs, Then all checks pass and the target is returned', async () => {
             const driver = createIosDriver({

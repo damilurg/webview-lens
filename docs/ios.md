@@ -1,6 +1,6 @@
 # iOS WKWebView Setup (macOS & Windows)
 
-`webview-lens` supports inspecting, overriding, and measuring iOS `WKWebView` screens from both **macOS** and **Windows** with zero runtime dependencies.
+`webview-lens` supports inspecting, overriding, and measuring iOS `WKWebView` screens from both **macOS** and **Windows** with zero runtime dependencies. From **Linux** it has not been checked with an iPhone yet: [what is known](#linux-not-checked-with-an-iphone-yet).
 
 ## 1. Prerequisites
 
@@ -85,3 +85,29 @@ it from your local dev server, and tunnels every other host untouched.
 | `This computer's network address changed: A → B`                     | another network or a new DHCP lease                                   | Configure Proxy → Server B                                                                                                                                                   |
 | `Proxy refused client … (not a private network)`                     | the client is not on a private network                                | use the Mac's LAN IP on the same Wi-Fi                                                                                                                                       |
 | No internet on the iPhone after you stopped `dev`                    | the Wi-Fi proxy still points at the Mac                               | Configure Proxy → Off                                                                                                                                                        |
+
+## Linux: not checked with an iPhone yet
+
+None of the [recorded checks](verification.md) with an iPhone was made from Linux. There the commands were run without an
+iPhone (Ubuntu 24.04, Node.js 22, 2026-12-24), so this is what is known and what is not.
+
+| What                                                        | On Linux                                                                                                                                                                                                                                                                       |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `dev` without `--logs`, `cert`                              | Need neither `usbmuxd` nor `ios_webkit_debug_proxy`: the iPhone reaches the computer over Wi-Fi. The setup page, both proxy checks, a page from the local server and a hot reload WebSocket answered to `curl` on the same computer. **Not checked:** an iPhone as the client. |
+| `devtools`, `--logs`, `vitals`, `keyboard`, `mcp`           | Need both programs. **Not checked** with either of them, nor with an iPhone: only tests and stand-ins that follow their source code were run.                                                                                                                                  |
+| `doctor`, `devices`                                         | Run without `usbmuxd` and with a stand-in for it. **Not checked:** the real `usbmuxd` with an iPhone.                                                                                                                                                                          |
+| A command started before the iPhone is plugged in           | Does not connect later. By default `usbmuxd` runs only while an iPhone is plugged in, and `ios_webkit_debug_proxy` exits when it starts without `usbmuxd`. Plug the iPhone in first; after unplugging it, start the command again.                                             |
+| An iPhone without a cable (`devtools`, `--logs` and others) | Does not work: `usbmuxd` on Linux finds iPhones on USB only.                                                                                                                                                                                                                   |
+
+The last two rows follow the source code of [`usbmuxd`](https://github.com/libimobiledevice/usbmuxd) and
+[`ios_webkit_debug_proxy`](https://github.com/google/ios-webkit-debug-proxy); both projects say that they work on Linux.
+
+If you want to try it:
+
+1. Install `usbmuxd`: `sudo apt install usbmuxd` on Debian and Ubuntu, `sudo dnf install usbmuxd` on Fedora.
+2. Install `ios_webkit_debug_proxy`: `brew install ios-webkit-debug-proxy` ([Homebrew](https://formulae.brew.sh/formula/ios-webkit-debug-proxy)
+   has builds for Linux), or [build it from source](https://github.com/google/ios-webkit-debug-proxy#linux). Ubuntu 24.04 has no package for it.
+3. Plug the iPhone in, unlock it, tap **Trust**, then run `npx webview-lens doctor --platform ios`.
+
+Whether it worked or not, [tell us](https://github.com/damilurg/webview-lens/issues/new) the distribution, the iOS version and
+what `doctor` printed.

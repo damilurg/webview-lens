@@ -189,7 +189,7 @@ export default withMermaid(
         title: 'webview-lens',
         titleTemplate: ':title · webview-lens',
         description:
-            'Debug Android WebView and iOS WKWebView in Chrome DevTools on macOS, Windows and Linux.',
+            'Debug Android WebView and iOS WKWebView in Chrome DevTools on macOS, Windows and Linux (iOS: macOS and Windows).',
         sitemap: { hostname: `${SITE}/` },
         // Mermaid pulls CommonJS modules (fastdom): pre-bundle it so `vitepress dev` loads it as ESM.
         vite: { optimizeDeps: { include: ['mermaid'] } },
@@ -293,7 +293,7 @@ export default withMermaid(
                 link: '/ru/',
                 title: 'webview-lens',
                 description:
-                    'Отладка Android WebView и iOS WKWebView в Chrome DevTools на macOS, Windows и Linux.',
+                    'Отладка Android WebView и iOS WKWebView в Chrome DevTools на macOS, Windows и Linux (iOS: macOS и Windows).',
                 themeConfig: {
                     nav: [
                         { text: 'Быстрый старт', link: '/ru/getting-started' },

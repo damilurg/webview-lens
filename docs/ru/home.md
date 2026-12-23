@@ -6,7 +6,8 @@
 Mac, приложение не открывает ваш `localhost`, а логи остаются на телефоне.
 
 webview-lens — это консольная утилита и три небольших модуля для страницы. Работает с macOS, Windows
-и Linux, телефон Android или iPhone подключается по USB.
+и Linux, телефон Android или iPhone подключается по USB. iPhone с Linux
+[пока не проверен](ios.md#linux-с-iphone-пока-не-проверено).
 
 ```bash
 npm i -D webview-lens

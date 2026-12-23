@@ -103,7 +103,8 @@ npx webview-lens dev http://localhost:5173 --remote https://stand.example.com --
 ## 4. iOS (macOS и Windows)
 
 1. Компьютер: `ios_webkit_debug_proxy` (`brew install ios-webkit-debug-proxy`, на Windows — Scoop), на
-   Windows ещё Apple Devices или iTunes. webview-lens запускает прокси сам.
+   Windows ещё Apple Devices или iTunes. webview-lens запускает прокси сам. Linux с iPhone пока не проверен:
+   [что известно](ios.md#linux-с-iphone-пока-не-проверено).
 2. iPhone: **Настройки → Safari → Дополнения → Веб-инспектор**. Подключите кабель, нажмите **Доверять**.
 3. Проверьте и работайте:
 

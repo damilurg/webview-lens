@@ -16,6 +16,7 @@ import type {
 } from '../types.ts';
 import {
     findIwdp,
+    iwdpInstallHint,
     type IwdpDeviceEntry,
     type IwdpPage,
     listIwdpDevices,
@@ -89,13 +90,17 @@ export interface IosDriverDeps {
     connectTimeoutMs?: number;
 }
 
+/** Said by `doctor` on Linux next to every result, so that a passed check is not read as support. */
+const LINUX_NOT_CHECKED =
+    '. iOS on Linux has not been checked with an iPhone yet, see https://damilurg.github.io/webview-lens/ios';
+
 const parsePortFromIwdpUrl = (url: string, fallback: number | string): string => {
     const match = url.match(/:(\d+)$/);
 
     return match?.[1] ?? String(fallback);
 };
 
-/** Creates a cross-platform (macOS + Windows) iOS DeviceDriver. */
+/** Creates a cross-platform iOS DeviceDriver (macOS and Windows; Linux not checked with an iPhone). */
 export const createIosDriver = (deps: IosDriverDeps = {}): DeviceDriver => {
     const hostPlatform = deps.platform ?? process.platform;
     const controlPort = deps.controlPort ?? 9221;
@@ -164,10 +169,15 @@ export const createIosDriver = (deps: IosDriverDeps = {}): DeviceDriver => {
         const { iwdp } = findIwdpFn({ platform: hostPlatform });
         const targets = await listTargets(options);
 
+        if (targets === null && !iwdp) {
+            return `ios_webkit_debug_proxy not found: install it (${iwdpInstallHint(hostPlatform)}) and run it`;
+        }
+        // The proxy exits at once without usbmuxd, which on Linux is there only while an iPhone is.
+        if (targets === null && hostPlatform === 'linux') {
+            return `ios_webkit_debug_proxy does not show this iPhone on :${controlPort}: on Linux it has to start after the iPhone is plugged in. Stop this command and run it again, or start "${iwdp}"`;
+        }
         if (targets === null) {
-            return iwdp
-                ? `ios_webkit_debug_proxy is not running on :${controlPort}: start "${iwdp}"`
-                : 'ios_webkit_debug_proxy not found: install it (brew install ios-webkit-debug-proxy on macOS, scoop install ios-webkit-debug-proxy on Windows) and run it';
+            return `ios_webkit_debug_proxy is not running on :${controlPort}: start "${iwdp}"`;
         }
         if (targets.length === 0) {
             return 'No inspectable WKWebView yet: open the app on the screen with the WebView (unlocked). If it is open: Settings → Safari → Advanced → Web Inspector on, and the test build sets webView.isInspectable = true';
@@ -183,6 +193,7 @@ export const createIosDriver = (deps: IosDriverDeps = {}): DeviceDriver => {
         diagnose,
         async doctor(options: DriverTargetOptions = {}): Promise<DoctorReport> {
             const { serial } = options;
+            const remark = hostPlatform === 'linux' ? LINUX_NOT_CHECKED : '';
             const checks: DoctorCheck[] = [];
             const status = await listIosDevicesFn({ platform: hostPlatform });
             const usbProblem = describeIosDevices(status, serial, hostPlatform);
@@ -190,8 +201,9 @@ export const createIosDriver = (deps: IosDriverDeps = {}): DeviceDriver => {
             checks.push({
                 ok: !usbProblem,
                 message:
-                    usbProblem ??
-                    `iPhone connected over usbmuxd (${[...new Set(status.devices.map((d) => d.udid))].join(', ')})`,
+                    (usbProblem ??
+                        `iPhone connected over usbmuxd (${[...new Set(status.devices.map((d) => d.udid))].join(', ')})`) +
+                    remark,
             });
             if (usbProblem) return { platform: 'ios', checks, targets: [] };
 
@@ -201,7 +213,7 @@ export const createIosDriver = (deps: IosDriverDeps = {}): DeviceDriver => {
                 ok: Boolean(iwdp),
                 message: iwdp
                     ? `ios_webkit_debug_proxy: ${iwdp}`
-                    : `ios_webkit_debug_proxy not found, looked in: ${checked.join('; ')}`,
+                    : `ios_webkit_debug_proxy not found, looked in: ${checked.join('; ')}. Install it: ${iwdpInstallHint(hostPlatform)}`,
             });
 
             const targets = await listTargets(options);

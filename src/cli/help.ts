@@ -16,7 +16,8 @@ Usage
 
 Common options
   --config <file>   path to project config JSON (default: webview-lens.config.json if present)
-  --platform <p>    device platform: auto, android, ios (auto)
+  --platform <p>    device platform: auto, android, ios (auto). ios: from macOS and Windows; from
+                    Linux not checked with an iPhone yet
   --port <n>        local port forwarded to the WebView DevTools socket (9223, env DEVTOOLS_PORT)
   --serial <id>     target Android device serial when multiple phones are connected (env ANDROID_SERIAL)
   --app <package>   pin WebView discovery to a specific Android package name
@@ -74,4 +75,5 @@ mcp
                     test account
 
 The phone: USB debugging on (or Wireless debugging and pair android), the app's WebView debuggable (WebView.setWebContentsDebuggingEnabled).
+iPhone, Linux included: https://damilurg.github.io/webview-lens/ios
 adb is found in ADB, ANDROID_HOME, ANDROID_SDK_ROOT, the Android SDK, PATH and Downloads.`;
