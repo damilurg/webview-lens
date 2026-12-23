@@ -304,6 +304,10 @@ describe('read_logs', () => {
             { level: 'error', text: '[network] 401 GET https://api.example.test/x?key=SYNTH4' },
             { level: 'error', text: '[exception] Error: {"refresh_token":"SYNTH5"}' },
             { level: 'error', text: '[network] 401 GET /login?ticket=SYNTH6' },
+            {
+                level: 'error',
+                text: String.raw`[console.error] POST /pay 500 {"body":"{\"access_token\":\"SYNTH7\",\"n\":1}"}`,
+            },
         ]);
         const result = await reader(async () => page.source)();
 
@@ -311,10 +315,14 @@ describe('read_logs', () => {
         assert.equal(result.page, 'https://stand.example.test/cabinet');
         assert.deepEqual(
             result.entries.map(({ level }) => level),
-            ['info', 'log', 'log', 'log', 'error', 'error', 'error'],
+            ['info', 'log', 'log', 'log', 'error', 'error', 'error', 'error'],
         );
         assert.equal(result.entries[4]?.text, '[network] 401 GET https://api.example.test/x');
         assert.equal(result.entries[6]?.text, '[network] 401 GET /login?[redacted]');
+        assert.equal(
+            result.entries[7]?.text,
+            String.raw`[console.error] POST /pay 500 {"body":"{\"access_token\":[redacted],\"n\":1}"}`,
+        );
     });
 
     it('each call returns what came since the previous one, from one attach', async () => {
@@ -878,6 +886,13 @@ describe('run_js', () => {
         ).run({ code: 'state' });
 
         assert.doesNotMatch(JSON.stringify(result), /SYNTH/);
+    });
+
+    it('a text with JSON inside JSON loses its token too', async () => {
+        const text = String.raw`saved {"user":"{\"refresh_token\":\"SYNTH2\",\"n\":1}"}`;
+        const { value } = await jsRunner(jsPage(gives(text)).page).run({ code: 'state' });
+
+        assert.equal(value, String.raw`saved {"user":"{\"refresh_token\":[redacted],\"n\":1}"}`);
     });
 
     it('one word from code that names a secret is that secret; a sentence is not', async () => {

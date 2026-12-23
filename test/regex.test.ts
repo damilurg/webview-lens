@@ -537,39 +537,75 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
                 yes('https://a.test/?f=(1)&t=http://b.test/', { count: 1 }),
             ],
         },
-    [String.raw`node/redact.ts /\/\/[^\s"'<>/?#@]+@/g`]: {
+    [String.raw`node/redact.ts /(\/\\*\/)[^\s"'<>/?#@]+@/g`]: {
         purpose: 'credentials in an address without a scheme (read_logs, read_dom)',
         positive: [yes('//user:pw@a.test/', { count: 1 }), yes('//a@b //c@d', { count: 2 })],
         negative: [no('//a.test/x'), no('a@b.test'), no('')],
-        edge: [no('//@a.test'), no('//a.test/x@2'), no('// todo @anna'), no('//a?b@c')],
-    },
-    [String.raw`node/redact.ts /\b(authorization|cookie)(["']?\s*[:=]\s*["']?)[^"'\r\n,}]+/gi`]: {
-        purpose: 'Authorization and Cookie values in a log line (read_logs)',
-        positive: [
-            yes('Authorization: Bearer x', { count: 1 }),
-            yes('{"cookie":"a=1; b=2"}', { count: 1 }),
-            yes('document.cookie = "a=1"', { count: 1 }),
-        ],
-        negative: [no('cookies sid=1'), no('authorized: yes'), no('')],
-        edge: [yes('Set-Cookie: s=1', { count: 1 }), no('cookie='), no('cookieX: 1')],
-    },
-    [String.raw`node/redact.ts /\bbearer\s+[\w~+/.=-]+/gi`]: {
-        purpose: 'a bearer token in a log line (read_logs)',
-        positive: [yes('Bearer abc.def', { count: 1 }), yes('bearer a b bearer c', { count: 2 })],
-        negative: [no('bearerabc'), no('the bearer'), no('')],
-        edge: [no('Bearer )'), no('xbearer a'), yes('BEARER\tx', { count: 1 })],
-    },
-    [String.raw`node/redact.ts /\beyJ(?<!\beyJ[\w-]*?eyJ)[\w-]+\.[\w-]+\.[\w-]*/g`]: {
-        purpose: 'a JSON Web Token in a log line (read_logs)',
-        positive: [yes('t=eyJhbGci.eyJzdWIi.c2ln', { count: 1 }), yes('eyJa.b.', { count: 1 })],
-        negative: [no('eyJa.b'), no('eyj.a.b'), no('')],
         edge: [
-            no('eyJ.a.b'),
-            no('eyJ!.a.b'),
-            no('xeyJa.b.c'),
-            yes('eyJ-eyJa.b. eyJc.d.', { count: 2 }),
+            no('//@a.test'),
+            no('//a.test/x@2'),
+            no('// todo @anna'),
+            no('//a?b@c'),
+            yes(String.raw`https:\/\/a:b@c`, { groups: [String.raw`/\/`] }),
+            yes(String.raw`\\\/\\\/a@c`, { groups: [String.raw`/\\\/`] }),
         ],
     },
+    [String.raw`node/redact.ts /(?:\b|(?<=\\[nrt]))(authorization|cookie)((?:\\*["'])?\s*[:=](?!\s*\[redacted\])\s*)(?:[^"'\\\r\n,}]|\\+(?!["'\\]))+/gi`]:
+        {
+            purpose: 'Authorization and Cookie values without quotes in a log line (read_logs)',
+            positive: [
+                yes('Authorization: Bearer x', { count: 1 }),
+                yes('{"cookie":a=1; b=2}', { count: 1 }),
+                yes(String.raw`x: 1\r\ncookie: a=1\r\nauthorization: b`, { count: 1 }),
+            ],
+            negative: [
+                no('cookies sid=1'),
+                no('authorized: yes'),
+                no('{"cookie":"a=1; b=2"}'),
+                no(''),
+            ],
+            edge: [
+                yes('Set-Cookie: s=1', { count: 1 }),
+                no('cookie='),
+                no('cookieX: 1'),
+                no('cookie: [redacted] and more'),
+                no(String.raw`\"cookie\":\"`),
+                yes(String.raw`\"cookie\":a\/b\"`, { groups: ['cookie', String.raw`\":`] }),
+            ],
+        },
+    [String.raw`node/redact.ts /(?:\b|(?<=\\[nrt]))(?:bearer\s+)+(?:[\w~+/.=-]|\\+\/)+/gi`]: {
+        purpose: 'a bearer token in a log line (read_logs)',
+        positive: [
+            yes('Bearer abc.def', { count: 1 }),
+            yes('bearer a b bearer c', { count: 2 }),
+            yes(String.raw`one\nBearer ab\/cd two`, { count: 1 }),
+        ],
+        negative: [no('bearerabc'), no('the bearer'), no('')],
+        edge: [
+            no('Bearer )'),
+            no('xbearer a'),
+            no('nbearer a'),
+            yes('BEARER\tx', { count: 1 }),
+            yes('Bearer Bearer x', { count: 1 }),
+        ],
+    },
+    [String.raw`node/redact.ts /(?:\b|(?<=\\[nrt]))eyJ(?<!(?:\b|(?<=\\[nrt]))eyJ[\w-]*?eyJ)[\w-]+\.[\w-]+\.[\w-]*/g`]:
+        {
+            purpose: 'a JSON Web Token in a log line (read_logs)',
+            positive: [
+                yes('t=eyJhbGci.eyJzdWIi.c2ln', { count: 1 }),
+                yes('eyJa.b.', { count: 1 }),
+                yes(String.raw`got\neyJa.b.c`, { count: 1 }),
+            ],
+            negative: [no('eyJa.b'), no('eyj.a.b'), no('')],
+            edge: [
+                no('eyJ.a.b'),
+                no('eyJ!.a.b'),
+                no('xeyJa.b.c'),
+                no('neyJa.b.c'),
+                yes('eyJ-eyJa.b. eyJc.d.', { count: 2 }),
+            ],
+        },
     [String.raw`node/redact.ts /(?<![\w.-])[\w.-]+=(?<![\w.-]=[^;\s]*?=)[^;\s]*(?:;\s*[\w.-]+=[^;\s]*)+/g`]:
         {
             purpose:
@@ -583,20 +619,38 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
                 yes('x !=a=1=2;b=3', { count: 1 }),
             ],
         },
-    [String.raw`node/redact.ts /(["']?)([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)\1(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s"'&;,)}\][][^\s"'&;,)}\]]*)/gi`]:
+    [String.raw`node/redact.ts /([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)((?:\\*["'])?\s*[:=]\s*)(?:[^\s"'&;,)}\][\\]|\\+(?!["'\\]))(?:[^\s"'&;,)}\]\\]|\\+(?!["'\\]))*/gi`]:
         {
             purpose: 'name: value / name=value pairs whose value is cut when the name is a secret',
             positive: [
                 yes('token: abc, user=anna', { count: 2 }),
-                yes('{"password":"two words"}', { count: 1 }),
+                yes('{"otp":123}', { groups: ['otp', '":'] }),
+                yes(String.raw`{\"otp\" : 123}`, { groups: ['otp', String.raw`\" : `] }),
             ],
-            negative: [no('just words'), no('1=2'), no('')],
+            negative: [no('just words'), no('1=2'), no('{"password":"two words"}'), no('')],
             edge: [
                 yes('A=1', { count: 1 }),
                 no('!a!=1'),
                 no('token: [redacted]'),
-                yes("'sid' = 'x'", { count: 1 }),
+                no(String.raw`\"token\":\"abc\"`),
+                yes(String.raw`a=b\/c\"`, { count: 1 }),
                 yes('1a.b1=2 "c-d":3', { count: 2 }),
+            ],
+        },
+    [String.raw`node/redact.ts /([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)(?:\\*["'])?\s*[:=]\s*(\\*)(["'])/gi`]:
+        {
+            purpose: 'the start of a quoted value and its name, also in JSON inside a string',
+            positive: [
+                yes('{"password":"two words"}', { groups: ['password', '', '"'] }),
+                yes(String.raw`{\"token\":\"abc\"}`, { groups: ['token', '\\', '"'] }),
+                yes('sid = \'x\' pwd: "y"', { count: 2 }),
+            ],
+            negative: [no('token: abc'), no('"token","abc"'), no('')],
+            edge: [
+                yes("TOKEN='", { groups: ['TOKEN', '', "'"] }),
+                yes(String.raw`\\\"a.b-c\\\" : \\\"`, { groups: ['a.b-c', '\\'.repeat(3), '"'] }),
+                no(String.raw`token:\n"`),
+                no('1="x"'),
             ],
         },
     [String.raw`node/redact.ts /([?#])[^\s"'<>)=?#]+=(?:[^\s"'<>)]|[')](?=[\w&%=]))*/g`]: {

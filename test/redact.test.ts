@@ -37,6 +37,7 @@ const LEAKY = [
     '[console.error] PHPSESSID: SYNTH20',
     '[console.log] cart=SYNTH21?x=1; theme=dark',
     '[console.log] /in?h=Bearer SYNTH22&t=SYNTH22',
+    '[console.log] twice: Bearer Bearer SYNTH23',
 ];
 
 /**
@@ -107,6 +108,71 @@ const ADDRESSES: readonly (readonly [line: string, clean: string])[] = [
     ],
 ];
 
+/** `value` as JSON inside a string of another JSON, `depth` times: `{"body":"{\\"token\\":…}"}`. */
+const nested = (value: unknown, depth: number): string =>
+    depth === 0 ? JSON.stringify(value) : JSON.stringify({ body: nested(value, depth - 1) });
+
+/** JSON kept in a string, where the quotes of names and values are escaped; then what is left. */
+const NESTED: readonly (readonly [line: string, clean: string])[] = [
+    // A log argument, the body of a failed request, a store saved in a store.
+    [
+        String.raw`[console.log] {"id":1,"user":"{\"refresh_token\":\"SYNTH1\",\"ttl\":60}"}`,
+        String.raw`[console.log] {"id":1,"user":"{\"refresh_token\":[redacted],\"ttl\":60}"}`,
+    ],
+    [
+        String.raw`[console.error] POST /pay 500 {"body":"{\"b\":\"{\\\"pwd\\\":\\\"SYNTH2\\\",\\\"n\\\":1}\"}"}`,
+        String.raw`[console.error] POST /pay 500 {"body":"{\"b\":\"{\\\"pwd\\\":[redacted],\\\"n\\\":1}\"}"}`,
+    ],
+    [
+        String.raw`[console.log] {"b":"{\n  \"otp\" : 123456,\n  \"n\" : 2\n}"}`,
+        String.raw`[console.log] {"b":"{\n  \"otp\" : [redacted],\n  \"n\" : 2\n}"}`,
+    ],
+    // An escaped quote inside a value does not end it, at any level; a backslash at its end does not hide the end.
+    [
+        String.raw`[console.log] {"password":"a\"SYNTH3","n":1}`,
+        '[console.log] {"password":[redacted],"n":1}',
+    ],
+    [
+        String.raw`[console.log] {"b":"{\"password\":\"a\\\"SYNTH4\\\\\",\"n\":1}"}`,
+        String.raw`[console.log] {"b":"{\"password\":[redacted],\"n\":1}"}`,
+    ],
+    // Cut short by the page: the quote that ends the value is missing.
+    [
+        String.raw`[console.log] {"b":"{\"token\":\"SYNTH5…","n":1}`,
+        String.raw`[console.log] {"b":"{\"token\":[redacted]","n":1}`,
+    ],
+    [
+        String.raw`[console.log] {"b":"{\"token\":\"SYNTH6 SYN`,
+        String.raw`[console.log] {"b":"{\"token\":[redacted]`,
+    ],
+    // JSON as a string of its own, and in single quotes, as a page prints an object.
+    [
+        String.raw`[console.log] "{\"token\":\"SYNTH7\"}"`,
+        String.raw`[console.log] "{\"token\":[redacted]}"`,
+    ],
+    [`[console.log] {body: '{"token":"SYNTH8"}'}`, `[console.log] {body: '{"token":[redacted]}'}`],
+    [
+        String.raw`[console.log] {'body': '{\'token\':\'SYNTH9\'}'}`,
+        String.raw`[console.log] {'body': '{\'token\':[redacted]}'}`,
+    ],
+    // Not JSON inside the string: a form body, headers on lines of their own.
+    ['[console.log] {"body":"token=SYNTH10&n=1"}', '[console.log] {"body":"token=[redacted]&n=1"}'],
+    [
+        String.raw`[console.log] {"h":"accept: x\r\nauthorization: Basic SYNTH11\r\nn: 1","n":1}`,
+        '[console.log] {"h":"accept: x\\r\\nauthorization: [redacted]","n":1}',
+    ],
+    [
+        String.raw`[console.log] {"t":"one\npwd=SYNTH12 two\nBearer SYNTH12 three"}`,
+        String.raw`[console.log] {"t":"one\npwd=[redacted] two\n[redacted] three"}`,
+    ],
+    [`[console.log] {"t":"got\\n${JWT}"}`, String.raw`[console.log] {"t":"got\n[redacted]"}`],
+    // Slashes escaped as well, as PHP does.
+    [
+        String.raw`[console.log] {"b":"{\"url\":\"https:\/\/anna:SYNTH13@a.test\/in\"}"}`,
+        String.raw`[console.log] {"b":"{\"url\":\"https:\/\/a.test\/in\"}"}`,
+    ],
+];
+
 /** What a page logs as one word of any length, and what made a rule start over at every character. */
 const LONG: readonly (readonly [what: string, part: string])[] = [
     ['base64', 'iVBORw0KGgo/AAAANSUhEUg+'],
@@ -125,6 +191,12 @@ const LONG: readonly (readonly [what: string, part: string])[] = [
     ['quoted names', '"a'],
     ['words and spaces', 'a '],
     ['spaces', ' '],
+    ['backslashes', '\\'],
+    ['escaped quotes', '\\"'],
+    ['escaped names', '\\"a\\":'],
+    ['names without an end of their value', '"token":\\"'],
+    ['names of secrets, each quoted deeper', '\\\\\\"token\\\\\\":\\\\\\"a\\"'],
+    ['headers with backslashes', 'cookie:\\\\"'],
 ];
 
 describe('redactSecrets: what reaches a coding agent', () => {
@@ -162,6 +234,49 @@ describe('redactSecrets: what reaches a coding agent', () => {
 
     it('cuts relative, encoded and shortened addresses like absolute ones, whatever the name', () => {
         for (const [line, clean] of ADDRESSES) assert.equal(redactSecrets(line), clean);
+    });
+
+    it('cuts secrets in JSON kept in a string of another JSON, and leaves what is around them', () => {
+        for (const [line, clean] of NESTED) assert.equal(redactSecrets(line), clean);
+    });
+
+    it('JSON inside JSON is cut at any depth: a token, text with quotes, a number, headers', () => {
+        const secrets = {
+            access_token: 'SYNTH1',
+            password: 'two "words" \\ SYNTH2 \\',
+            otp: 779911,
+            headers: {
+                Authorization: 'Digest user="a", response="SYNTH3"',
+                Cookie: 'a=1; t=SYNTH4',
+            },
+            url: 'https://a.example.test/in?ticket=SYNTH5',
+            log: `line\nBearer SYNTH6\n${JWT}`,
+            page: 'cart',
+        };
+
+        for (let depth = 0; depth <= 8; depth += 1) {
+            const line = `[console.log] save ${nested(secrets, depth)} done`;
+
+            for (const clean of [redactSecrets(line), redactMarkup(line)]) {
+                assert.doesNotMatch(clean, /SYNTH|779911|eyJ/, `depth ${depth}`);
+                assert.match(clean, /access_token.*page\\*":\\*"cart.* done$/, `depth ${depth}`);
+                assert.equal(redactSecrets(clean), clean, `depth ${depth}, twice`);
+            }
+        }
+    });
+
+    it('JSON inside JSON cut short at any character leaves no part of a token', () => {
+        for (const depth of [0, 1, 2, 3]) {
+            const line = nested({ page: 1, token: 'SYNTH "SYNTH" SYNTH', pwd: 'SYNTH' }, depth);
+
+            for (let length = 1; length <= line.length; length += 1) {
+                assert.doesNotMatch(
+                    redactSecrets(line.slice(0, length)),
+                    /SY/,
+                    `${depth}, ${length}`,
+                );
+            }
+        }
     });
 
     it('a long line without an address does not hold the server up', () => {
@@ -236,6 +351,8 @@ describe('redactSecrets: what reaches a coding agent', () => {
             "[console.log] fetch('/api/items') then /api/items/1...",
             '[console.log] Loading… /src/app.ts… 100%',
             '[console.log] mail anna@example.test // todo @anna',
+            String.raw`[console.log] {"b":"{\"user\":\"Anna \\\"A\\\"\",\"path\":\"C:\\\\new\"}"}`,
+            '[console.log] {"message":"Unexpected token","user":"anna"}',
             '',
         ]) {
             assert.equal(redactSecrets(line), line);
@@ -243,7 +360,7 @@ describe('redactSecrets: what reaches a coding agent', () => {
     });
 
     it('is stable: redacting twice changes nothing more', () => {
-        for (const line of [...LEAKY, ...ADDRESSES.map(([address]) => address)]) {
+        for (const line of [...LEAKY, ...[...ADDRESSES, ...NESTED].map(([text]) => text)]) {
             const once = redactSecrets(line);
 
             assert.equal(redactSecrets(once), once);
@@ -253,7 +370,7 @@ describe('redactSecrets: what reaches a coding agent', () => {
 
 describe('redactMarkup: text and attributes of a page (read_dom)', () => {
     it('cuts all that redactSecrets cuts', () => {
-        for (const line of [...LEAKY, ...ADDRESSES.map(([address]) => address)]) {
+        for (const line of [...LEAKY, ...[...ADDRESSES, ...NESTED].map(([text]) => text)]) {
             assert.doesNotMatch(redactMarkup(line), /SYNTH|U1lOVEg|eyJ/, line);
         }
     });
@@ -324,6 +441,16 @@ describe('redactValue', () => {
         });
         // The parser keeps the last of two equal names; the text had both.
         assert.equal(redactValue('{"token":"SYNTH2","token":null}'), '{"token":null}');
+    });
+
+    it('JSON after other text, cut short, or a string in a string is cut too', () => {
+        for (const value of [
+            `saved ${nested({ token: 'SYNTH1' }, 2)}`,
+            nested({ user: 'Ann', token: 'SYNTH2'.repeat(9) }, 2).slice(0, 70),
+            JSON.stringify(nested({ token: 'SYNTH3' }, 1)),
+        ]) {
+            assert.doesNotMatch(JSON.stringify(redactValue({ value })), /SYNTH/, value);
+        }
     });
 
     it('a name and its value side by side: entries, cookies, form fields', () => {

@@ -64,8 +64,11 @@ export const isSecretName = (name: string): boolean => {
  */
 const URLS = /:\/\/(?<=(\b[a-z][\w+.-]*):\/\/)(?:[^\s"'<>)]|[')](?=[\w&%=]))+/gi;
 
-/** Credentials in an address without a scheme, or in one that does not parse: `//user:pw@host`. */
-const CREDENTIALS = /\/\/[^\s"'<>/?#@]+@/g;
+/**
+ * Credentials in an address without a scheme, or in one that does not parse: `//user:pw@host`. In
+ * JSON the slashes may be escaped (`\/\/`).
+ */
+const CREDENTIALS = /(\/\\*\/)[^\s"'<>/?#@]+@/g;
 
 /** A query or fragment with a value, whatever stands before it: `/in?ticket=…`, `#access_token=…`. */
 const QUERIES = /([?#])[^\s"'<>)=?#]+=(?:[^\s"'<>)]|[')](?=[\w&%=]))*/g;
@@ -79,23 +82,80 @@ const PATH_TAILS = /([?#…])(?<=\/[^\s"'<>?#…]*.)(?![.,:;!?…[\]}])(?:[^\s"'
 /** The same query percent-encoded, once or more, as part of another address: `%3Fticket%3D…`. */
 const ENCODED_QUERIES = /(%(?:25)*(?:3f|23))[\w.~+-]+%(?:25)*3d(?:[^\s"'<>)]|[')](?=[\w&%=]))*/gi;
 
-/** `Authorization` and `Cookie` / `Set-Cookie`: the value runs to the end of the line or quote. */
-const HEADERS = /\b(authorization|cookie)(["']?\s*[:=]\s*["']?)[^"'\r\n,}]+/gi;
+/*
+ * JSON kept in a string has a backslash before each of its quotes, and JSON inside that has three:
+ * `{"a":"{\"b\":\"{\\\"token\\\":…}\"}"}`. So a quote below is `\\*["']`, a value without quotes does not
+ * take the backslashes of the quote after it, and a word may follow an escaped line break (`\n`).
+ */
 
-const BEARER = /\bbearer\s+[\w~+/.=-]+/gi;
+/** `Authorization` and `Cookie` / `Set-Cookie` without quotes: the value runs to the end of the line. */
+const HEADERS =
+    /(?:\b|(?<=\\[nrt]))(authorization|cookie)((?:\\*["'])?\s*[:=](?!\s*\[redacted\])\s*)(?:[^"'\\\r\n,}]|\\+(?!["'\\]))+/gi;
 
-const JWTS = /\beyJ(?<!\beyJ[\w-]*?eyJ)[\w-]+\.[\w-]+\.[\w-]*/g;
+const BEARER = /(?:\b|(?<=\\[nrt]))(?:bearer\s+)+(?:[\w~+/.=-]|\\+\/)+/gi;
+
+const JWTS = /(?:\b|(?<=\\[nrt]))eyJ(?<!(?:\b|(?<=\\[nrt]))eyJ[\w-]*?eyJ)[\w-]+\.[\w-]+\.[\w-]*/g;
 
 /** Two or more `name=value` joined by `;`: a cookie string (`document.cookie`). */
 const COOKIE_LISTS = /(?<![\w.-])[\w.-]+=(?<![\w.-]=[^;\s]*?=)[^;\s]*(?:;\s*[\w.-]+=[^;\s]*)+/g;
 
-/** `name: value`, `name=value`, `"name":"value"`; the value is cut when the name is a secret's. */
+/** `name: value`, `name=value`, `"name":value`; the value is cut when the name is a secret's. */
 const PAIRS =
-    /(["']?)([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)\1(\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s"'&;,)}\][][^\s"'&;,)}\]]*)/gi;
+    /([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)((?:\\*["'])?\s*[:=]\s*)(?:[^\s"'&;,)}\][\\]|\\+(?!["'\\]))(?:[^\s"'&;,)}\]\\]|\\+(?!["'\\]))*/gi;
+
+/** `isSecretName` for a name found in a text: in `\npwd=…` the `n` belongs to the line break. */
+const isSecretAt = (text: string, index: number, name: string): boolean =>
+    isSecretName(name) || (text[index - 1] === '\\' && isSecretName(name.slice(1)));
+
+/**
+ * Where a quoted value ends: after the quote that closes it, or before the one that closes a string
+ * around it (the value was cut short). A quote inside the value has more backslashes than the one that
+ * opened it. Without either the rest of the text is the value.
+ */
+const endOfValue = (text: string, start: number, slashes: number, quote: string): number => {
+    for (let at = text.indexOf(quote, start); at !== -1; at = text.indexOf(quote, at + 1)) {
+        let first = at;
+
+        while (first > start && text[first - 1] === '\\') first -= 1;
+
+        const before = at - first;
+
+        if (before < slashes) return first;
+        // The value itself may end with backslashes, each of them escaped.
+        if ((before - slashes) % (2 * slashes + 2) === 0) return at + 1;
+    }
+
+    return text.length;
+};
+
+/**
+ * Quoted values under a secret's name, `"name":"value"`, also in JSON inside a string. Only those are
+ * skipped as a whole: any other value is searched, since it may hold JSON, a form body or headers.
+ */
+const redactQuoted = (text: string): string => {
+    const starts = /([a-z_$](?<![a-z_$][\w$.-]*?.)[\w$.-]*)(?:\\*["'])?\s*[:=]\s*(\\*)(["'])/gi;
+    let clean = '';
+    let from = 0;
+
+    for (let match = starts.exec(text); match !== null; match = starts.exec(text)) {
+        const [, name = '', slashes = '', quote = ''] = match;
+
+        if (!isSecretAt(text, match.index, name)) continue;
+
+        const opened = starts.lastIndex;
+
+        clean += text.slice(from, opened - slashes.length - 1) + REDACTED;
+        from = endOfValue(text, opened, slashes.length, quote);
+        starts.lastIndex = from;
+    }
+
+    return clean + text.slice(from);
+};
 
 /** The text with tokens, cookies, credentials and address queries replaced by `[redacted]`. */
 export const redactSecrets = (text: string): string =>
-    text
+    // Quoted values first: the rules after it stop at a quote, also at one inside a value.
+    redactQuoted(text)
         .replace(URLS, (rest, scheme: string) =>
             ['?', '#', '@'].some((mark) => rest.includes(mark))
                 ? withoutSecrets(`${scheme}${rest}`).slice(scheme.length)
@@ -109,12 +169,12 @@ export const redactSecrets = (text: string): string =>
         .replace(JWTS, REDACTED)
         .replace(COOKIE_LISTS, REDACTED)
         // After the cookies: a `?` or `#` in a cookie's value would break their list up.
-        .replace(CREDENTIALS, '//')
+        .replace(CREDENTIALS, '$1')
         .replace(QUERIES, `$1${REDACTED}`)
         .replace(PATH_TAILS, `$1${REDACTED}`)
         .replace(ENCODED_QUERIES, `$1${REDACTED}`)
-        .replace(PAIRS, (match, quote: string, name: string, separator: string) =>
-            isSecretName(name) ? `${quote}${name}${quote}${separator}${REDACTED}` : match,
+        .replace(PAIRS, (match, name: string, separator: string, index: number, whole: string) =>
+            isSecretAt(whole, index, name) ? `${name}${separator}${REDACTED}` : match,
         );
 
 /**
