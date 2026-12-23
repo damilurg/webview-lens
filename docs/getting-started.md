@@ -145,7 +145,8 @@ Four read-only tools: `doctor` says what blocks the connection, `list_pages` lis
 pages (addresses without the query string), `read_logs` gives the console, uncaught exceptions and
 failed requests of the page on screen. Its first call returns what the console still holds, each next
 call what came since the previous one. Tokens, cookies, `Authorization` values and address queries
-are replaced by `[redacted]` before they reach the agent.
+(of relative addresses too: `/login?ticket=…`, `#access_token=…`) are replaced by `[redacted]` before
+they reach the agent.
 
 `read_dom` gives the elements of the page on screen as indented HTML: attributes, visible text and open
 shadow roots. On a long page the agent asks for one part with a CSS `selector`. Form values, text in

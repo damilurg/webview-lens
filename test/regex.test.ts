@@ -520,7 +520,7 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
         negative: [no('localhost'), no('127.0.0.1')],
         edge: [yes('[::1', { count: 1 }), no(''), no('a]b'), no('a[b')],
     },
-    [String.raw`node/redact.ts /\b[a-z][\w+.-]*:\/\/[^\s"'<>)]+/gi`]: {
+    [String.raw`node/redact.ts /\b[a-z][\w+.-]*:\/\/(?:[^\s"'<>)]|[')](?=[\w&%=]))+/gi`]: {
         purpose: 'absolute addresses in a log line, to cut their query (read_logs)',
         positive: [
             yes('fetch https://api.test/me?token=x', { count: 1 }),
@@ -532,7 +532,14 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
             yes('a+1://x', { count: 1 }),
             no('1http://x'),
             yes('(https://a.test/x)', { count: 1 }),
+            yes('https://a.test/?f=(1)&t=http://b.test/', { count: 1 }),
         ],
+    },
+    [String.raw`node/redact.ts /\/\/[^\s"'<>/?#@]+@/g`]: {
+        purpose: 'credentials in an address without a scheme (read_logs, read_dom)',
+        positive: [yes('//user:pw@a.test/', { count: 1 }), yes('//a@b //c@d', { count: 2 })],
+        negative: [no('//a.test/x'), no('a@b.test'), no('')],
+        edge: [no('//@a.test'), no('//a.test/x@2'), no('// todo @anna'), no('//a?b@c')],
     },
     [String.raw`node/redact.ts /\b(authorization|cookie)(["']?\s*[:=]\s*["']?)[^"'\r\n,}]+/gi`]: {
         purpose: 'Authorization and Cookie values in a log line (read_logs)',
@@ -577,8 +584,8 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
                 yes("'sid' = 'x'", { count: 1 }),
             ],
         },
-    [String.raw`node/redact.ts /[?#][^\s"'<>)=?#]+=[^\s"'<>)]*/g`]: {
-        purpose: 'the query or fragment of an address that may be relative (read_dom)',
+    [String.raw`node/redact.ts /([?#])[^\s"'<>)=?#]+=(?:[^\s"'<>)]|[')](?=[\w&%=]))*/g`]: {
+        purpose: 'the query or fragment of an address that may be relative (read_logs, read_dom)',
         positive: [
             yes('/in?ticket=x', { count: 1 }),
             yes('/a?b=1 /c#d=2', { count: 2 }),
@@ -590,8 +597,43 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
             no('?=x'),
             yes('?a=', { count: 1 }),
             yes('??a=1#b=2', { count: 1 }),
+            yes('?a=(1)&b=?c=2', { count: 1 }),
+            yes('(?a=1), ?b=2', { count: 2 }),
         ],
     },
+    [String.raw`node/redact.ts /([?#…])(?<=\/[^\s"'<>?#…]*.)(?![.,:;!?…[\]}])(?:[^\s"'<>)]|[')](?=[\w&%=]))+/g`]:
+        {
+            purpose: 'what follows the path of an address: a query without a name, a cut middle',
+            positive: [
+                yes('/reset?abc', { count: 1 }),
+                yes('https://a.test/ca…et=x /b#c', { count: 2 }),
+                yes('#/in?abc', { count: 1 }),
+            ],
+            negative: [no('ready?yes'), no('/faq? yes'), no('/a/b'), no('')],
+            edge: [
+                no('(/faq?), /src/app…'),
+                no('/a?[redacted]'),
+                no('/a b?c'),
+                yes('/a?(1)&b#c', { count: 1 }),
+                yes('/a?b?c#d', { count: 1 }),
+            ],
+        },
+    [String.raw`node/redact.ts /(%(?:25)*(?:3f|23))[\w.~+-]+%(?:25)*3d(?:[^\s"'<>)]|[')](?=[\w&%=]))*/gi`]:
+        {
+            purpose: 'a percent-encoded query inside another address (read_logs, read_dom)',
+            positive: [
+                yes('%2Fin%3Fticket%3Dx', { count: 1 }),
+                yes('%253Ft%253Dx %23code%3dx', { count: 2 }),
+            ],
+            negative: [no('%3Fticket'), no('ticket%3Dx'), no('%2Fin'), no('')],
+            edge: [
+                no('%3F%3Dx'),
+                no("fill='%23fff'"),
+                yes('%3fa%3d', { count: 1 }),
+                yes('%3Fa+b%3Dx', { count: 1 }),
+                yes('%3Fa%3D(1)&b%3Fc%3Dd', { count: 1 }),
+            ],
+        },
     [String.raw`node/redact.ts /(?<![\w.:/+-])[\w+/]{32,}={0,2}/g`]: {
         purpose: 'standard base64 in a text or an attribute, not the path of an address (read_dom)',
         positive: [

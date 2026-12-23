@@ -246,6 +246,7 @@ describe('read_logs', () => {
             { level: 'log', text: '[console.log] cookie sid=SYNTH3; theme=dark' },
             { level: 'error', text: '[network] 401 GET https://api.example.test/x?key=SYNTH4' },
             { level: 'error', text: '[exception] Error: {"refresh_token":"SYNTH5"}' },
+            { level: 'error', text: '[network] 401 GET /login?ticket=SYNTH6' },
         ]);
         const result = await reader(async () => page.source)();
 
@@ -253,9 +254,10 @@ describe('read_logs', () => {
         assert.equal(result.page, 'https://stand.example.test/cabinet');
         assert.deepEqual(
             result.entries.map(({ level }) => level),
-            ['info', 'log', 'log', 'log', 'error', 'error'],
+            ['info', 'log', 'log', 'log', 'error', 'error', 'error'],
         );
         assert.equal(result.entries[4]?.text, '[network] 401 GET https://api.example.test/x');
+        assert.equal(result.entries[6]?.text, '[network] 401 GET /login?[redacted]');
     });
 
     it('each call returns what came since the previous one, from one attach', async () => {

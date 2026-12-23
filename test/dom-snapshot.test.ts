@@ -137,6 +137,8 @@ const LEAKY: readonly FakeNode[] = [
     el('form', { action: 'pay?order=SYNTH32' }),
     el('a', { href: `/reset/${OPAQUE}` }),
     el('div', { 'data-url': '/api/file?ticket=SYNTH33' }),
+    el('div', { 'data-next': '/confirm?SYNTH44', title: 'to /magic#SYNTH44' }),
+    el('a', { href: '//anna:SYNTH45@a.example.test/in', 'data-to': '%2Fin%3Ft%3DSYNTH45' }),
     el('div', { style: 'background: url("/i.png?sig=SYNTH34")' }),
     el('img', { src: 'data:image/png;base64,SYNTH35' }),
     // Text: a pair, a pair split over text nodes (React) or elements, a named element, a link.

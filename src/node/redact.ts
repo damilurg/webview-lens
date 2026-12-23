@@ -48,8 +48,26 @@ export const isSecretName = (name: string): boolean => {
     return SECRET_NAMES.includes(last) || SECRET_PARTS.some((part) => key.includes(part));
 };
 
-/** Absolute addresses; cut to `withoutSecrets` when they carry a query, fragment or credentials. */
-const URLS = /\b[a-z][\w+.-]*:\/\/[^\s"'<>)]+/gi;
+/**
+ * Absolute addresses; cut to `withoutSecrets` when they carry a query, fragment or credentials. Here
+ * and below, a `)` or `'` inside a value (`?f=fn(1)&t=…`) does not end the address.
+ */
+const URLS = /\b[a-z][\w+.-]*:\/\/(?:[^\s"'<>)]|[')](?=[\w&%=]))+/gi;
+
+/** Credentials in an address without a scheme, or in one that does not parse: `//user:pw@host`. */
+const CREDENTIALS = /\/\/[^\s"'<>/?#@]+@/g;
+
+/** A query or fragment with a value, whatever stands before it: `/in?ticket=…`, `#access_token=…`. */
+const QUERIES = /([?#])[^\s"'<>)=?#]+=(?:[^\s"'<>)]|[')](?=[\w&%=]))*/g;
+
+/**
+ * All that follows the path of an address: a query without a name (`/reset?…`), and the end of a long
+ * one that a logged object shows without its middle (`https://a.test/ca…et=…`), `?` included.
+ */
+const PATH_TAILS = /([?#…])(?<=\/[^\s"'<>?#…]*.)(?![.,:;!?…[\]}])(?:[^\s"'<>)]|[')](?=[\w&%=]))+/g;
+
+/** The same query percent-encoded, once or more, as part of another address: `%3Fticket%3D…`. */
+const ENCODED_QUERIES = /(%(?:25)*(?:3f|23))[\w.~+-]+%(?:25)*3d(?:[^\s"'<>)]|[')](?=[\w&%=]))*/gi;
 
 /** `Authorization` and `Cookie` / `Set-Cookie`: the value runs to the end of the line or quote. */
 const HEADERS = /\b(authorization|cookie)(["']?\s*[:=]\s*["']?)[^"'\r\n,}]+/gi;
@@ -78,6 +96,11 @@ export const redactSecrets = (text: string): string =>
         .replace(BEARER, REDACTED)
         .replace(JWTS, REDACTED)
         .replace(COOKIE_LISTS, REDACTED)
+        // After the cookies: a `?` or `#` in a cookie's value would break their list up.
+        .replace(CREDENTIALS, '//')
+        .replace(QUERIES, `$1${REDACTED}`)
+        .replace(PATH_TAILS, `$1${REDACTED}`)
+        .replace(ENCODED_QUERIES, `$1${REDACTED}`)
         .replace(PAIRS, (match, quote: string, name: string, separator: string) =>
             isSecretName(name) ? `${quote}${name}${quote}${separator}${REDACTED}` : match,
         );
@@ -92,9 +115,6 @@ export const isSecretLabel = (name: string): boolean =>
         .split('-')
         .flatMap((part) => part.split('_'))
         .some(isSecretName);
-
-/** A query or fragment with a value, in an address that need not be absolute: `/in?ticket=…`. */
-const QUERIES = /[?#][^\s"'<>)=?#]+=[^\s"'<>)]*/g;
 
 /** Standard base64; not after a `/`, `.` or `:`, where it would be a part of an address. */
 const BASE64 = /(?<![\w.:/+-])[\w+/]{32,}={0,2}/g;
@@ -122,6 +142,4 @@ const redactBase64 = (word: string): string =>
  * does not (`data-key="sk_live_…"`, a reset link), so values that look like keys are cut as well.
  */
 export const redactMarkup = (text: string): string =>
-    redactSecrets(text.replace(QUERIES, (query) => `${query.slice(0, 1)}${REDACTED}`))
-        .replace(BASE64, redactBase64)
-        .replace(LONG_WORDS, redactRandom);
+    redactSecrets(text).replace(BASE64, redactBase64).replace(LONG_WORDS, redactRandom);

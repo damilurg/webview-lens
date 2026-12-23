@@ -34,6 +34,76 @@ const LEAKY = [
     '[console.log] connect.sid=SYNTH18',
     '[network] 500 GET wss://socket.example.test/live?ticket=SYNTH19',
     '[console.error] PHPSESSID: SYNTH20',
+    '[console.log] cart=SYNTH21?x=1; theme=dark',
+    '[console.log] /in?h=Bearer SYNTH22&t=SYNTH22',
+];
+
+/**
+ * Addresses that are not absolute, or not whole, with a value no name gives away: `ticket`, `t` and
+ * `code` are not secret names. The second string is what `redactSecrets` leaves of the line.
+ */
+const ADDRESSES: readonly (readonly [line: string, clean: string])[] = [
+    // From the root, from the current path, a query alone, without a scheme.
+    ['[console.log] go /login?ticket=SYNTH1', '[console.log] go /login?[redacted]'],
+    ['[console.log] go login?ticket=SYNTH2&n=1 now', '[console.log] go login?[redacted] now'],
+    [
+        '[console.log] go ../in?t=SYNTH3 or ./in?t=SYNTH3',
+        '[console.log] go ../in?[redacted] or ./in?[redacted]',
+    ],
+    ['[console.log] replaceState ?code=SYNTH4', '[console.log] replaceState ?[redacted]'],
+    [
+        '[console.log] //api.example.test/in?t=SYNTH5',
+        '[console.log] //api.example.test/in?[redacted]',
+    ],
+    ['[console.log] //anna:SYNTH6@api.example.test/in', '[console.log] //api.example.test/in'],
+    // Fragments, of a sign-in answer and of a hash router.
+    ['[console.log] #access_token=SYNTH7&state=SYNTH7', '[console.log] #[redacted]'],
+    ['[console.log] /in#code=SYNTH8', '[console.log] /in#[redacted]'],
+    ['[console.log] route #/in?ticket=SYNTH9', '[console.log] route #/in?[redacted]'],
+    // The whole query is the secret.
+    ['[console.log] open /reset?SYNTH10', '[console.log] open /reset?[redacted]'],
+    ['[console.log] open /magic#SYNTH11', '[console.log] open /magic#[redacted]'],
+    // Where a log has them: a failed request, an object, JSON inside JSON, an exception, a location.
+    ['[network] 401 GET /api/me?ticket=SYNTH12', '[network] 401 GET /api/me?[redacted]'],
+    [
+        '[network] FAIL GET /me?t=SYNTH13 (net::ERR_FAILED)',
+        '[network] FAIL GET /me?[redacted] (net::ERR_FAILED)',
+    ],
+    [
+        '[console.log] {url: "/in?ticket=SYNTH14", user: anna}',
+        '[console.log] {url: "/in?[redacted]", user: anna}',
+    ],
+    [
+        String.raw`[console.log] {"b":"{\"url\":\"/in?t=SYNTH15\"}"}`,
+        '[console.log] {"b":"{\\"url\\":\\"/in?[redacted]"}"}',
+    ],
+    [
+        '[exception] Error: no route /in?t=SYNTH16\n    at f (/app.js?v=SYNTH16:1:2)',
+        '[exception] Error: no route /in?[redacted]\n    at f (/app.js?[redacted])',
+    ],
+    // Percent-encoded inside another address, once and twice.
+    ['[console.log] next=%2Fin%3Fticket%3DSYNTH17', '[console.log] next=%2Fin%3F[redacted]'],
+    [
+        '[network] 404 GET https://a.example.test/to/%2Fin%3Ft%3DSYNTH18',
+        '[network] 404 GET https://a.example.test/to/%2Fin%3F[redacted]',
+    ],
+    ['[console.log] %252Fin%253Fticket%253DSYNTH19', '[console.log] %252Fin%253F[redacted]'],
+    // A bracket or an apostrophe in a value does not end the address.
+    ['[console.log] /in?f=fn(1)&ticket=SYNTH20', '[console.log] /in?[redacted]'],
+    ["[console.log] /in?q=d'or&ticket=SYNTH21", '[console.log] /in?[redacted]'],
+    [
+        '[network] 500 GET https://a.example.test/in?f=fn(1)&ticket=SYNTH22',
+        '[network] 500 GET https://a.example.test/in',
+    ],
+    // A long string in a logged object arrives without its middle, the question mark included.
+    [
+        '[console.log] {url: https://a.example.test/catalog/i…e=2&t=SYNTH23}',
+        '[console.log] {url: https://a.example.test/catalog/i…[redacted]',
+    ],
+    [
+        '[console.log] {url: /catalog/items…SYNTH24, n: 1}',
+        '[console.log] {url: /catalog/items…[redacted] n: 1}',
+    ],
 ];
 
 describe('redactSecrets: what reaches a coding agent', () => {
@@ -65,8 +135,23 @@ describe('redactSecrets: what reaches a coding agent', () => {
         );
         assert.equal(
             redactSecrets(LEAKY[11] ?? ''),
-            `[network] FAIL POST /login?password=${REDACTED} (net::ERR_FAILED)`,
+            `[network] FAIL POST /login?${REDACTED} (net::ERR_FAILED)`,
         );
+    });
+
+    it('cuts relative, encoded and shortened addresses like absolute ones, whatever the name', () => {
+        for (const [line, clean] of ADDRESSES) assert.equal(redactSecrets(line), clean);
+    });
+
+    it('a long line without an address does not hold the server up', () => {
+        for (const line of ['/', '//', '?', '#', '…', '%3F', "')", 'a/', '/a?', '%25'].map((part) =>
+            part.repeat(100_000),
+        )) {
+            const start = performance.now();
+
+            redactSecrets(line);
+            assert.ok(performance.now() - start < 2000, line.slice(0, 6));
+        }
     });
 
     it('ordinary lines stay as they are', () => {
@@ -77,6 +162,11 @@ describe('redactSecrets: what reaches a coding agent', () => {
             '[console.log] {inside: 3, author: Anna}',
             '[network] 404 GET https://cdn.example.test/logo.svg',
             '[console.info] http://localhost:5173 is ready',
+            '[console.log] ready? yes. and/or? #42, color #fff, a ?? b',
+            '[console.log] 12/24? (see /docs/faq?), done',
+            "[console.log] fetch('/api/items') then /api/items/1...",
+            '[console.log] Loading… /src/app.ts… 100%',
+            '[console.log] mail anna@example.test // todo @anna',
             '',
         ]) {
             assert.equal(redactSecrets(line), line);
@@ -84,7 +174,7 @@ describe('redactSecrets: what reaches a coding agent', () => {
     });
 
     it('is stable: redacting twice changes nothing more', () => {
-        for (const line of LEAKY) {
+        for (const line of [...LEAKY, ...ADDRESSES.map(([address]) => address)]) {
             const once = redactSecrets(line);
 
             assert.equal(redactSecrets(once), once);
@@ -94,7 +184,7 @@ describe('redactSecrets: what reaches a coding agent', () => {
 
 describe('redactMarkup: text and attributes of a page (read_dom)', () => {
     it('cuts all that redactSecrets cuts', () => {
-        for (const line of LEAKY) {
+        for (const line of [...LEAKY, ...ADDRESSES.map(([address]) => address)]) {
             assert.doesNotMatch(redactMarkup(line), /SYNTH|U1lOVEg|eyJ/, line);
         }
     });
