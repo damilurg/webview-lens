@@ -79,7 +79,8 @@ npx webview-lens devtools --logs
 
 ## Проверено на реальных телефонах
 
-Каждая функция на этом сайте запускалась на Redmi Note 8 Pro (Android 11) и iPhone 17 Pro
+Каждая функция на этом сайте, кроме [инструментов для ИИ-агентов](agents.md), которые пока проверены
+только тестами, запускалась на Redmi Note 8 Pro (Android 11) и iPhone 17 Pro
 (iOS 26.6.1), в приложениях на Kotlin и Flutter с нативным входом, с Vite, Next.js 16, Nuxt 4,
 SvelteKit 3 и Angular 22. Что проверено, что замерено и что нашлось на телефонах — на странице
 [Как проверено](verification.md).

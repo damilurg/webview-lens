@@ -75,7 +75,8 @@ Open `http://localhost:3300` in Chrome. For an iPhone add `--platform ios`; the 
 
 ## Checked on real phones
 
-Every feature on this site was run on a Redmi Note 8 Pro (Android 11) and an iPhone 17 Pro
+Every feature on this site, except the [tools for coding agents](agents.md) that are covered by tests
+only so far, was run on a Redmi Note 8 Pro (Android 11) and an iPhone 17 Pro
 (iOS 26.6.1), in a Kotlin app and a Flutter app with a native sign-in, against Vite, Next.js 16,
 Nuxt 4, SvelteKit 3 and Angular 22. What was checked, what was measured and what was found on the
 phones is listed in [How it was verified](verification.md).

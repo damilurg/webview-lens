@@ -61,6 +61,7 @@ Vite, Next.js, Nuxt, SvelteKit, Angular, Webpack или любой HTTP-серв
 | `webview-lens vitals`     | Лабораторные LCP, FCP, CLS, INP, TTFB, Long Tasks, JS Heap и `performance.mark` на реальном телефоне + `--throttle`, `--cpu` и CI-флаг `--budget`                                                      |
 | `webview-lens doctor`     | Пошаговая диагностика подключения (`adb`, `usbmuxd`, `ios_webkit_debug_proxy`, экран блокировки, доступные WebView)                                                                                    |
 | `webview-lens keyboard`   | Клавиатура страницы в WebView в реальном времени: высота, сколько страницы перекрыто, скрыто ли поле в фокусе, значения `--wl-*`; `--overlay` рисует это на телефоне                                   |
+| `webview-lens mcp`        | MCP-сервер для ИИ-агентов (Claude Code, Cursor, Codex): консоль, элементы, снимок и перезагрузка страницы, секреты вырезаны из текста; пока проверен только тестами: [ИИ-агенты](agents.md)            |
 | `webview-lens/rum`        | Браузерный клиент (0 `node:*` импортов): Web Vitals, кастомные тайминги, глобальные ошибки, `detectWebViewEnv`, контекстные теги                                                                       |
 | `webview-lens/rum/server` | Edge-safe Fetch API хендлеры (`Request → Response`), адаптер `toNodeHandler` для Express/NestJS, агрегатор `createRumAggregator` (`p50`/`p75`/`p95`) и Prometheus `/metrics`                           |
 | `webview-lens/viewport`   | Браузерные помощники для экранной клавиатуры: CSS-переменные `--wl-keyboard-inset`, `--wl-viewport-height`, `--wl-scroll-room` и поле в фокусе над клавиатурой и закреплёнными панелями, Android и iOS |
@@ -280,6 +281,7 @@ vConsole и HTTP-прокси, и когда лучше выбрать один 
 - Проблемы WebView и решения: [docs/ru/troubleshooting.md](troubleshooting.md) ([EN](../troubleshooting.md)) · альтернативы: [docs/ru/alternatives.md](alternatives.md) ([EN](../alternatives.md))
 - Как каждое утверждение проверено на реальных телефонах: [docs/ru/verification.md](verification.md) ([EN](../verification.md))
 - Рецепты (клавиатура, safe areas, авторизация WebView, JS-bridge, загрузка файлов, управление webview-lens из кода): [docs/ru/recipes.md](recipes.md) ([EN](../recipes.md))
+- ИИ-агенты (Claude Code, Cursor, Codex) и страница на телефоне: [docs/ru/agents.md](agents.md) ([EN](../agents.md))
 - Как это работает: [docs/ru/how-it-works.md](how-it-works.md) ([EN](../how-it-works.md))
 - Архитектура кода и правила: [ARCHITECTURE.md](../../ARCHITECTURE.md) · участие в разработке: [CONTRIBUTING.md](../../CONTRIBUTING.md)
 - Настройка iOS WKWebView (macOS и Windows): [docs/ru/ios.md](ios.md) ([EN](../ios.md))

@@ -72,6 +72,13 @@ export const PAGES: readonly Page[] = [
             'Fixes for WebView pains in Kotlin, Flutter and Swift: keyboard covering inputs, iOS input zoom, safe areas, native sign-in cookies, one JS bridge API, back button, Android file upload.',
     },
     {
+        source: 'docs/agents.md',
+        route: '/agents',
+        title: 'Coding agents: Claude Code, Cursor and Codex with a WebView on a phone',
+        description:
+            'Add the webview-lens MCP server to Claude Code, Cursor (Grok Build) or Codex, so that the agent reads the console and elements of the page inside a mobile app, takes a screenshot and checks its fix.',
+    },
+    {
         source: 'ARCHITECTURE.md',
         route: '/architecture',
         title: 'Architecture',
@@ -175,6 +182,13 @@ export const PAGES: readonly Page[] = [
         title: 'Рецепты WebView: клавиатура, safe areas, авторизация, JS-bridge, файлы',
         description:
             'Решения проблем WebView на Kotlin, Flutter и Swift: клавиатура закрывает поле, зум iOS при фокусе, safe areas, нативный вход через cookie, единый JS-bridge, кнопка «Назад», загрузка файлов на Android.',
+    },
+    {
+        source: 'docs/ru/agents.md',
+        route: '/ru/agents',
+        title: 'ИИ-агенты: Claude Code, Cursor и Codex со страницей WebView на телефоне',
+        description:
+            'Как подключить MCP-сервер webview-lens к Claude Code, Cursor (Grok Build) или Codex, чтобы агент читал консоль и элементы страницы в мобильном приложении, делал снимок и проверял исправление.',
     },
     {
         source: 'docs/ru/verification.md',

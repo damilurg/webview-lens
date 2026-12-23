@@ -69,4 +69,5 @@ assumptions. The tests now replay what the device did.
 ## Not verified, or known not to work
 
 - **Swift (UIKit/SwiftUI) apps** and **React Native:** the recipes follow Apple's documentation; no test app.
+- **Tools for coding agents** (`webview-lens mcp`): covered by tests only, no phone yet. Claude Code 2.1.357 connected to the server; the [settings for Cursor and Codex](agents.md) follow their documentation and were not run.
 - **Android 15+ edge-to-edge** (`adjustResize` no longer resizes): recipe from the platform docs; the test phone runs Android 11.

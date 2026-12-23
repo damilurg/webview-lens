@@ -61,6 +61,7 @@ SvelteKit, Angular, Webpack or any HTTP server.
 | `webview-lens vitals`     | Lab LCP, FCP, CLS, INP, TTFB, Long Tasks, JS Heap and marks from a real phone + `--throttle`, `--cpu`, and CI `--budget`                                                                                  |
 | `webview-lens doctor`     | Diagnoses everything blocking the connection (`adb`, `usbmuxd`, `ios_webkit_debug_proxy`, screen lock, debuggable WebViews)                                                                               |
 | `webview-lens keyboard`   | Live keyboard numbers of the WebView page (height, how much of the page it covers, the focused field hidden or not, `--wl-*` values) and `--overlay` on the phone                                         |
+| `webview-lens mcp`        | MCP server for coding agents (Claude Code, Cursor, Codex): the page's console, elements, picture and reload, secrets cut from text; covered by tests only so far: [Coding agents](docs/agents.md)         |
 | `webview-lens/rum`        | Browser client (0 `node:*` imports): Web Vitals, custom timings, global errors, `detectWebViewEnv`, context tags                                                                                          |
 | `webview-lens/rum/server` | Edge-safe Fetch API handlers (`Request → Response`), Express/Node `toNodeHandler`, bounded `createRumAggregator` (`p50`/`p75`/`p95`) and Prometheus `/metrics`                                            |
 | `webview-lens/viewport`   | Browser helpers for the on-screen keyboard: `--wl-keyboard-inset`, `--wl-viewport-height`, `--wl-scroll-room` CSS variables and the focused field kept above the keyboard and fixed bars, Android and iOS |
@@ -282,6 +283,7 @@ vConsole and HTTP proxies, and when one of those is the better choice:
 - WebView problems and fixes: [docs/troubleshooting.md](docs/troubleshooting.md) · alternatives: [docs/alternatives.md](docs/alternatives.md)
 - How every claim was verified on real phones: [docs/verification.md](docs/verification.md)
 - Recipes (keyboard, safe areas, signing the WebView in, JS bridge, file upload, scripting webview-lens): [docs/recipes.md](docs/recipes.md)
+- Coding agents (Claude Code, Cursor, Codex) with the page on the phone: [docs/agents.md](docs/agents.md)
 - How it works: [docs/how-it-works.md](docs/how-it-works.md)
 - Code architecture and rules: [ARCHITECTURE.md](ARCHITECTURE.md) · contributing: [CONTRIBUTING.md](CONTRIBUTING.md)
 - iOS WKWebView setup (macOS & Windows): [docs/ios.md](docs/ios.md)
