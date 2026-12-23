@@ -283,6 +283,54 @@ const SHAPES: readonly (readonly [line: string, clean: string])[] = [
     ],
 ];
 
+/** Sign-in and payment screens: names of codes and card numbers; then what is left of the line. */
+const CODES: readonly (readonly [line: string, clean: string])[] = [
+    // As a page prints an object, as JSON, as a form body, as headers.
+    [
+        '[console.log] {pin: 77977, cvv: 77977, step: 2}',
+        '[console.log] {pin: [redacted], cvv: [redacted], step: 2}',
+    ],
+    [
+        '[console.log] {"cardPin":"77977","cvc2":77977,"amount":100}',
+        '[console.log] {"cardPin":[redacted],"cvc2":[redacted],"amount":100}',
+    ],
+    ['[console.log] user_pwd=SYNTH1&step=2', '[console.log] user_pwd=[redacted]&step=2'],
+    [
+        '[console.log] X-OTP-Code: 77977, x-pin: 77977',
+        '[console.log] X-OTP-Code: [redacted], x-pin: [redacted]',
+    ],
+    ['[console.log] otpCode => 77977 ok', '[console.log] otpCode => [redacted] ok'],
+    ['[console.log] passphrase: "two SYNTH2"', '[console.log] passphrase: [redacted]'],
+    // A name that starts with a digit.
+    ['[console.log] {2fa: 77977, n: 1}', '[console.log] {2fa: [redacted], n: 1}'],
+    ['[console.log] {"2fa_code":"77977"}', '[console.log] {"2fa_code":[redacted]}'],
+    // Digits in groups, as a card number is typed: the page prints a string without quotes.
+    [
+        '[console.log] {cardNumber: 7797 7977 9779 7797, exp: 12/30}',
+        '[console.log] {cardNumber: [redacted], exp: 12/30}',
+    ],
+    ['[console.log] otp = 779 779 sent', '[console.log] otp = [redacted] sent'],
+    // The body of a failed request, encoded pairs, a name next to its value.
+    [
+        String.raw`[console.error] POST /pay 500 {"body":"{\"pan\":\"77977\",\"csc\":\"77977\",\"n\":1}"}`,
+        String.raw`[console.error] POST /pay 500 {"body":"{\"pan\":[redacted],\"csc\":[redacted],\"n\":1}"}`,
+    ],
+    ['[console.log] %22pin_code%22%3A%2277977%22', '[console.log] %22pin_code%22%3A[redacted]'],
+    ['[console.log] ["passcode","77977"]', '[console.log] ["passcode",[redacted]]'],
+    [
+        '[console.log] {"name":"cardNumber","value":"7797 7977"}',
+        '[console.log] {"name":"cardNumber","value":[redacted]}',
+    ],
+    [
+        '[network] 422 POST https://a.example.test/pay?pin=77977',
+        '[network] 422 POST https://a.example.test/pay',
+    ],
+    [
+        String.raw`[console.log] {"t":"one\npin=77977 two"}`,
+        String.raw`[console.log] {"t":"one\npin=[redacted] two"}`,
+    ],
+];
+
 /** What a page logs as one word of any length, and what made a rule start over at every character. */
 const LONG: readonly (readonly [what: string, part: string])[] = [
     ['base64', 'iVBORw0KGgo/AAAANSUhEUg+'],
@@ -325,6 +373,11 @@ const LONG: readonly (readonly [what: string, part: string])[] = [
     ['encoded pairs', 'a%3Ab%22'],
     ['secret names and spaces', 'token '],
     ['opening brackets', '["'],
+    ['words in camel case', 'aB'],
+    ['names of codes', 'otpCode'],
+    ['names of codes in snake case', 'pin_code_'],
+    ['short names of codes and their values', 'pin:1 '],
+    ['digits in groups', 'pin: 7797 7977 '],
 ];
 
 describe('redactSecrets: what reaches a coding agent', () => {
@@ -370,6 +423,10 @@ describe('redactSecrets: what reaches a coding agent', () => {
 
     it('cuts objects, lists, pairs after a name, encoded quotes and names next to their value', () => {
         for (const [line, clean] of SHAPES) assert.equal(redactSecrets(line), clean);
+    });
+
+    it('cuts PINs, one-time codes, passphrases and card data by their names', () => {
+        for (const [line, clean] of CODES) assert.equal(redactSecrets(line), clean);
     });
 
     it('JSON inside JSON is cut at any depth: a token, text with quotes, a number, headers', () => {
@@ -503,6 +560,12 @@ describe('redactSecrets: what reaches a coding agent', () => {
             '[exception] Error: x\n    at f (https://session.example.test:8443/token-a1b2.js:10:5)',
             '[console.log] {"steps":["token","user","page"],"errors":["bad token","retry"]}',
             '[console.log] {0: token, 1: user, 2: page} {name: anna, value: 5}',
+            // Words and joined words that only contain a short name: spinner, recvVideo, footprint.
+            '[console.log] {spinner: on, opinion: 5, shipping: 300, pinned: 2, mapping: a, span: 3}',
+            '[console.log] {recvVideo: 3, recvCount: 4, footprint: 12, hotplug: 1, discScale: 2}',
+            '[console.log] {"pinLength":4,"otpSent":1,"cvvError":"empty","cardNotFound":1,"code":404}',
+            '[console.log] {postalCode: 720000, countryCode: KG, statusCode: 500, orderNumber: 1024}',
+            '[console.log] items: 100 200 300, expand=2&company=acme&japan=1, locale {"fa":"x"}',
             '[console.log] token refreshed, session checkout-delivery-address',
             '[console.log] {"items":{"a":[1,{"b":"x"}]},"user":{"name":"anna"}} a:b:c=1',
             String.raw`[console.log] {"b":"{\u0022page\u0022:\u0022cart\u0022}"} %7B%22page%22%3A1%7D`,
@@ -515,7 +578,7 @@ describe('redactSecrets: what reaches a coding agent', () => {
     it('is stable: redacting twice changes nothing more', () => {
         for (const line of [
             ...LEAKY,
-            ...[...ADDRESSES, ...NESTED, ...SHAPES].map(([text]) => text),
+            ...[...ADDRESSES, ...NESTED, ...SHAPES, ...CODES].map(([text]) => text),
         ]) {
             const once = redactSecrets(line);
 
@@ -528,9 +591,9 @@ describe('redactMarkup: text and attributes of a page (read_dom)', () => {
     it('cuts all that redactSecrets cuts', () => {
         for (const line of [
             ...LEAKY,
-            ...[...ADDRESSES, ...NESTED, ...SHAPES].map(([text]) => text),
+            ...[...ADDRESSES, ...NESTED, ...SHAPES, ...CODES].map(([text]) => text),
         ]) {
-            assert.doesNotMatch(redactMarkup(line), /SYNTH|77977|U1lOVEg|eyJ/, line);
+            assert.doesNotMatch(redactMarkup(line), /SYNTH|7797|U1lOVEg|eyJ/, line);
         }
     });
 
@@ -579,6 +642,30 @@ describe('redactValue', () => {
                 tokens: { access: REDACTED, ttl: REDACTED },
                 otp: REDACTED,
                 list: [{ password: REDACTED }],
+            },
+        );
+    });
+
+    it('PINs, one-time codes and card data are cut, what is said about them stays', () => {
+        assert.deepEqual(
+            redactValue({
+                login: { userPin: 1234, otp_code: '123456', '2fa': '123456', user_pwd: 'SYNTH1' },
+                card: { cardNumber: '7797 7977 9779 7797', cvv: '123', holder: 'Ann' },
+                form: [{ name: 'cvc', value: '123' }],
+                pinLength: 4,
+                spinner: 'on',
+            }),
+            {
+                login: {
+                    userPin: REDACTED,
+                    otp_code: REDACTED,
+                    '2fa': REDACTED,
+                    user_pwd: REDACTED,
+                },
+                card: { cardNumber: REDACTED, cvv: REDACTED, holder: 'Ann' },
+                form: [{ name: 'cvc', value: REDACTED }],
+                pinLength: 4,
+                spinner: 'on',
             },
         );
     });
@@ -665,6 +752,24 @@ describe('isSecretLabel', () => {
             assert.equal(isSecretLabel(name), false, name);
         }
     });
+
+    it('a PIN or a card number is one at the end of a name; a pin and a pan are also actions', () => {
+        for (const name of [
+            'data-pin',
+            'card-pin-input',
+            'pin-1',
+            'cc-number',
+            'cc-csc',
+            'cvv-box',
+            'otp-input-wrapper',
+            'one-time-code',
+        ]) {
+            assert.equal(isSecretLabel(name), true, name);
+        }
+        for (const name of ['pin-button', 'pin-chat', 'pan-zoom', 'data-spin', 'spin-code']) {
+            assert.equal(isSecretLabel(name), false, name);
+        }
+    });
 });
 
 describe('isSecretName', () => {
@@ -691,6 +796,98 @@ describe('isSecretName', () => {
             'csrf',
         ]) {
             assert.equal(isSecretName(name), true, name);
+        }
+    });
+
+    it('knows PINs, one-time codes, passphrases and card data in any spelling', () => {
+        for (const name of [
+            ...['pin', 'PIN', 'pinCode', 'pincode', 'pin_code', 'pin-code', 'PINCode', 'userPin'],
+            ...['user_pin', 'userPIN', 'cardpin', 'newPin', 'pin_confirm', 'confirmPin', 'pin2'],
+            ...[
+                'cvv',
+                'CVV2',
+                'cvc',
+                'cvcCode',
+                'cardCvv',
+                'card_cvc',
+                'cardcvv',
+                'csc',
+                'cvv-value',
+            ],
+            ...['passcode', 'userPasscode', 'pass_code', 'passphrase', 'pass-phrase'],
+            ...[
+                'otp',
+                'otpCode',
+                'otp_code',
+                'OTP',
+                'smsOtp',
+                'userOTP',
+                'totp',
+                'X-Otp',
+                'otpcode',
+            ],
+            ...['one_time_code', 'oneTimeCode', 'one-time-code', 'smsCode', 'verification_code'],
+            ...['2fa', '2fa_code', 'twoFaCode', 'mfa', 'mfaCode', 'mfa-code', 'confirmationCode'],
+            ...['user_pwd', 'userPwd', 'userpwd', 'pwd_new', 'passwd', 'user-pwd', 'user.pin'],
+            ...['cardNumber', 'card_number', 'card-number', 'cardnumber', 'cardNo', 'ccNumber'],
+            ...['pan', 'cardPan', 'pan_number', 'securityCode'],
+        ]) {
+            assert.equal(isSecretName(name), true, name);
+        }
+    });
+
+    it('a name that only contains a short secret name, or tells about one, is left alone', () => {
+        for (const name of [
+            ...[
+                'spinner',
+                'spin',
+                'opinion',
+                'shipping',
+                'pinned',
+                'mapping',
+                'pinch',
+                'shippingCode',
+            ],
+            ...[
+                'isPinned',
+                'pinLength',
+                'pin_error',
+                'pinToTop',
+                'typing',
+                'unpin',
+                'pingInterval',
+            ],
+            ...['span', 'colSpan', 'expand', 'company', 'japan', 'panel', 'panX', 'lifespan'],
+            ...[
+                'recvVideo',
+                'recvCount',
+                'discScale',
+                'footprint',
+                'hotplug',
+                'potpourri',
+                'otpSent',
+            ],
+            ...[
+                'code',
+                'number',
+                'statusCode',
+                'countryCode',
+                'postal_code',
+                'orderNumber',
+                'errorCode',
+            ],
+            ...[
+                'card',
+                'cardNotFound',
+                'cardNode',
+                'cardType',
+                'cvvError',
+                'interfaceCode',
+                'fa',
+                '',
+            ],
+        ]) {
+            assert.equal(isSecretName(name), false, name);
         }
     });
 

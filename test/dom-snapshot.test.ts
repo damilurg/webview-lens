@@ -165,6 +165,32 @@ describe('read_dom: secrets', () => {
         }
     });
 
+    it('PINs, one-time codes and card data: in elements, attributes and labels named so', () => {
+        for (const node of [
+            el('div', { 'data-pin': '77977', 'data-card-number': '77977' }),
+            el('span', { id: 'card-number' }, ['7797 7977 9779 7797']),
+            el('span', { id: 'otp-code' }, ['779 779']),
+            el('p', {}, [el('b', {}, ['Card number:']), '7797 7977 9779 7797']),
+            el('p', {}, ['OTP: ', comment(' '), '77977']),
+            el('p', {}, ['Your PIN: 77977']),
+            el('script', { id: 's', 'data-form': '{"cvv":"77977","passcode":"77977"}' }),
+        ]) {
+            const text = html(node);
+
+            assert.doesNotMatch(text, /77/, text);
+        }
+    });
+
+    it('a button that pins, a pan area and a message about a PIN are read as they are', () => {
+        for (const [node, shown] of [
+            [el('button', { id: 'pin-button', 'data-id': '5' }, ['Pin']), /data-id="5">\n +Pin$/],
+            [el('div', { id: 'pan-zoom', 'data-x': '5' }, ['Map']), /data-x="5">\n +Map$/],
+            [el('p', { id: 'pin' }, ['Enter 4 digits']), /Enter 4 digits$/],
+        ] as const) {
+            assert.match(html(node), shown);
+        }
+    });
+
     it('a long value is redacted before it is cut, so the cut leaves no half of a token', () => {
         const text = html(el('p', {}, [`${'word '.repeat(56)}${JWT} ${'tail '.repeat(100)}`]));
 

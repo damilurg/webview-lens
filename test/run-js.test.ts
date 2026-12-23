@@ -117,13 +117,20 @@ describe('run_js: code that names a secret', () => {
             'document.cookie',
             'document.querySelector("[name=otp]").value',
             'user_pwd',
+            'document.querySelector("#cardNumber").value',
+            'store.user.pin',
         ]) {
             assert.equal(namesSecret(code), true, code);
         }
     });
 
     it('sessionStorage is a place, not a secret', () => {
-        for (const code of ['sessionStorage.getItem("theme")', 'document.title', 'author.name']) {
+        for (const code of [
+            'sessionStorage.getItem("theme")',
+            'document.title',
+            'author.name',
+            'spinner.id',
+        ]) {
             assert.equal(namesSecret(code), false, code);
         }
     });

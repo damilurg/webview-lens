@@ -847,6 +847,24 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
         negative: [no('a'.repeat(19)), no('a short text of many words'), no('')],
         edge: [no(`${'a'.repeat(10)}.${'a'.repeat(10)}`), yes('_'.repeat(20), { count: 1 })],
     },
+    [String.raw`node/redact.ts /[^A-Za-z]+|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/`]: {
+        purpose: 'where one word of a name ends and the next starts (read_logs, read_dom, run_js)',
+        positive: [yes('card-pin'), yes('cardPin'), yes('PINCode'), yes('cvv2')],
+        negative: [no('spinner'), no('PIN'), no('Pin'), no('')],
+        edge: [yes('_'), yes('код'), no('Pi')],
+    },
+    [String.raw`node/redact.ts /\d{3,6}(?: \d{3,6}\b)+/y`]: {
+        purpose: 'a card number or a code written in groups of digits (read_logs, read_dom)',
+        positive: [yes('4111 1111 1111 1111, x'), yes('123 456')],
+        negative: [no('123456'), no('12 items'), no('')],
+        edge: [no('123 456px'), no('x 123 456'), no('123  456'), no('123 4567890')],
+    },
+    [String.raw`node/redact.ts /\p{L}/u`]: {
+        purpose: 'a letter of any alphabet: a text with words is not a code (read_dom, run_js)',
+        positive: [yes('Enter 4 digits'), yes('Введите 4 цифры')],
+        negative: [no('4111 1111'), no('•••• 1111'), no('')],
+        edge: [yes('é'), no('_'), no('١٢٣')],
+    },
     [String.raw`node/run-js.ts /[\w-]+/g`]: {
         purpose: 'the words of code, to find the name of a secret among them (run_js)',
         positive: [

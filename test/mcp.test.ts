@@ -904,6 +904,7 @@ describe('run_js', () => {
             (await jsRunner(jsPage(gives(value)).page).run({ code })).value;
 
         assert.equal(await ask('localStorage.getItem("token")', 'SYNTH2'), '[redacted]');
+        assert.equal(await ask('document.querySelector("#pan").value', '7797 7977'), '[redacted]');
         assert.equal(await ask('document.cookie', 'a=SYNTH3'), '[redacted]');
         assert.equal(await ask('document.cookie', ''), '');
         assert.equal(await ask('Boolean(localStorage.token)', true), true);

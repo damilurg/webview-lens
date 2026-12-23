@@ -25,6 +25,9 @@ const SECRET_PARTS = [
     'token',
     'secret',
     'passw',
+    'passcode',
+    'passphrase',
+    'pwd',
     'apikey',
     'accesskey',
     'privatekey',
@@ -37,17 +40,85 @@ const SECRET_PARTS = [
     'signature',
     'csrf',
     'xsrf',
+    // Codes and card data, by names that no other word is made of.
+    'otpcode',
+    'onetimecode',
+    'smscode',
+    'verificationcode',
+    'confirmationcode',
+    'securitycode',
+    // `mfaCode`, `2fa_code`, `twoFaCode`.
+    'facode',
+    'cardnum',
+    'ccnum',
 ];
 
 /** Short names that are secret only on their own (`auth`, `connect.sid`), not inside a word. */
-const SECRET_NAMES = ['auth', 'sid', 'pwd', 'pass', 'otp'];
+const SECRET_NAMES = ['auth', 'sid', 'pass', 'mfa', '2fa'];
+
+/**
+ * Short names that are secret as the last word of a longer one too: `cardPin`, `masked_pan`. Letters
+ * alone do not tell: `spinner`, `spinCode`, `company`.
+ */
+const SECRET_WORDS = ['pin', 'pincode', 'pan', 'csc'];
+
+/**
+ * The same, also at the end of a word (`cardcvv`, `totp`), which no ordinary word has. Not in the
+ * middle of a name: `recvVideo`, `recvCount`, `footprint`.
+ */
+const SECRET_ENDS = ['otp', 'cvv', 'cvc', 'cardpin', 'userpin', 'userpass', 'cardno'];
+
+/** Words after a short secret name that still name its value; after others (`pinLength`) it is not one. */
+const VALUE_WORDS = [
+    'code',
+    'value',
+    'number',
+    'input',
+    'field',
+    'digit',
+    'digits',
+    'hash',
+    'new',
+    'old',
+    'repeat',
+    'again',
+    'confirm',
+    'confirmation',
+];
+
+/** Between the words of a name: `card-pin`, `cardPin`, `PINCode`, `pin2`. */
+const WORD_BREAKS = /[^A-Za-z]+|(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])/;
+
+/** A name's end is enough to tell, and a page logs words of any length. */
+const MAX_NAME_END = 64;
+
+/** Whether a name ends with a short secret name: `userPin`, `otp_code`, `cvv2`. */
+const endsWithSecret = (name: string): boolean => {
+    const words = name
+        .slice(-MAX_NAME_END)
+        .split(WORD_BREAKS)
+        .map((word) => word.toLowerCase());
+    const last = words.findLastIndex((word) => word !== '' && !VALUE_WORDS.includes(word));
+    const end = words.slice(0, last + 1).join('');
+
+    return (
+        SECRET_WORDS.includes(words[last] ?? '') || SECRET_ENDS.some((part) => end.endsWith(part))
+    );
+};
 
 /** Whether a value under this name (a JSON field, a header, a cookie, a query key) is a secret. */
 export const isSecretName = (name: string): boolean => {
+    // The shortest secret name has three letters, and a page logs many shorter ones.
+    if (name.length < 3) return false;
+
     const key = name.toLowerCase().replaceAll('-', '').replaceAll('_', '');
     const last = key.split('.').pop() ?? key;
 
-    return SECRET_NAMES.includes(last) || SECRET_PARTS.some((part) => key.includes(part));
+    return (
+        SECRET_NAMES.includes(last) ||
+        SECRET_PARTS.some((part) => key.includes(part)) ||
+        endsWithSecret(name)
+    );
 };
 
 /*
@@ -125,15 +196,22 @@ const OPENING = /(\\*)(["']|(?<=\\)u002[27]|[[{])/y;
 const BARE_VALUE =
     /(?:[^\s"'&;,)}\][\\]|\\+(?!["'\\]|u002[267]))(?:[^\s"'&;,)}\]\\]|\\+(?!["'\\]|u002[267]))*/y;
 
+/** A card number or a code as people write it, in groups: `4111 1111 1111 1111`, `123 456`. */
+const DIGIT_GROUPS = /\d{3,6}(?: \d{3,6}\b)+/y;
+
 /** The rest of a percent-encoded word: where its value ends is encoded as well. */
 const ENCODED_VALUE = /(?:[^\s"'<>)]|[')]{1,99}(?=[\w&%=]))+/y;
 
 /** A word as long as a key. */
 const KEY = /[\w+-]{16,}[\w.~+/=-]*/y;
 
-/** `isSecretName` for a name found in a text: in `\npwd=…` and `%7Bpwd%3D…` it starts with a code's end. */
+/**
+ * `isSecretName` for a name found in a text: in `\npwd=…` and `%7Bpwd%3D…` it starts with a code's end,
+ * and `2fa` is found without its digit.
+ */
 const isSecretAt = (text: string, index: number, name: string): boolean =>
     isSecretName(name) ||
+    (text[index - 1] === '2' && isSecretName(`2${name}`)) ||
     (text[index - 1] === '\\' && isSecretName(name.slice(name.startsWith('u00') ? 5 : 1))) ||
     (text[index - 1] === '%' && isSecretName(name.slice(2))) ||
     (text[index - 2] === '%' && isSecretName(name.slice(1)));
@@ -229,6 +307,9 @@ const endOfMatch = (text: string, start: number, value: RegExp): number | undefi
     return value.test(text) ? value.lastIndex : undefined;
 };
 
+const endOfBare = (text: string, start: number): number | undefined =>
+    endOfMatch(text, start, DIGIT_GROUPS) ?? endOfMatch(text, start, BARE_VALUE);
+
 /**
  * Cuts the values that follow the matches of `starts`. `endOf` says where the value ends; without an
  * end nothing is cut and the value is searched, since it may hold JSON, a form body or another pair.
@@ -267,7 +348,7 @@ const redactOpened = (text: string): string =>
  * of names for one: `["token","user","page"]`.
  */
 const endOfListed = (text: string, start: number, slashes: number): number | undefined => {
-    const end = endOfOpened(text, start, slashes) ?? endOfMatch(text, start, BARE_VALUE);
+    const end = endOfOpened(text, start, slashes) ?? endOfBare(text, start);
 
     return end !== undefined && text[end] === ',' ? undefined : end;
 };
@@ -282,7 +363,7 @@ const redactFields = (text: string): string =>
         if (!isSecretName(name)) return undefined;
         if (whole.startsWith('{0')) return endOfListed(text, start, slashes.length);
 
-        return endOfOpened(text, start, slashes.length) ?? endOfMatch(text, start, BARE_VALUE);
+        return endOfOpened(text, start, slashes.length) ?? endOfBare(text, start);
     });
 
 /** Files whose name stands before a line number: `session.ts:10:5`. */
@@ -309,7 +390,7 @@ const isPlace = (text: string, index: number, name: string, start: number): bool
 const redactBare = (text: string): string =>
     cutAfter(text, NAMES, ({ index, 1: name = '' }, start) =>
         isSecretAt(text, index, name) && !isPlace(text, index, name, start)
-            ? endOfMatch(text, start, BARE_VALUE)
+            ? endOfBare(text, start)
             : undefined,
     );
 
@@ -360,6 +441,9 @@ export const redactSecrets = (text: string): string => {
     return redactSpaced(redactBare(redactEncoded(clean)));
 };
 
+/** In markup these are actions too (`pin-chat`, `pan-zoom`): secret only where `isSecretName` says so. */
+const ACTIONS = ['pin', 'pan'];
+
 /**
  * `isSecretName` for names in markup, where a short secret name is often one part of a longer one:
  * `data-otp`, `app-auth`, `user_pwd`.
@@ -369,7 +453,15 @@ export const isSecretLabel = (name: string): boolean =>
     name
         .split('-')
         .flatMap((part) => part.split('_'))
-        .some(isSecretName);
+        .some((part) => !ACTIONS.includes(part.toLowerCase()) && isSecretName(part));
+
+const LETTERS = /\p{L}/u;
+
+/**
+ * Whether a text next to a secret's name can be its value: one word, or digits in groups. Words with
+ * spaces are a message about it (`Wrong password, try again`).
+ */
+export const isOneValue = (text: string): boolean => !text.includes(' ') || !LETTERS.test(text);
 
 /** Standard base64; not after a `/`, `.` or `:`, where it would be a part of an address. */
 const BASE64 = /(?<![\w.:/+-])[\w+/]{32,}={0,2}/g;

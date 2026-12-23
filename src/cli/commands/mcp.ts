@@ -9,6 +9,7 @@ import { pickVisibleTarget } from '../../node/drivers/visible-target.ts';
 import { createMcpHandler, type McpImage, mcpParseError, type McpTool } from '../../node/mcp.ts';
 import {
     REDACTED,
+    isOneValue,
     redactMarkup,
     redactSecrets,
     redactValue,
@@ -567,7 +568,7 @@ export const createJsRunner = ({
 }: JsRunnerOptions): ((args: Readonly<Record<string, unknown>>) => Promise<RunJsResult>) => {
     const show = (code: string, value: unknown): unknown => {
         const isBareSecret =
-            typeof value === 'string' && value !== '' && !value.includes(' ') && namesSecret(code);
+            typeof value === 'string' && value !== '' && isOneValue(value) && namesSecret(code);
         const clean = isBareSecret ? REDACTED : redactValue(value);
 
         if (typeof clean === 'string') return clip(clean, maxLength);

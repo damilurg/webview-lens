@@ -4,7 +4,14 @@
 
 import { bool, type Decoder, list, num, rec, str } from '../shared/decode.ts';
 import { clip } from '../shared/utils.ts';
-import { isSecretLabel, REDACTED, redactMarkup, redactSecrets, withoutSecrets } from './redact.ts';
+import {
+    isOneValue,
+    isSecretLabel,
+    REDACTED,
+    redactMarkup,
+    redactSecrets,
+    withoutSecrets,
+} from './redact.ts';
 
 /** A run of text, or an element; `depth` is its nesting below the element asked for. */
 export type DomNode =
@@ -289,8 +296,7 @@ export const renderDom = (
     let previousText = '';
 
     const redactText = (depth: number, text: string): string => {
-        // One word in an element named after a secret is its value; a sentence is a message about it.
-        const isValue = secretAt[depth - 1] === true && !text.includes(' ');
+        const isValue = secretAt[depth - 1] === true && isOneValue(text);
 
         return isValue || asksForSecret(previousText) ? REDACTED : redactMarkup(text);
     };
