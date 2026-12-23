@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import vm from 'node:vm';
 
 import {
     bridgeShim,
@@ -68,6 +69,64 @@ describe('bridgeShim', () => {
         assert.ok(shim.includes('"wss://localhost:24678"'));
         assert.ok(shim.includes('"ws://127.0.0.1:24678"'));
         assert.ok(shim.includes('"wss://127.0.0.1:24678"'));
+    });
+
+    /** Runs the shim as a page would: what it sends to the binding, and what stays a real socket. */
+    const openSockets = (urls: readonly unknown[]) => {
+        const posted: { url: string; protocols: string[] }[] = [];
+        const native: unknown[] = [];
+        const page = vm.createContext({
+            URL,
+            location: new URL(`${REMOTE}/cart`),
+            CloseEvent: Event,
+            MessageEvent,
+            Event,
+            EventTarget,
+            WebSocket: class {
+                constructor(url: unknown) {
+                    native.push(url);
+                }
+            },
+            __webviewLensWsSend: (payload: string) => posted.push(JSON.parse(payload)),
+            urls,
+        });
+
+        vm.runInContext('globalThis.window = globalThis;', page);
+        vm.runInContext(bridgeShim(REMOTE, ['/'], [24678]), page);
+        vm.runInContext("for (const url of urls) new WebSocket(url, 'vite-hmr');", page);
+
+        return { posted, native };
+    };
+
+    it('bridges the address Vite builds on a stand without a port: `wss://host:/?token=…`', () => {
+        // Vite's client joins hostname, ':' and location.port, which is empty on 443.
+        const { posted, native } = openSockets(['wss://stand.example.test:/?token=abc']);
+
+        assert.deepEqual(native, []);
+        assert.equal(posted[0]?.url, `${REMOTE}/?token=abc`);
+        assert.deepEqual([...(posted[0]?.protocols ?? [])], ['vite-hmr']);
+    });
+
+    it('bridges every way to write the same address, and leaves other hosts alone', () => {
+        const other = [
+            'wss://stand.example.test:8443/',
+            'wss://stand.example.test.evil.test/',
+            'wss://[',
+        ];
+        const { posted, native } = openSockets([
+            'wss://stand.example.test:443/ws',
+            'WSS://Stand.Example.Test/ws',
+            `${REMOTE}/ws`,
+            '/ws',
+            new URL('wss://stand.example.test/ws'),
+            ...other,
+        ]);
+
+        assert.deepEqual(
+            posted.map(({ url }) => url),
+            Array.from({ length: 5 }, () => `${REMOTE}/ws`),
+        );
+        assert.deepEqual(native, other);
     });
 });
 
@@ -215,7 +274,7 @@ describe('dev WebSocket bridge subprotocols (Vite HMR)', () => {
 
             assert.match(
                 bridgeShim('https://stand.example.test', ['/']),
-                /new Bridged\(args\[0\], args\[1\]\)/,
+                /new Bridged\(url, args\[1\]\)/,
             );
 
             fake.emit('Runtime.bindingCalled', {

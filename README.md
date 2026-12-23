@@ -285,6 +285,7 @@ vConsole and HTTP proxies, and when one of those is the better choice:
 - WebView problems and fixes: [docs/troubleshooting.md](docs/troubleshooting.md) · alternatives: [docs/alternatives.md](docs/alternatives.md)
 - How every claim was verified on real phones: [docs/verification.md](docs/verification.md)
 - Recipes (keyboard, safe areas, signing the WebView in, JS bridge, file upload, scripting webview-lens): [docs/recipes.md](docs/recipes.md)
+- Example apps to run and copy: [Capacitor](examples/capacitor/README.md), [React Native](examples/react-native/README.md) (no phone check yet)
 - Coding agents (Claude Code, Cursor, Codex) with the page on the phone: [docs/agents.md](docs/agents.md)
 - How it works: [docs/how-it-works.md](docs/how-it-works.md)
 - Code architecture and rules: [ARCHITECTURE.md](ARCHITECTURE.md) · contributing: [CONTRIBUTING.md](CONTRIBUTING.md)
@@ -298,6 +299,7 @@ vConsole and HTTP proxies, and when one of those is the better choice:
 
 - Test builds must enable WebView debugging (`WebView.setWebContentsDebuggingEnabled(true)` on Android; `webView.isInspectable = true` on iOS 16.4+) and disable SSL Pinning for iOS MITM override.
 - iOS `WKWebView`: WebKit has no layout-shift entries, so `CLS` is `n/a`. `LCP` and Event Timing (for `INP`) need a recent iOS: LCP measured on iOS 26.6, older versions show `n/a`. `--throttle`, `--cpu`, and `JS Heap` are Android CDP-only.
+- `dev` on Android replaces what comes from the network. Files that the app gives its WebView itself (Capacitor and Cordova at `https://localhost`) answer first: [what to do](docs/troubleshooting.md#dev-does-not-change-the-page-of-a-capacitor-or-cordova-app).
 - Lab INP counts only taps made during `--interact`.
 - Production numbers come from RUM; lab numbers against a dev server are inflated.
 

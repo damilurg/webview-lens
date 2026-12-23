@@ -50,6 +50,22 @@ Web Inspector из Safari работает только на Mac. `npx webview-l
 с серверным рендерингом (Next.js, Nuxt, SvelteKit, Angular) нужен `--forwarded` и пара настроек:
 [SSR и SSG](ssr.md).
 
+## `dev` не меняет страницу приложения на Capacitor или Cordova
+
+`dev` пишет `Override on`, но за этим нет `200 GET /`, а приложение показывает свою страницу. Такое приложение отвечает
+на `https://localhost` само, файлами изнутри, раньше, чем запрос дойдёт до webview-lens.
+
+Capacitor: поставьте сборку для разработки, в которой тот же адрес отдан сети, и запустите `dev`:
+
+```bash
+npx cap run android --url https://localhost
+npx webview-lens dev http://localhost:5173 --remote https://localhost
+```
+
+Всё это есть в [примере для Capacitor](../../examples/capacitor/README.ru.md), в том числе для Capacitor 8 и старше. Для
+Cordova такого переключателя мы не знаем; `devtools`, `--logs` и `vitals` работают с её собственными файлами. Это следует
+из исходного кода Capacitor, Cordova и Chromium, на телефоне ещё не проверено.
+
 ## Логи `console.log` из WebView в терминале
 
 Добавьте `--logs` к `dev` или `devtools`: сообщения консоли с местом в исходниках, необработанные
@@ -195,5 +211,7 @@ FCP, CLS, INP и TTFB, долгие задачи и память JS в отчё�
 ## Работает ли с Capacitor, Cordova, Ionic, React Native и Flutter?
 
 Да. Все они рисуют в Android WebView и iOS WKWebView; в отладочной сборке нужно разрешить отладку
-WebView (см. первый раздел). Проверено на приложениях на Kotlin и Flutter; Capacitor, Cordova и
-React Native используют те же WebView и переключатели.
+WebView (см. первый раздел). Проверено на приложениях на Kotlin и Flutter. Для
+[Capacitor](../../examples/capacitor/README.ru.md) и [React Native](../../examples/react-native/README.ru.md) есть примеры
+приложений, на телефоне они ещё не проверены. Там, где приложение отдаёт страницу само, для `dev` нужен ещё один шаг:
+[Capacitor и Cordova](#dev-не-меняет-страницу-приложения-на-capacitor-или-cordova).

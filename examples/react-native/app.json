@@ -1,0 +1,13 @@
+{
+    "expo": {
+        "name": "Lens React Native",
+        "slug": "webview-lens-example-react-native",
+        "version": "1.0.0",
+        "android": {
+            "package": "dev.webviewlens.reactnative"
+        },
+        "ios": {
+            "bundleIdentifier": "dev.webviewlens.reactnative"
+        }
+    }
+}

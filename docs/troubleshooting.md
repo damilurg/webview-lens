@@ -47,6 +47,22 @@ changes; on iOS a proxy that intercepts only your host (the iPhone trusts a loca
 you list with `--bypass /api` still go to the real backend. Server-rendered apps (Next.js, Nuxt,
 SvelteKit, Angular) need `--forwarded` and a setting or two: [SSR and SSG](ssr.md).
 
+## `dev` does not change the page of a Capacitor or Cordova app
+
+`dev` says `Override on`, but no `200 GET /` follows and the app shows its own page. Such an app answers
+`https://localhost` itself, from the files packed into it, before the request can reach webview-lens.
+
+Capacitor: install the development build with the same address left to the network, then run `dev`:
+
+```bash
+npx cap run android --url https://localhost
+npx webview-lens dev http://localhost:5173 --remote https://localhost
+```
+
+The [Capacitor example](../examples/capacitor/README.md) has all of it, Capacitor 8 and older included. Cordova has no
+such switch that we know of; `devtools`, `--logs` and `vitals` work with its own files. This follows the source code of
+Capacitor, Cordova and Chromium, not yet checked on a phone.
+
 ## See the WebView's `console.log` in the terminal
 
 Add `--logs` to `dev` or `devtools`: console messages with their source location, uncaught
@@ -189,5 +205,7 @@ HTML ([SSR and SSG](ssr.md)).
 ## Does it work with Capacitor, Cordova, Ionic, React Native or Flutter?
 
 Yes. They all render in Android WebView and iOS WKWebView; the debug build has to allow WebView
-debugging (see the first section). It was checked with a Kotlin app and a Flutter app; Capacitor,
-Cordova and React Native use the same WebViews and switches.
+debugging (see the first section). It was checked with a Kotlin app and a Flutter app. For
+[Capacitor](../examples/capacitor/README.md) and [React Native](../examples/react-native/README.md) there are example
+apps, not yet checked on a phone. `dev` needs one more step where the app serves its page itself:
+[Capacitor and Cordova](#dev-does-not-change-the-page-of-a-capacitor-or-cordova-app).

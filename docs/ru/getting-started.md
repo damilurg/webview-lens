@@ -36,6 +36,9 @@ npx webview-lens init     # создаёт webview-lens.config.json под ва�
 
 Без этого WebView нигде не появится; `doctor` об этом скажет.
 
+Готовые приложения, чтобы запустить и взять за образец: [Capacitor](../../examples/capacitor/README.ru.md) и
+[React Native](../../examples/react-native/README.ru.md).
+
 ## 3. Android
 
 1. Телефон: **Настройки → О телефоне → 7 раз нажать на номер сборки**, затем **Для разработчиков →

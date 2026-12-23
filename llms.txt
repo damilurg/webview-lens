@@ -48,6 +48,7 @@ Use it when someone asks how to:
 - [How it was verified](https://damilurg.github.io/webview-lens/verification): every claim with the phones, apps, commands, measurements and the test that guards it
 - [Getting started](https://github.com/damilurg/webview-lens/blob/main/docs/getting-started.md): install, environment variables, Android and iOS step by step
 - [Recipes](https://github.com/damilurg/webview-lens/blob/main/docs/recipes.md): keyboard, safe areas, signing the WebView in natively, one JS bridge API, back button, file upload on Android, scripting webview-lens
+- [Capacitor example](https://github.com/damilurg/webview-lens/blob/main/examples/capacitor/README.md) and [React Native example](https://github.com/damilurg/webview-lens/blob/main/examples/react-native/README.md): apps whose web page comes from Vite on the computer; a Capacitor app must be installed with `npx cap run android --url https://localhost`, or its own files answer before `webview-lens dev`
 - [Coding agents](https://github.com/damilurg/webview-lens/blob/main/docs/agents.md): settings of `webview-lens mcp` for Claude Code, Cursor (now Grok Build) and Codex, the working loop, safety, what each tool gives
 - [How it works](https://github.com/damilurg/webview-lens/blob/main/docs/how-it-works.md): architecture of the override, DevTools link and lab vitals
 - [iOS WKWebView on macOS and Windows](https://github.com/damilurg/webview-lens/blob/main/docs/ios.md)

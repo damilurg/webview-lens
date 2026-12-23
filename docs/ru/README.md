@@ -283,6 +283,7 @@ vConsole и HTTP-прокси, и когда лучше выбрать один 
 - Проблемы WebView и решения: [docs/ru/troubleshooting.md](troubleshooting.md) ([EN](../troubleshooting.md)) · альтернативы: [docs/ru/alternatives.md](alternatives.md) ([EN](../alternatives.md))
 - Как каждое утверждение проверено на реальных телефонах: [docs/ru/verification.md](verification.md) ([EN](../verification.md))
 - Рецепты (клавиатура, safe areas, авторизация WebView, JS-bridge, загрузка файлов, управление webview-lens из кода): [docs/ru/recipes.md](recipes.md) ([EN](../recipes.md))
+- Примеры приложений, чтобы запустить и скопировать: [Capacitor](../../examples/capacitor/README.ru.md), [React Native](../../examples/react-native/README.ru.md) (на телефоне ещё не проверены)
 - ИИ-агенты (Claude Code, Cursor, Codex) и страница на телефоне: [docs/ru/agents.md](agents.md) ([EN](../agents.md))
 - Как это работает: [docs/ru/how-it-works.md](how-it-works.md) ([EN](../how-it-works.md))
 - Архитектура кода и правила: [ARCHITECTURE.md](../../ARCHITECTURE.md) · участие в разработке: [CONTRIBUTING.md](../../CONTRIBUTING.md)
@@ -296,6 +297,7 @@ vConsole и HTTP-прокси, и когда лучше выбрать один 
 
 - В тестовых сборках должна быть включена отладка WebView (`WebView.setWebContentsDebuggingEnabled(true)` на Android; `webView.isInspectable = true` на iOS 16.4+) и отключён SSL Pinning для iOS MITM-подмены.
 - iOS `WKWebView`: в WebKit нет событий layout-shift, поэтому `CLS` — `n/a`. `LCP` и Event Timing (для `INP`) есть только в свежих iOS: LCP измерен на iOS 26.6, на старых версиях — `n/a`. `--throttle`, `--cpu` и `JS Heap` работают только на Android (CDP).
+- `dev` на Android заменяет то, что приходит из сети. Файлы, которые приложение отдаёт своему WebView само (Capacitor и Cordova на `https://localhost`), отвечают раньше: [что с этим делать](troubleshooting.md#dev-не-меняет-страницу-приложения-на-capacitor-или-cordova).
 - Лабораторный INP учитывает только нажатия, сделанные во время `--interact`.
 - Продакшен-метрики собираются через RUM; лабораторные цифры с dev-сервера завышены.
 

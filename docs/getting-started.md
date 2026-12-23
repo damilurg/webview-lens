@@ -36,6 +36,9 @@ The browser entry points (`/rum`, `/viewport`) need only the DOM types; `/rum/se
 
 Without this, the WebView does not show up anywhere; `doctor` says so.
 
+Whole apps to run and copy from: [Capacitor](../examples/capacitor/README.md) and
+[React Native](../examples/react-native/README.md).
+
 ## 3. Android
 
 1. Phone: **Settings → About → tap Build number 7 times**, then **Developer options → USB debugging** on.

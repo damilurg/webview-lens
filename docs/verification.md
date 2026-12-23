@@ -68,7 +68,9 @@ assumptions. The tests now replay what the device did.
 
 ## Not verified, or known not to work
 
-- **Swift (UIKit/SwiftUI) apps** and **React Native:** the recipes follow Apple's documentation; no test app.
+- **Swift (UIKit/SwiftUI) apps:** the recipes follow Apple's documentation; no test app.
+- **Capacitor and React Native** ([examples](../examples/capacitor/README.md)): no phone yet, and the Android apps were not built. Their packages, page builds and Android projects were made for real (Capacitor 9.2.1, Expo SDK 58), and `dev` was run with the real Vite 8.4.5 against a stand-in for the phone. That the server inside a Capacitor app answers before `dev`, and that `cap run --url` turns it off, follows the source code of Capacitor and Chromium. On an iPhone nothing was tried.
+- **Vite hot reload on an address without a port** (`https://stand.example.com`) on Android: did not connect up to 0.4.2, because the phone checks used `https://localhost:8443`. Fixed, covered by tests and the stand-in; not yet checked on a phone.
 - **Tools for coding agents** (`webview-lens mcp`): covered by tests only, no phone yet. Claude Code 2.1.357 connected to the server; the [settings for Cursor and Codex](agents.md) follow their documentation and were not run.
 - **Android over Wi-Fi** (`webview-lens pair android`, `devices`): covered by tests only, no phone yet. adb 34.0.4 on Linux was run for real for the failures (nobody at the address, a dropped connection, no code) and an empty list; what adb says about a phone that does pair follows its source code. `dev --transport wifi` was run by hand with the same adb, a stand-in for the phone (plain `adb connect`) and a network link that was taken down: after 20 seconds away the page showed the changed code within two seconds of the link being back, and 3 seconds changed nothing. Not checked: encrypted Wireless debugging, a real WebView, a sleeping phone, a phone that did not notice the drop itself.
 - **Android 15+ edge-to-edge** (`adjustResize` no longer resizes): recipe from the platform docs; the test phone runs Android 11.

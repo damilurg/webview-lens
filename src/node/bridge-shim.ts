@@ -30,6 +30,8 @@ export const bridgeShim = (
     const prefixes = ${JSON.stringify(prefixes)};
     const open = new Map();
     let next = 0;
+    // As the browser resolves it: Vite's client writes 'wss://host:/?token=…' where the port is empty.
+    const resolve = (url) => { try { return new URL(url, location.href).href.replace(/^http/, 'ws'); } catch { return String(url); } };
     const b64 = (buf) => { let s = ''; for (const b of new Uint8Array(buf)) s += String.fromCharCode(b); return btoa(s); };
     const post = (message) => ${BINDING}(JSON.stringify(message));
     class Bridged extends EventTarget {
@@ -71,7 +73,7 @@ export const bridgeShim = (
         if (type === 'close') { ws.readyState = 3; open.delete(sid); ws._emit('close'); }
     };
     window.WebSocket = new Proxy(Native, {
-        construct(target, args) { const url = String(args[0]); return prefixes.some((p) => url.startsWith(p)) ? new Bridged(args[0], args[1]) : new target(...args); },
+        construct(target, args) { const url = resolve(args[0]); return prefixes.some((p) => url.startsWith(p)) ? new Bridged(url, args[1]) : new target(...args); },
     });
 })();`;
 };

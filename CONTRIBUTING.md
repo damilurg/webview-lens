@@ -24,8 +24,9 @@ of `src/rum/index.ts` and `src/viewport` go in `test/web/`, everything else in `
   `[Unreleased]`, docs updated in English and Russian (`docs/` and `docs/ru/`).
 - Code shown in the docs lives in `examples/` and is copied into Markdown by `npm run examples:sync`
   (CI fails when they drift).
-- A release: bump `version` in `package.json`, move `[Unreleased]` to the new version in the
-  changelog, merge into `main`, push the tag `vX.Y.Z`. CI publishes to npm (with provenance) and
+- A release: bump `version` in `package.json` (and the `webview-lens` version in both example apps, a
+  test reminds), move `[Unreleased]` to the new version in the changelog, merge into `main`, push the
+  tag `vX.Y.Z`. CI publishes to npm (with provenance) and
   GitHub Packages and creates the GitHub Release.
 
 ## Device changes
