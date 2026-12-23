@@ -60,5 +60,10 @@ keyboard
   One line per change: keyboard height, how much of the page it covers, visible height, the
   focused field and whether it is hidden, --wl-* values when webview-lens/viewport is used.
 
+mcp
+  --allow-js        let the agent run its own JavaScript on the page (tool run_js; off by default).
+                    The code acts as the signed-in user and can read cookies and storage: use a
+                    test account
+
 The phone: USB debugging on, the app's WebView debuggable (WebView.setWebContentsDebuggingEnabled).
 adb is found in ADB, ANDROID_HOME, ANDROID_SDK_ROOT, the Android SDK, PATH and Downloads.`;

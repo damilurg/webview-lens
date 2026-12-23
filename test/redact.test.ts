@@ -7,6 +7,7 @@ import {
     REDACTED,
     redactMarkup,
     redactSecrets,
+    redactValue,
     withoutSecrets,
 } from '../src/node/redact.ts';
 
@@ -283,6 +284,89 @@ describe('redactMarkup: text and attributes of a page (read_dom)', () => {
         ]) {
             assert.equal(redactMarkup(text), text);
         }
+    });
+});
+
+describe('redactValue', () => {
+    it('a value under a secret name is cut at any depth, its shape stays', () => {
+        assert.deepEqual(
+            redactValue({
+                user: 'Ann',
+                token: 'SYNTH1',
+                tokens: { access: 'SYNTH2', ttl: 60 },
+                otp: 123456,
+                list: [{ password: 'SYNTH3' }],
+            }),
+            {
+                user: 'Ann',
+                token: REDACTED,
+                tokens: { access: REDACTED, ttl: REDACTED },
+                otp: REDACTED,
+                list: [{ password: REDACTED }],
+            },
+        );
+    });
+
+    it('whether a secret is there stays visible: null, a boolean, an empty string', () => {
+        const value = { token: null, hasToken: true, cookie: '' };
+
+        assert.deepEqual(redactValue(value), value);
+    });
+
+    it('JSON inside a string is cut like JSON: a store saved in localStorage', () => {
+        const store = JSON.stringify({ login: JSON.stringify({ token: 'SYNTH1' }), page: 2 });
+
+        assert.deepEqual(redactValue({ 'persist:root': store }), {
+            'persist:root': JSON.stringify({
+                login: JSON.stringify({ token: REDACTED }),
+                page: 2,
+            }),
+        });
+        // The parser keeps the last of two equal names; the text had both.
+        assert.equal(redactValue('{"token":"SYNTH2","token":null}'), '{"token":null}');
+    });
+
+    it('a name and its value side by side: entries, cookies, form fields', () => {
+        assert.deepEqual(
+            redactValue([
+                ['accessToken', 'SYNTH1'],
+                ['theme', 'dark'],
+            ]),
+            [
+                ['accessToken', REDACTED],
+                ['theme', 'dark'],
+            ],
+        );
+        assert.deepEqual(
+            redactValue([
+                { name: 'connect.sid', value: 'SYNTH2', path: '/' },
+                { type: 'password', value: 'SYNTH3' },
+                { name: 'theme', value: 'dark' },
+            ]),
+            [
+                { name: 'connect.sid', value: REDACTED, path: '/' },
+                { type: 'password', value: REDACTED },
+                { name: 'theme', value: 'dark' },
+            ],
+        );
+    });
+
+    it('strings and names go through the rules of read_dom', () => {
+        assert.deepEqual(
+            redactValue({
+                url: 'https://a.example.test/pay?session=SYNTH1',
+                key: 'SYNTH2a1b2c3d4e5f6g7h8i9',
+                '3f2504e0-4f89-41d3-9a0c-0305e82c3301': 1,
+            }),
+            { url: 'https://a.example.test/pay', key: REDACTED, [REDACTED]: 1 },
+        );
+    });
+
+    it('nesting without an end does not overflow the stack', () => {
+        const text = JSON.stringify(redactValue(`${'['.repeat(5000)}"SYNTH"${']'.repeat(5000)}`));
+
+        assert.doesNotMatch(text, /SYNTH/);
+        assert.match(text, /not shown/);
     });
 });
 

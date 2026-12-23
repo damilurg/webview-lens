@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import { buildCliContext, parseCliArgs } from '../src/cli/context.ts';
 import { doctorJson, vitalsJson, withoutSecrets } from '../src/cli/json.ts';
 import { terminal } from '../src/cli/output.ts';
+import { validateProjectConfig } from '../src/node/config.ts';
 import { networkChecks } from '../src/node/drivers/ios/network.ts';
 import type { LabResult } from '../src/node/vitals-lab.ts';
 
@@ -105,5 +106,17 @@ describe('--json', () => {
 
     it('other commands refuse --json', () => {
         assert.throws(() => contextOf(['dev', '--json']), /--json works with: doctor, vitals/);
+    });
+});
+
+describe('--allow-js', () => {
+    it('is off unless given, and only mcp takes it', () => {
+        assert.equal(contextOf(['mcp']).values['allow-js'], false);
+        assert.equal(contextOf(['mcp', '--allow-js']).values['allow-js'], true);
+        assert.throws(() => contextOf(['devtools', '--allow-js']), /--allow-js works with: mcp/);
+    });
+
+    it('webview-lens.config.json cannot turn it on', () => {
+        assert.deepEqual(validateProjectConfig({ allowJs: true, 'allow-js': true }), {});
     });
 });

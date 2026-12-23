@@ -41,8 +41,10 @@ export interface McpImage {
 export interface McpTool {
     name: string;
     description: string;
-    /** Arguments it takes, all optional. They arrive as sent: `run` decodes them. */
+    /** Arguments it takes. They arrive as sent: `run` decodes them. */
     input?: Readonly<Record<string, { type: 'string'; description: string }>>;
+    /** Names of the arguments it cannot do without. */
+    required?: readonly string[];
     /** It does something to the page, which a client may ask the person about first. */
     changesPage?: true;
     /**
@@ -105,6 +107,7 @@ export const createMcpHandler = ({
             inputSchema: {
                 type: 'object',
                 ...(tool.input ? { properties: tool.input } : {}),
+                ...(tool.required ? { required: tool.required } : {}),
                 additionalProperties: false,
             },
             annotations: tool.changesPage

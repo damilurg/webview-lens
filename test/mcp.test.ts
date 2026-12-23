@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 
 import {
     createDomReader,
+    createJsRunner,
     createLogReader,
     createPageHolder,
     createReloader,
@@ -39,6 +40,7 @@ const server = () =>
                 name: 'echo',
                 description: 'Repeats',
                 input: { word: { type: 'string', description: 'What to repeat' } },
+                required: ['word'],
                 run: async (args) => ({ args }),
             },
             {
@@ -180,6 +182,7 @@ describe('MCP tools and malformed input', () => {
         assert.deepEqual(tools[1].inputSchema, {
             type: 'object',
             properties: { word: { type: 'string', description: 'What to repeat' } },
+            required: ['word'],
             additionalProperties: false,
         });
         assert.deepEqual(await call({ arguments: { word: 'hi' } }), { args: { word: 'hi' } });
@@ -815,35 +818,211 @@ describe('reload', () => {
     });
 });
 
+/** A page on screen that answers `answer` to the code, after the look at its state. */
+const jsPage = (
+    answer: () => Promise<unknown>,
+    { visible = true, url = 'https://stand.example.test/pay?session=SYNTH1' } = {},
+) => {
+    const { source, close } = fakePage(url);
+    const scripts: string[] = [];
+    const page: PageSource = {
+        ...source,
+        reload: async () => undefined,
+        capture: async () => ({ mimeType: 'image/png', data: '' }),
+        evaluate: async (script, options) => {
+            if (!options?.awaitPromise) {
+                return JSON.stringify({ url, visible, startedAt: 1, ready: true });
+            }
+            scripts.push(script);
+
+            return answer();
+        },
+    };
+
+    return { page, close, scripts };
+};
+
+const gives = (value: unknown) => async () => JSON.stringify({ value });
+
+const jsRunner = (...opened: (PageSource | string)[]) => {
+    const pages = createPageHolder(async () => opened.shift() ?? 'no page');
+
+    return {
+        pages,
+        run: createJsRunner({ pages, timeoutMs: 20, answerMs: 20, maxLength: 100 }),
+    };
+};
+
+describe('run_js', () => {
+    it('runs the code once on the page on screen and gives its value', async () => {
+        const { page, scripts } = jsPage(gives({ items: 3 }));
+
+        assert.deepEqual(await jsRunner(page).run({ code: ' store.getState() ' }), {
+            page: 'https://stand.example.test/pay',
+            value: { items: 3 },
+        });
+        assert.equal(scripts.length, 1);
+        assert.ok(scripts[0]?.includes('store.getState()'));
+    });
+
+    it('the result goes through the same cut as read_logs and read_dom', async () => {
+        const result = await jsRunner(
+            jsPage(
+                gives({
+                    token: 'SYNTH2',
+                    href: 'https://a.test/?code=SYNTH3',
+                    header: 'Bearer SYNTH4',
+                    saved: '{"refresh_token":"SYNTH5"}',
+                }),
+            ).page,
+        ).run({ code: 'state' });
+
+        assert.doesNotMatch(JSON.stringify(result), /SYNTH/);
+    });
+
+    it('one word from code that names a secret is that secret; a sentence is not', async () => {
+        const ask = async (code: string, value: unknown) =>
+            (await jsRunner(jsPage(gives(value)).page).run({ code })).value;
+
+        assert.equal(await ask('localStorage.getItem("token")', 'SYNTH2'), '[redacted]');
+        assert.equal(await ask('document.cookie', 'a=SYNTH3'), '[redacted]');
+        assert.equal(await ask('document.cookie', ''), '');
+        assert.equal(await ask('Boolean(localStorage.token)', true), true);
+        assert.equal(await ask('tokenError.textContent', 'Wrong code, again'), 'Wrong code, again');
+        assert.equal(await ask('document.title', 'Pay'), 'Pay');
+    });
+
+    it('no value for undefined; what the code threw is an error without secrets', async () => {
+        const nothing = await jsRunner(jsPage(async () => '{}').page).run({ code: 'undefined' });
+        const thrown = await jsRunner(
+            jsPage(async () => JSON.stringify({ error: 'Error: GET /in?ticket=SYNTH2 failed' }))
+                .page,
+        ).run({ code: 'load()' });
+
+        assert.deepEqual(nothing, { page: 'https://stand.example.test/pay' });
+        assert.deepEqual(thrown, {
+            page: 'https://stand.example.test/pay',
+            error: 'Error: GET /in?[redacted] failed',
+        });
+    });
+
+    it('a long result is cut after its secrets, a huge one is refused', async () => {
+        const long = await jsRunner(
+            jsPage(gives(['x '.repeat(40), { token: 'SYNTH2' }, 'y '.repeat(40)])).page,
+        ).run({ code: 'list' });
+        const huge = await jsRunner(jsPage(async () => '{"tooLarge":true}').page).run({
+            code: 'window',
+        });
+
+        assert.equal(typeof long.value, 'string');
+        assert.match(String(long.value), /^\["x x .*more characters\)$/);
+        assert.doesNotMatch(String(long.value), /SYNTH/);
+        assert.ok(String(long.value).length < 140);
+        assert.match(huge.problem ?? '', /too large/);
+    });
+
+    it('code that is missing or does not parse never reaches the page', async () => {
+        const { page, scripts } = jsPage(gives(1));
+        const { run, pages } = jsRunner(page);
+
+        await assert.rejects(run({}), /code/);
+        await assert.rejects(run({ code: ' ; ' }), /code/);
+        await assert.rejects(run({ code: 5 }), /code/);
+        await assert.rejects(run({ code: 'a b' }), /does not parse/);
+        assert.equal(scripts.length, 0);
+        assert.equal(pages.isOpen(), false);
+    });
+
+    it('code that does not finish: a problem in time, and it is not run again', async () => {
+        const { page, scripts } = jsPage(() => new Promise(() => undefined));
+        const result = await jsRunner(page).run({ code: 'new Promise(() => {})' });
+
+        assert.match(result.problem ?? '', /did not finish/);
+        assert.equal(result.page, 'https://stand.example.test/pay');
+        assert.equal(scripts.length, 1);
+    });
+
+    it('a page that left before the answer: the agent is told that the code may have run', async () => {
+        for (const answer of [
+            async () => undefined,
+            async () => {
+                throw new Error('Promise was collected');
+            },
+        ]) {
+            const { page, scripts } = jsPage(answer);
+            const result = await jsRunner(page).run({ code: 'form.submit()' });
+
+            assert.match(result.problem ?? '', /may have run/);
+            assert.equal(scripts.length, 1);
+        }
+    });
+
+    it('a page behind another screen is left alone; the one on screen gets the code', async () => {
+        const hidden = jsPage(gives(1), { visible: false });
+        const left = jsPage(gives(1), { visible: false });
+        const current = jsPage(gives(2), { url: 'https://a.test/two' });
+        const { pages, run } = jsRunner(left.page, current.page);
+
+        assert.match(
+            (await jsRunner(hidden.page).run({ code: '1' })).problem ?? '',
+            /not on the screen/,
+        );
+        await pages.open();
+        assert.deepEqual(await run({ code: '1' }), { page: 'https://a.test/two', value: 2 });
+        assert.equal(hidden.scripts.length + left.scripts.length, 0);
+    });
+
+    it('no page: the problem', async () => {
+        assert.deepEqual(await jsRunner('screen locked').run({ code: '1' }), {
+            page: null,
+            problem: 'screen locked',
+        });
+    });
+});
+
+/** `webview-lens mcp` as a process without adb anywhere: tools must still answer, with what is missing. */
+const runMcp = (flags: readonly string[], lines: readonly string[]) => {
+    const { status, stdout, stderr } = spawnSync(
+        process.execPath,
+        [
+            path.resolve(import.meta.dirname, '../src/cli.ts'),
+            'mcp',
+            '--platform',
+            'android',
+            ...flags,
+        ],
+        {
+            encoding: 'utf8',
+            timeout: 30_000,
+            env: { HOME: import.meta.dirname, USERPROFILE: import.meta.dirname, PATH: '' },
+            input: [...lines, ''].join('\n'),
+        },
+    );
+    const replies = stdout
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line));
+
+    return { status, replies, stderr };
+};
+const request = (id: number, method: string, params = {}) =>
+    JSON.stringify({ jsonrpc: '2.0', id, method, params: { ...params, _meta: CURRENT } });
+
 describe('webview-lens mcp as a process', () => {
     it('stdout is protocol messages only, and it exits when stdin closes', () => {
-        const request = (id: number, method: string, params = {}) =>
-            JSON.stringify({ jsonrpc: '2.0', id, method, params: { ...params, _meta: CURRENT } });
-        const { status, stdout } = spawnSync(
-            process.execPath,
-            [path.resolve(import.meta.dirname, '../src/cli.ts'), 'mcp', '--platform', 'android'],
-            {
-                encoding: 'utf8',
-                timeout: 30_000,
-                // No adb anywhere: the tool must still answer, with what is missing.
-                env: { HOME: import.meta.dirname, USERPROFILE: import.meta.dirname, PATH: '' },
-                input: [
-                    request(1, 'tools/list'),
-                    'not json',
-                    '',
-                    request(2, 'tools/call', { name: 'list_pages' }),
-                    request(3, 'tools/call', { name: 'read_logs' }),
-                    request(4, 'tools/call', { name: 'read_dom', arguments: { selector: 'p' } }),
-                    request(5, 'tools/call', { name: 'screenshot' }),
-                    request(6, 'tools/call', { name: 'reload' }),
-                    '',
-                ].join('\n'),
-            },
+        const { status, replies } = runMcp(
+            [],
+            [
+                request(1, 'tools/list'),
+                'not json',
+                '',
+                request(2, 'tools/call', { name: 'list_pages' }),
+                request(3, 'tools/call', { name: 'read_logs' }),
+                request(4, 'tools/call', { name: 'read_dom', arguments: { selector: 'p' } }),
+                request(5, 'tools/call', { name: 'screenshot' }),
+                request(6, 'tools/call', { name: 'reload' }),
+            ],
         );
-        const replies = stdout
-            .trim()
-            .split('\n')
-            .map((line) => JSON.parse(line));
 
         assert.equal(status, 0);
         assert.equal(replies.length, 7);
@@ -859,5 +1038,41 @@ describe('webview-lens mcp as a process', () => {
             assert.match(reply.result.structuredContent.problem, /adb not found/);
             assert.equal(reply.result.content.length, 1);
         }
+    });
+
+    it('without --allow-js there is no tool that runs code', () => {
+        const { replies } = runMcp(
+            [],
+            [
+                request(1, 'server/discover'),
+                request(2, 'tools/call', { name: 'run_js', arguments: { code: '1' } }),
+            ],
+        );
+
+        assert.doesNotMatch(replies[0].result.instructions, /run_js/);
+        assert.equal(replies[1].error.code, -32602);
+        assert.match(replies[1].error.message, /Unknown tool: run_js/);
+    });
+
+    it('--allow-js adds run_js, marked as a tool that changes the page, and says so on stderr', () => {
+        const { replies, stderr } = runMcp(
+            ['--allow-js'],
+            [
+                request(1, 'tools/list'),
+                request(2, 'server/discover'),
+                request(3, 'tools/call', { name: 'run_js', arguments: { code: '1' } }),
+                request(4, 'tools/call', { name: 'run_js' }),
+            ],
+        );
+        const tool = replies[0].result.tools.at(-1);
+
+        assert.equal(replies[0].result.tools.length, 7);
+        assert.equal(tool.name, 'run_js');
+        assert.deepEqual(tool.inputSchema.required, ['code']);
+        assert.deepEqual(tool.annotations, { readOnlyHint: false, destructiveHint: true });
+        assert.match(replies[1].result.instructions, /run_js/);
+        assert.match(replies[2].result.structuredContent.problem, /adb not found/);
+        assert.equal(replies[3].result.isError, true);
+        assert.match(stderr, /--allow-js/);
     });
 });

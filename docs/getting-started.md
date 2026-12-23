@@ -170,10 +170,37 @@ fix: `reload`, then `read_logs` or `screenshot`. What was typed on the page is l
 by sending a form may send it again, so do not let an agent reload in the middle of a payment or a sign-in.
 MCP clients that ask before a tool changes something can ask before this one.
 
+### Letting the agent run JavaScript
+
+`run_js` runs the agent's own code on the page. It is off: without `--allow-js` at the start the server does
+not list it and refuses the call. `webview-lens.config.json` cannot turn it on, only the command line can, so
+the `args` of your MCP configuration show whether it is on:
+
+```json
+"args": ["webview-lens", "mcp", "--platform", "android", "--allow-js"]
+```
+
+**What you allow.** The code runs as the signed-in user of the app. It can read cookies that scripts can see,
+`localStorage` and what is typed in fields, send requests in the user's name, press buttons, pay, and call
+the app's native bridge. A text on the page, in a log or in a file may talk the agent into doing that. Turn
+the flag on for a stand and a test account, and leave it out when you do not need it. The tool is marked as
+one that changes the page, so keep your MCP client asking before each call.
+
+The agent passes an expression (promises are awaited) or statements that end with `return`, and gets the
+value as JSON, or the error the code threw. The code runs once. The answer waits 10 seconds at most; code
+that takes longer goes on running on the page, and an endless loop freezes the page until the app opens it
+again. A value longer than 40,000 characters is cut, one over a million is refused. Elements are only named
+(`<input#card>`).
+
+The value goes through the same cut as `read_logs` and `read_dom`: tokens, cookies and address queries become
+`[redacted]`, also in JSON kept inside a string, and so does one word from code that names a secret
+(`localStorage.getItem('token')`). **This stops accidents, not intent:** code can return a secret under
+another name or in pieces, send it elsewhere itself, and what the user typed is not recognised as such.
+
 On iOS a page takes one inspector at a time: once any tool but `doctor` and `list_pages` has used it, Safari
 Web Inspector cannot attach until the agent stops the server. `--serial`, `--app` and `--match` work as in
-the other commands. `read_logs`, `read_dom`, `screenshot` and `reload` are covered by tests only, not yet
-checked on a phone.
+the other commands. `read_logs`, `read_dom`, `screenshot`, `reload` and `run_js` are covered by tests only,
+not yet checked on a phone.
 
 Next: [Recipes](recipes.md) for keyboards, safe areas, signing the WebView in, the native bridge and
 scripting webview-lens from your own code.

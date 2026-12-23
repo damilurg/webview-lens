@@ -2,6 +2,8 @@
 // exceptions, failed requests and the DOM carry tokens, cookies and sign-in links. Pure: a string in, a string
 // out. It errs on the side of cutting too much; an agent needs where and what failed, not the value.
 
+import { parseJson } from '../shared/decode.ts';
+
 export const REDACTED = '[redacted]';
 
 /** A page address without its query, fragment and credentials: sign-in links carry tokens there. */
@@ -153,3 +155,60 @@ const redactBase64 = (word: string): string =>
  */
 export const redactMarkup = (text: string): string =>
     redactSecrets(text).replace(BASE64, redactBase64).replace(LONG_WORDS, redactRandom);
+
+/** Deeper values are not shown: a JSON text can nest without an end, and the walk is recursive. */
+const MAX_DEPTH = 100;
+
+/** Fields that name what the `value` next to them is: a cookie, a form field, a storage entry. */
+const NAMING_FIELDS = ['name', 'key', 'id', 'type'];
+
+const isSecretWord = (value: unknown): boolean => typeof value === 'string' && isSecretLabel(value);
+
+/**
+ * `redactMarkup` for a value as JSON has it. The names in it are read as names, so a secret is found
+ * at any depth, also in JSON kept inside a string, where the quotes of a name are escaped. Under a
+ * secret's name every text and number is cut; whether something is there stays visible.
+ */
+export const redactValue = (value: unknown, isSecret = false, depth = 0): unknown => {
+    const next = depth + 1;
+
+    if (typeof value === 'number') return isSecret ? REDACTED : value;
+    if (typeof value === 'string') {
+        if (value === '') return value;
+        if (isSecret) return REDACTED;
+
+        const start = value.trimStart();
+        const parsed =
+            start.startsWith('{') || start.startsWith('[') ? parseJson(value) : undefined;
+
+        return parsed === undefined
+            ? redactMarkup(value)
+            : JSON.stringify(redactValue(parsed, false, next));
+    }
+    if (typeof value !== 'object' || value === null) return value;
+    if (depth >= MAX_DEPTH) return '(nested deeper, not shown)';
+    if (Array.isArray(value)) {
+        // `Object.entries(localStorage)`: a name, then its value.
+        const isEntry = value.length === 2 && isSecretWord(value[0]);
+
+        return value.map((item, index) =>
+            isEntry && index === 0 ? item : redactValue(item, isSecret || isEntry, next),
+        );
+    }
+
+    const fields = Object.entries(value);
+    const isNamed = fields.some(
+        ([name, item]) => NAMING_FIELDS.includes(name) && isSecretWord(item),
+    );
+
+    return Object.fromEntries(
+        fields.map(([name, item]) => [
+            redactMarkup(name),
+            redactValue(
+                item,
+                isSecret || isSecretLabel(name) || (isNamed && name === 'value'),
+                next,
+            ),
+        ]),
+    );
+};

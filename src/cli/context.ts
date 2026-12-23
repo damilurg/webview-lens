@@ -59,6 +59,8 @@ export const parseCliArgs = (argv: string[] = process.argv.slice(2)) =>
             budget: { type: 'string' },
             out: { type: 'string', default: 'webview-vitals.md' },
             json: { type: 'boolean', default: false },
+            // Not a config key: the person decides this where they start the server.
+            'allow-js': { type: 'boolean', default: false },
             overlay: { type: 'boolean', default: false },
             frames: { type: 'boolean', default: false },
             verbose: { type: 'boolean', default: false },
@@ -150,6 +152,7 @@ const checkFlags = (values: CliValues, command: string): void => {
     if (values.json && !JSON_COMMANDS.includes(command)) {
         throw new Error(`--json works with: ${JSON_COMMANDS.join(', ')}`);
     }
+    if (values['allow-js'] && command !== 'mcp') throw new Error('--allow-js works with: mcp');
     if (!Number.isInteger(runs) || runs < 1) {
         throw new Error(`Invalid --runs "${values.runs}". Expected an integer >= 1`);
     }

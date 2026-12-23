@@ -672,6 +672,15 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
         negative: [no('a'.repeat(19)), no('a short text of many words'), no('')],
         edge: [no(`${'a'.repeat(10)}.${'a'.repeat(10)}`), yes('_'.repeat(20), { count: 1 })],
     },
+    [String.raw`node/run-js.ts /[\w-]+/g`]: {
+        purpose: 'the words of code, to find the name of a secret among them (run_js)',
+        positive: [
+            yes('localStorage.getItem("accessToken")', { count: 3 }),
+            yes('[data-otp]', { count: 1 }),
+        ],
+        negative: [no(''), no('() => {}')],
+        edge: [yes('a-b', { count: 1 }), yes('$token', { count: 1 }), no('ключ')],
+    },
 };
 
 const collectFiles = (dir: string): string[] =>
