@@ -13,6 +13,7 @@ import {
 } from '../../node/vitals-lab.ts';
 import { METRIC_NAMES } from '../../shared/thresholds.ts';
 import type { CliContext } from '../context.ts';
+import { vitalsJson } from '../json.ts';
 import { ensureIosProxy, logAdbPath } from '../runtime.ts';
 import { terminal } from '../output.ts';
 import { isHttpUrl } from '../../shared/utils.ts';
@@ -39,12 +40,12 @@ export const vitals = async (ctx: CliContext): Promise<void> => {
     const driver = await ctx.selectDriver();
     const devtoolsPort = ctx.portFor(driver.platform);
 
-    if (driver.platform === 'android') logAdbPath();
-    if (driver.platform === 'ios') await ensureIosProxy();
+    if (driver.platform === 'android') logAdbPath(ctx.progress);
+    if (driver.platform === 'ios') await ensureIosProxy(ctx.progress);
 
     const result = await measureVitals({
         driver,
-        log: terminal.line,
+        log: ctx.progress,
         ...(devtoolsPort ? { devtoolsPort } : {}),
         paths,
         runs: Number(values.runs),
@@ -59,6 +60,14 @@ export const vitals = async (ctx: CliContext): Promise<void> => {
             (!cfg.match || page.url.includes(cfg.match)),
     });
 
+    fs.mkdirSync(path.dirname(path.resolve(values.out)), { recursive: true });
+    fs.writeFileSync(values.out, toMarkdown(result));
+
+    const violations = budgets ? checkBudgets(result, budgets) : [];
+
+    if (violations.length > 0) process.exitCode = 1;
+    if (values.json) return terminal.json(vitalsJson(result, violations));
+
     terminal.table(
         Object.fromEntries(
             result.rows.map((row) => [
@@ -67,15 +76,9 @@ export const vitals = async (ctx: CliContext): Promise<void> => {
             ]),
         ),
     );
-
-    fs.mkdirSync(path.dirname(path.resolve(values.out)), { recursive: true });
-    fs.writeFileSync(values.out, toMarkdown(result));
     terminal.line(`Report: ${path.resolve(values.out)}`);
 
     if (!budgets) return;
-
-    const violations = checkBudgets(result, budgets);
-
     if (violations.length === 0) {
         terminal.line('✓ All performance budgets passed');
 
@@ -88,5 +91,4 @@ export const vitals = async (ctx: CliContext): Promise<void> => {
             `  ✗ ${v.path} ${v.metric}: ${formatMetric(v.metric, v.actual)} > ${formatMetric(v.metric, v.limit)}`,
         );
     }
-    process.exitCode = 1;
 };

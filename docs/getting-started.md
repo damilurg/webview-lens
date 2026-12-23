@@ -119,6 +119,9 @@ Flags override it. Every key is optional and validated on start.
 ## 7. When something does not work
 
 1. `npx webview-lens doctor` (add `--platform ios` for iOS): the first ✗ line is the problem.
+   For scripts and coding agents: `doctor --json` and `vitals --json` print one JSON document on stdout
+   (progress goes to stderr); `ok` says whether every check or budget passed. `doctor` exits with 0 even
+   when a check fails, so read `ok`. Page addresses come without the query string.
 2. Add `--verbose` to any command: every adb call, port forward, socket and proxy decision on stderr.
    `--log-file run.jsonl` keeps it as a file for a bug report.
 3. iOS proxy: the [symptom → cause → fix table](ios.md#when-it-does-not-work).

@@ -75,19 +75,21 @@ export const runTelemetryLoop = async <T extends { url: string; title?: string }
     }
 };
 
-export const logAdbPath = (): void => {
+export const logAdbPath = (log: (line: string) => void = terminal.line): void => {
     try {
         // Driver selection may have resolved adb already, so print the path rather than rely on
         // resolveAdb's first-time callback.
-        terminal.line(`adb: ${resolveAdb()}`);
+        log(`adb: ${resolveAdb()}`);
     } catch {
         // waitForPage prints where it looked.
     }
 };
 
 /** iOS: every command that talks to the page needs ios_webkit_debug_proxy; start it if it is down. */
-export const ensureIosProxy = async (): Promise<void> => {
-    const iwdpProc = await ensureIwdp({ log: terminal.line });
+export const ensureIosProxy = async (
+    log: (line: string) => void = terminal.line,
+): Promise<void> => {
+    const iwdpProc = await ensureIwdp({ log });
 
     if (iwdpProc) registerCleanup(iwdpProc.stop);
 };

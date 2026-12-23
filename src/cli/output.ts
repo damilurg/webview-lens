@@ -7,6 +7,8 @@ export interface Output {
     line(text?: string): void;
     /** A line on stderr: errors and warnings. */
     error(text: string): void;
+    /** One JSON document on stdout (--json). */
+    json(value: object): void;
     /** A table on stdout (vitals results). */
     table(rows: Record<string, Record<string, string>>): void;
 }
@@ -17,6 +19,9 @@ export const terminal: Output = {
     },
     error: (text) => {
         process.stderr.write(`${text}\n`);
+    },
+    json: (value) => {
+        process.stdout.write(`${JSON.stringify(value, null, 2)}\n`);
     },
     table: (rows) => {
         console.table(rows);

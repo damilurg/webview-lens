@@ -6,6 +6,7 @@ import { startIosMitmProxy } from '../../node/drivers/ios/mitm-proxy.ts';
 import { detectLanAddresses } from '../../node/drivers/ios/network.ts';
 import { renderQrTerminal } from '../../node/qr.ts';
 import type { CliContext } from '../context.ts';
+import { doctorJson } from '../json.ts';
 import { forever, registerCleanup } from '../runtime.ts';
 import { requestLog, terminal } from '../output.ts';
 
@@ -13,6 +14,8 @@ export const doctor = async (ctx: CliContext): Promise<void> => {
     const driver = await ctx.selectDriver();
     const port = ctx.portFor(driver.platform);
     const report = await driver.doctor({ ...(port ? { port } : {}), ...ctx.targetOptions });
+
+    if (ctx.values.json) return terminal.json(doctorJson(report));
 
     for (const check of report.checks) {
         terminal.line(`${check.ok ? '✓' : '✗'} ${check.message}`);

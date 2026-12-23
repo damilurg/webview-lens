@@ -18,6 +18,7 @@ Use it when someone asks how to:
 - `npx webview-lens dev http://localhost:3000`: serves the stand's HTTPS origin from the local server inside the app (Android: CDP Fetch interception; iOS: selective HTTPS MITM proxy, `webview-lens cert` installs its CA). `--logs` streams console output, `--forwarded` sends X-Forwarded-* for SSR servers.
 - `npx webview-lens vitals [paths] --runs 5 --budget lcp=2500,cls=0.1`: lab Web Vitals on the phone, Markdown report, exit code 1 on budget violations; `--throttle`, `--cpu` on Android.
 - Any command with `--verbose` (or `WEBVIEW_LENS_DEBUG=1`) logs what webview-lens itself does; `--log-file run.jsonl` keeps it as JSON Lines.
+- `doctor --json` and `vitals --json`: one JSON document on stdout (`schemaVersion`, `command`, `ok`, …), progress on stderr. Read `ok`: `doctor` exits 0 when a check fails, `vitals` exits 1 on a budget violation.
 - `npx webview-lens doctor`: what blocks the connection (adb, USB debugging, screen lock, usbmuxd, ios_webkit_debug_proxy).
 - `npx webview-lens keyboard [--overlay] [--frames]`: live keyboard / viewport numbers of the WebView page (keyboard height, page covered, focused field hidden or behind a fixed bar, --wl-* values); --overlay draws them on the phone.
 - `npx webview-lens init`: creates `webview-lens.config.json`, detects next, nuxt, sveltekit, angular, vite, webpack.

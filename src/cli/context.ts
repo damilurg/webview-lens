@@ -20,6 +20,7 @@ import {
 import type { SsePolicy } from '../node/override.ts';
 import { isPresetSelection, PRESET_SELECTIONS } from '../node/presets.ts';
 import { isNetworkThrottlePreset, NETWORK_THROTTLE_PRESETS } from '../node/vitals-lab.ts';
+import { JSON_COMMANDS } from './json.ts';
 import { terminal } from './output.ts';
 
 export const parseCliArgs = (argv: string[] = process.argv.slice(2)) =>
@@ -57,6 +58,7 @@ export const parseCliArgs = (argv: string[] = process.argv.slice(2)) =>
             cpu: { type: 'string' },
             budget: { type: 'string' },
             out: { type: 'string', default: 'webview-vitals.md' },
+            json: { type: 'boolean', default: false },
             overlay: { type: 'boolean', default: false },
             frames: { type: 'boolean', default: false },
             verbose: { type: 'boolean', default: false },
@@ -80,6 +82,8 @@ export interface CliContext {
     proxyPort: number;
     serial: string | undefined;
     logsEnabled: boolean;
+    /** Progress lines: stdout, or stderr with --json, where stdout holds only the JSON. */
+    progress: (line: string) => void;
     /** Device filters, and where waiting hints go (the terminal). */
     targetOptions: { serial?: string; app?: string; log: (line: string) => void };
     remoteOrigin: string | undefined;
@@ -139,10 +143,13 @@ const choiceFlags = (values: CliValues) => ({
     ),
 });
 
-const checkFlags = (values: CliValues): void => {
+const checkFlags = (values: CliValues, command: string): void => {
     const runs = Number(values.runs);
     const interact = Number(values.interact);
 
+    if (values.json && !JSON_COMMANDS.includes(command)) {
+        throw new Error(`--json works with: ${JSON_COMMANDS.join(', ')}`);
+    }
     if (!Number.isInteger(runs) || runs < 1) {
         throw new Error(`Invalid --runs "${values.runs}". Expected an integer >= 1`);
     }
@@ -204,7 +211,7 @@ export const buildCliContext = (
 ): CliContext => {
     const loadedConfig = loadProjectConfig(values.config ? { configPath: values.config } : {});
 
-    checkFlags(values);
+    checkFlags(values, command);
 
     // The merged result goes through the same validation as the config file (ports, cpu, …).
     const cfg = validateProjectConfig(
@@ -214,6 +221,7 @@ export const buildCliContext = (
     const port = String(explicitPort ?? '9223');
     const serial = cfg.serial ?? env.ANDROID_SERIAL;
     const remoteOrigin = originOf(cfg.remote);
+    const progress = values.json ? terminal.error : terminal.line;
 
     return {
         command,
@@ -226,10 +234,11 @@ export const buildCliContext = (
         proxyPort: Number(cfg.proxyPort ?? 8888),
         serial,
         logsEnabled: Boolean(cfg.logs),
+        progress,
         targetOptions: {
             ...(serial ? { serial } : {}),
             ...(cfg.app ? { app: cfg.app } : {}),
-            log: terminal.line,
+            log: progress,
         },
         remoteOrigin,
         isTarget: (page) => {

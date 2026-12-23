@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { buildCliContext, parseCliArgs } from '../src/cli/context.ts';
+import { doctorJson, vitalsJson, withoutSecrets } from '../src/cli/json.ts';
+import { terminal } from '../src/cli/output.ts';
+import { networkChecks } from '../src/node/drivers/ios/network.ts';
+import type { LabResult } from '../src/node/vitals-lab.ts';
+
+const contextOf = (argv: string[]) => {
+    const { values, positionals } = parseCliArgs(argv);
+    const [command = '', ...args] = positionals;
+
+    return buildCliContext(command, args, values, {});
+};
+
+const LAB: LabResult = {
+    origin: 'https://stand.example.test',
+    device: 'Test phone',
+    options: { runs: 1, cold: false, interact: 0 },
+    rows: [
+        {
+            path: '/',
+            LCP: 3000,
+            FCP: 100,
+            CLS: null,
+            INP: null,
+            TTFB: 40,
+            lcpElement: null,
+            shifts: [],
+        },
+    ],
+};
+
+describe('--json', () => {
+    it('page addresses lose the query, the fragment and credentials', () => {
+        assert.equal(
+            withoutSecrets('https://user:pw@stand.example.test/a?token=s3cret#id_token=x'),
+            'https://stand.example.test/a',
+        );
+        assert.equal(withoutSecrets('about:blank'), 'about:blank');
+        assert.equal(withoutSecrets('/relative?token=s3cret'), '/relative');
+    });
+
+    it('doctor: ok only when there are checks and all of them pass', () => {
+        const pass = { ok: true, message: 'adb' };
+        const fail = { ok: false, message: 'screen locked' };
+        const okOf = (checks: { ok: boolean; message: string }[]) =>
+            doctorJson({ platform: 'android', checks, targets: [] }).ok;
+
+        assert.equal(okOf([pass]), true);
+        assert.equal(okOf([pass, fail]), false);
+        assert.equal(okOf([]), false);
+    });
+
+    it('doctor: targets carry no title, inspector address or secrets', () => {
+        const report = doctorJson({
+            platform: 'android',
+            checks: [],
+            targets: [
+                {
+                    id: '1',
+                    platform: 'android',
+                    type: 'page',
+                    url: 'https://stand.example.test/?token=s3cret',
+                    title: 'Hello Ann',
+                    debuggerUrl: 'ws://localhost:9223/devtools/page/1',
+                },
+            ],
+        });
+
+        assert.deepEqual(report.targets, [
+            { id: '1', type: 'page', url: 'https://stand.example.test/' },
+        ]);
+    });
+
+    it('doctor: a check that quotes a page address does not leak its query', () => {
+        const url = 'http://192.168.0.5:3000/?token=s3cret';
+        const report = doctorJson({
+            platform: 'ios',
+            checks: networkChecks(['192.168.0.9'], [{ url }]),
+            targets: [{ id: '1', platform: 'ios', type: 'page', url, title: '', debuggerUrl: '' }],
+        });
+
+        assert.equal(report.ok, false);
+        assert.match(JSON.stringify(report), /192\.168\.0\.5:3000/);
+        assert.doesNotMatch(JSON.stringify(report), /s3cret/);
+    });
+
+    it('vitals: violations make it not ok, an unsupported metric stays null', () => {
+        const violation = { path: '/', metric: 'LCP' as const, actual: 3000, limit: 2500 };
+        const report = vitalsJson(LAB, [violation]);
+
+        assert.equal(report.ok, false);
+        assert.deepEqual(report.violations, [violation]);
+        assert.equal(report.rows[0]?.CLS, null);
+        assert.equal(vitalsJson(LAB, []).ok, true);
+    });
+
+    it('progress goes to stderr with --json, to stdout without', () => {
+        assert.equal(contextOf(['vitals', '--json']).progress, terminal.error);
+        assert.equal(contextOf(['vitals', '--json']).targetOptions.log, terminal.error);
+        assert.equal(contextOf(['vitals']).progress, terminal.line);
+    });
+
+    it('other commands refuse --json', () => {
+        assert.throws(() => contextOf(['dev', '--json']), /--json works with: doctor, vitals/);
+    });
+});
