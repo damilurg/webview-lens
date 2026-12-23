@@ -93,23 +93,44 @@ export const resolveAdb = (onFound?: (adbPath: string) => void): string => {
 /** Runs adb and returns stdout. */
 export type AdbRunner = (args: string[]) => string;
 
-export const runAdb: AdbRunner = (args) => {
-    const started = Date.now();
+/** Long enough for the first call of the day, which starts the adb server. */
+const ADB_TIMEOUT_MS = 15_000;
 
-    try {
-        const output = execFileSync(resolveAdb(), args, {
-            encoding: 'utf8',
-            stdio: ['ignore', 'pipe', 'pipe'],
-        });
+export interface AdbProcessOptions {
+    resolve?: () => string;
+    timeoutMs?: number;
+}
 
-        log.debug(`adb ${args.join(' ')}`, { ms: Date.now() - started, bytes: output.length });
+/** An AdbRunner over the real executable. A call that hangs (a stuck server or phone) is killed. */
+export const createAdbProcess =
+    ({ resolve = resolveAdb, timeoutMs = ADB_TIMEOUT_MS }: AdbProcessOptions = {}): AdbRunner =>
+    (args) => {
+        const started = Date.now();
 
-        return output;
-    } catch (error) {
-        log.debug(`adb ${args.join(' ')} failed`, { ms: Date.now() - started });
-        throw error;
-    }
-};
+        try {
+            const output = execFileSync(resolve(), args, {
+                encoding: 'utf8',
+                stdio: ['ignore', 'pipe', 'pipe'],
+                timeout: timeoutMs,
+                killSignal: 'SIGKILL',
+            });
+
+            log.debug(`adb ${args.join(' ')}`, { ms: Date.now() - started, bytes: output.length });
+
+            return output;
+        } catch (error) {
+            log.debug(`adb ${args.join(' ')} failed`, { ms: Date.now() - started });
+            if (error instanceof Error && 'code' in error && error.code === 'ETIMEDOUT') {
+                throw new Error(
+                    `adb did not answer in ${timeoutMs / 1000} s. Reconnect the phone and run \`adb kill-server\``,
+                    { cause: error },
+                );
+            }
+            throw error;
+        }
+    };
+
+export const runAdb: AdbRunner = createAdbProcess();
 
 /** Wraps an AdbRunner to target a specific device via `-s <serial>` (except global `adb devices`). */
 export const createAdbRunner = (serial?: string, baseRun: AdbRunner = runAdb): AdbRunner => {

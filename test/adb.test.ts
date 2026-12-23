@@ -5,6 +5,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import {
+    createAdbProcess,
     createAdbRunner,
     describeDevices,
     findAdb,
@@ -24,6 +25,33 @@ import { fromGitBashPath } from '../src/node/paths.ts';
 
 const DEBUG_APP = 'com.example.app.debug';
 const RELEASE_APP = 'com.example.app';
+
+describe('createAdbProcess', () => {
+    // Node stands in for adb: a real child process, so the timeout and the kill are real too.
+    const resolve = () => process.execPath;
+
+    it('returns stdout', () => {
+        assert.equal(createAdbProcess({ resolve })(['-e', 'process.stdout.write("ok")']), 'ok');
+    });
+
+    it('a hanging adb is killed with a message that says what to do', () => {
+        const started = Date.now();
+        const run = createAdbProcess({ resolve, timeoutMs: 300 });
+
+        assert.throws(
+            () => run(['-e', 'setTimeout(() => {}, 30000)']),
+            /adb did not answer in 0\.3 s.*adb kill-server/,
+        );
+        assert.ok(Date.now() - started < 10_000);
+    });
+
+    it('other failures keep their own error', () => {
+        assert.throws(
+            () => createAdbProcess({ resolve })(['-e', 'process.exit(3)']),
+            (error: unknown) => error instanceof Error && 'status' in error && error.status === 3,
+        );
+    });
+});
 
 describe('describeDevices', () => {
     it('phone connected and allowed debugging: no hint', () => {

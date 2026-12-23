@@ -9,6 +9,10 @@ All notable changes to `webview-lens` are documented in this file.
 - `doctor --json` and `vitals --json`: the result as one JSON document on stdout for scripts, CI and coding agents (`schemaVersion: 1`), with progress on stderr. Page addresses in `doctor --json` have no query, fragment or credentials.
 - `AGENTS.md`: the rules coding agents follow in this repository.
 
+### Fixed
+
+- A stuck adb server or phone no longer hangs webview-lens forever: an adb call that gives no answer in 15 s is stopped, with a message that says what to do. Covered by tests only, not checked on a phone.
+
 ## [0.4.2] - 2026-12-03
 
 ### Changed
