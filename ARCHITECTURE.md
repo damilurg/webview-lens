@@ -20,6 +20,7 @@ src/
     vitals-lab.ts        lab Web Vitals; telemetry.ts page logs; logger.ts the library's own log
     mcp.ts redact.ts     MCP protocol for coding agents; secrets cut from what reaches them
     dom-snapshot.ts      read_dom: the page side lists nodes, this side cuts secrets and prints
+    screenshot.ts        screenshot: the picture by platform; covers what the user typed meanwhile
     drivers/             DeviceDriver strategy: android.ts, ios/ (usbmux, iwdp, webkit-targets,
                          wip-cdp-bridge, devtools-bridge, mitm-proxy, certs), registry.ts
   rum/                   index.ts browser RUM client, context.ts its pure part, server.ts +

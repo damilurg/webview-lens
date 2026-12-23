@@ -7,11 +7,14 @@ import {
     createDomReader,
     createLogReader,
     createPageHolder,
+    createReloader,
+    createScreenshotter,
     type LogSource,
     type PageSource,
     pagesOf,
 } from '../src/cli/commands/mcp.ts';
-import { createMcpHandler, MCP_VERSION } from '../src/node/mcp.ts';
+import { createMcpHandler, MCP_VERSION, type McpImage } from '../src/node/mcp.ts';
+import { UNCOVER_SCRIPT } from '../src/node/screenshot.ts';
 import { isRecord } from '../src/shared/utils.ts';
 
 const CURRENT = {
@@ -37,6 +40,16 @@ const server = () =>
                 description: 'Repeats',
                 input: { word: { type: 'string', description: 'What to repeat' } },
                 run: async (args) => ({ args }),
+            },
+            {
+                name: 'draw',
+                description: 'Draws',
+                changesPage: true,
+                run: async (_args, attach) => {
+                    attach({ mimeType: 'image/png', data: 'iVBORw==' });
+
+                    return { value: 1 };
+                },
             },
             {
                 name: 'bad',
@@ -90,7 +103,7 @@ describe('MCP 2026-07-28 (no handshake)', () => {
         assert.ok(Array.isArray(result.tools));
         assert.deepEqual(
             result.tools.map((tool: { name: string }) => tool.name),
-            ['good', 'echo', 'bad'],
+            ['good', 'echo', 'draw', 'bad'],
         );
     });
 
@@ -173,11 +186,52 @@ describe('MCP tools and malformed input', () => {
         assert.deepEqual(await call({}), { args: {} });
     });
 
+    it('an image goes next to the text, not into the structured result', async () => {
+        const result = await ask(server(), 'tools/call', { name: 'draw' });
+
+        assert.deepEqual(result.structuredContent, { value: 1 });
+        assert.deepEqual(result.content, [
+            { type: 'text', text: '{\n  "value": 1\n}' },
+            { type: 'image', mimeType: 'image/png', data: 'iVBORw==' },
+        ]);
+    });
+
+    it('a tool that changes the page says so: clients ask the person before such a tool', async () => {
+        const { tools } = await ask(server(), 'tools/list');
+
+        assert.ok(Array.isArray(tools));
+        assert.deepEqual(tools[0].annotations, { readOnlyHint: true });
+        assert.deepEqual(tools[2].annotations, { readOnlyHint: false, destructiveHint: true });
+    });
+
     it('a tool that throws is a result the agent can read, not a protocol error', async () => {
         const result = await ask(server(), 'tools/call', { name: 'bad' });
 
         assert.equal(result.isError, true);
         assert.match(JSON.stringify(result.content), /phone is gone/);
+    });
+
+    it('an error that names the page loses its address query', async () => {
+        const handle = createMcpHandler({
+            name: 'test',
+            version: '1',
+            instructions: '',
+            tools: [
+                {
+                    name: 'connect',
+                    description: 'As the iOS driver fails',
+                    run: async () => {
+                        throw new Error(
+                            'iOS page https://a.test/pay?session=SYNTH1#code=SYNTH1 did not answer in 5 s',
+                        );
+                    },
+                },
+            ],
+        });
+        const { content } = await ask(handle, 'tools/call', { name: 'connect' });
+
+        assert.match(JSON.stringify(content), /iOS page https:.*did not answer/);
+        assert.doesNotMatch(JSON.stringify(content), /SYNTH/);
     });
 
     it('an unknown tool, an unknown method, a broken message', async () => {
@@ -334,6 +388,8 @@ const domPage = (answers: readonly unknown[], url = 'https://a.test/') => {
     const scripts: string[] = [];
     const page: PageSource = {
         ...source,
+        reload: async () => undefined,
+        capture: async () => ({ mimeType: 'image/png', data: '' }),
         evaluate: async (script) => {
             scripts.push(script);
 
@@ -456,6 +512,309 @@ describe('read_dom', () => {
     });
 });
 
+const cover = (extra: Record<string, unknown> = {}) =>
+    JSON.stringify({
+        url: 'https://stand.example.test/pay?session=SYNTH1#code=SYNTH1',
+        visible: true,
+        width: 390,
+        height: 700,
+        fields: 0,
+        frames: 0,
+        ...extra,
+    });
+
+/** A page that covers itself, gives a picture and says whether the cover held. */
+const screenPage = ({
+    covered = cover(),
+    held = true,
+    capture = async () => ({ mimeType: 'image/jpeg', data: 'AAAA' }),
+}: {
+    covered?: string | 'never';
+    held?: boolean;
+    capture?: PageSource['capture'];
+} = {}) => {
+    const { source } = fakePage('https://a.test/');
+    const steps: string[] = [];
+    let isClosed = false;
+    const page: PageSource = {
+        ...source,
+        close: () => {
+            isClosed = true;
+            source.close();
+        },
+        reload: async () => undefined,
+        capture: (area) => {
+            steps.push(`capture ${area.width}x${area.height}`);
+
+            return capture(area);
+        },
+        evaluate: async (script) => {
+            if (script === UNCOVER_SCRIPT) {
+                steps.push('uncover');
+
+                return held;
+            }
+            steps.push('cover');
+
+            return covered === 'never' ? new Promise(() => undefined) : covered;
+        },
+    };
+
+    return { page, steps, isClosed: () => isClosed };
+};
+
+const shoot = async (...opened: (PageSource | string)[]) => {
+    const images: McpImage[] = [];
+    const pages = createPageHolder(async () => opened.shift() ?? 'no page');
+    const take = createScreenshotter({ pages, timeoutMs: 20, maxImage: 100 });
+
+    return { result: await take({}, (image) => images.push(image)), images, pages };
+};
+
+describe('screenshot', () => {
+    it('covers what the user typed, takes the picture, uncovers; the address has no query', async () => {
+        const { page, steps } = screenPage({ covered: cover({ fields: 2, frames: 1 }) });
+        const { result, images } = await shoot(page);
+
+        assert.deepEqual(steps, ['cover', 'capture 390x700', 'uncover']);
+        assert.deepEqual(images, [{ mimeType: 'image/jpeg', data: 'AAAA' }]);
+        assert.deepEqual(result, {
+            page: 'https://stand.example.test/pay',
+            viewport: { width: 390, height: 700 },
+            coveredFields: 2,
+            hiddenFrames: 1,
+        });
+    });
+
+    it('no picture leaves when the page changed under the cover', async () => {
+        const { result, images } = await shoot(screenPage({ held: false }).page);
+
+        assert.deepEqual(images, []);
+        assert.equal(result.page, null);
+        assert.match(result.problem ?? '', /changed/);
+    });
+
+    it('a failed picture still takes the cover off, and the agent sees why', async () => {
+        const { page, steps } = screenPage({
+            capture: async () => {
+                throw new Error('Unable to capture screenshot');
+            },
+        });
+
+        await assert.rejects(shoot(page), /Unable to capture/);
+        assert.equal(steps.at(-1), 'uncover');
+    });
+
+    it('a page that never draws: a problem in time, uncovered, and the connection let go', async () => {
+        const { page, steps, isClosed } = screenPage({
+            capture: () => new Promise(() => undefined),
+        });
+        const { result, images, pages } = await shoot(page);
+
+        assert.match(result.problem ?? '', /did not draw/);
+        assert.deepEqual(images, []);
+        assert.equal(steps.at(-1), 'uncover');
+        assert.equal(isClosed(), true);
+        assert.equal(pages.isOpen(), false);
+    });
+
+    it('a page behind another screen is not pictured', async () => {
+        const hidden = screenPage({ covered: cover({ visible: false }) });
+        const { result, images } = await shoot(hidden.page);
+
+        assert.match(result.problem ?? '', /not on the screen/);
+        assert.deepEqual(images, []);
+        assert.deepEqual(hidden.steps, ['cover']);
+    });
+
+    it('no page, a silent page: the problem', async () => {
+        assert.equal((await shoot('screen locked')).result.problem, 'screen locked');
+        assert.match(
+            (await shoot(screenPage({ covered: 'never' }).page)).result.problem ?? '',
+            /did not answer/,
+        );
+    });
+
+    it('a picture too large for an agent is not sent', async () => {
+        const { page } = screenPage({
+            capture: async () => ({ mimeType: 'image/png', data: 'A'.repeat(101) }),
+        });
+        const { result, images } = await shoot(page);
+
+        assert.match(result.problem ?? '', /too large/);
+        assert.deepEqual(images, []);
+    });
+
+    it('one open connection may be to a page the app left: the one on screen is pictured', async () => {
+        const left = screenPage({ covered: cover({ visible: false }) });
+        const current = screenPage({ covered: cover({ url: 'https://a.test/two' }) });
+        const opened = [left.page, current.page];
+        const pages = createPageHolder(async () => opened.shift() ?? 'no page');
+
+        await pages.open();
+
+        const result = await createScreenshotter({ pages })({}, () => undefined);
+
+        assert.equal(result.page, 'https://a.test/two');
+        assert.equal(left.isClosed(), true);
+    });
+});
+
+/** A page whose document is replaced `after` polls of its state once it is told to reload. */
+const reloadable = ({
+    url = 'https://a.test/?t=SYNTH',
+    startedAt = 1,
+    after = 2,
+    visible = true,
+    onReload,
+}: {
+    url?: string;
+    startedAt?: number;
+    after?: number;
+    visible?: boolean;
+    onReload?: () => Promise<void>;
+} = {}) => {
+    const { source, close } = fakePage(url);
+    let reloads = 0;
+    let polls = 0;
+    const page: PageSource = {
+        ...source,
+        capture: async () => ({ mimeType: 'image/png', data: '' }),
+        reload: async () => {
+            reloads += 1;
+            await onReload?.();
+        },
+        evaluate: async () => {
+            if (reloads > 0) polls += 1;
+
+            const isNew = polls >= after;
+
+            return JSON.stringify({
+                url,
+                visible,
+                startedAt: isNew ? startedAt + 100 : startedAt,
+                // The new document first answers while it is still loading.
+                ready: !isNew || polls > after,
+            });
+        },
+    };
+
+    return { page, close, reloads: () => reloads };
+};
+
+const reloader = (...opened: (PageSource | string)[]) => {
+    const pages = createPageHolder(async () => opened.shift() ?? 'no page');
+    const reload = createReloader({
+        pages,
+        timeoutMs: 200,
+        answerMs: 20,
+        pollMs: 1,
+        now: () => 0,
+    });
+
+    return { pages, reload };
+};
+
+const RELOADED_AT = '1970-01-01T00:00:00.000Z';
+
+describe('reload', () => {
+    it('answers once the new document has loaded, on the same connection', async () => {
+        const { page, reloads } = reloadable();
+        const { pages, reload } = reloader(page);
+
+        assert.deepEqual(await reload(), { page: 'https://a.test/', reloadedAt: RELOADED_AT });
+        assert.equal(reloads(), 1);
+        assert.equal(await pages.open(), page);
+    });
+
+    it('a connection the reload cut is made again, like read_logs after an app restart', async () => {
+        const first = reloadable({
+            onReload: async () => {
+                first.close();
+                throw new Error('DevTools connection closed');
+            },
+        });
+        const second = reloadable({ url: 'https://a.test/two', startedAt: 500 });
+        // Right after the reload the page list may still be empty.
+        const { pages, reload } = reloader(first.page, 'no page yet', second.page);
+
+        assert.equal((await reload()).page, 'https://a.test/two');
+        assert.equal(second.reloads(), 0);
+        assert.equal(await pages.open(), second.page);
+    });
+
+    it('a page that stays as it was: a problem, once, without a second reload', async () => {
+        const { page, reloads } = reloadable({ after: Infinity });
+        const result = await reloader(page).reload();
+
+        assert.equal(result.page, null);
+        assert.match(result.problem ?? '', /did not reload/);
+        assert.equal(reloads(), 1);
+    });
+
+    it('a page that is still loading when the time is up is named, and marked', async () => {
+        const { page } = reloadable();
+        const loading: PageSource = {
+            ...page,
+            evaluate: async (script) =>
+                String(await page.evaluate(script)).replace('"ready":true', '"ready":false'),
+        };
+
+        assert.deepEqual(await reloader(loading).reload(), {
+            page: 'https://a.test/',
+            reloadedAt: RELOADED_AT,
+            loading: true,
+        });
+    });
+
+    it('a page that went silent is let go, so that the next call connects again', async () => {
+        const { page, reloads } = reloadable();
+        const silent: PageSource = {
+            ...page,
+            evaluate: (script) =>
+                reloads() > 0 ? new Promise(() => undefined) : page.evaluate(script),
+        };
+        const { pages, reload } = reloader(silent);
+
+        assert.match((await reload()).problem ?? '', /did not reload/);
+        assert.equal(pages.isOpen(), false);
+    });
+
+    it('a refused reload is an error at once, not a wait', async () => {
+        const { page } = reloadable({
+            onReload: async () => {
+                throw new Error("'Page' domain was not found");
+            },
+        });
+
+        await assert.rejects(reloader(page).reload(), /'Page' domain was not found/);
+    });
+
+    it('a page behind another screen is not reloaded', async () => {
+        const { page, reloads } = reloadable({ visible: false });
+
+        assert.match((await reloader(page).reload()).problem ?? '', /not on the screen/);
+        assert.equal(reloads(), 0);
+    });
+
+    it('no page: the problem', async () => {
+        assert.deepEqual(await reloader('screen locked').reload(), {
+            page: null,
+            problem: 'screen locked',
+        });
+    });
+
+    it('read_logs goes on over the same connection', async () => {
+        const { page } = reloadable();
+        const { pages, reload } = reloader(page);
+        const readLogs = createLogReader({ open: pages.open, settleMs: 0 });
+
+        await readLogs();
+        await reload();
+        assert.deepEqual((await readLogs()).entries, []);
+    });
+});
+
 describe('webview-lens mcp as a process', () => {
     it('stdout is protocol messages only, and it exits when stdin closes', () => {
         const request = (id: number, method: string, params = {}) =>
@@ -475,6 +834,8 @@ describe('webview-lens mcp as a process', () => {
                     request(2, 'tools/call', { name: 'list_pages' }),
                     request(3, 'tools/call', { name: 'read_logs' }),
                     request(4, 'tools/call', { name: 'read_dom', arguments: { selector: 'p' } }),
+                    request(5, 'tools/call', { name: 'screenshot' }),
+                    request(6, 'tools/call', { name: 'reload' }),
                     '',
                 ].join('\n'),
             },
@@ -485,15 +846,18 @@ describe('webview-lens mcp as a process', () => {
             .map((line) => JSON.parse(line));
 
         assert.equal(status, 0);
-        assert.equal(replies.length, 5);
+        assert.equal(replies.length, 7);
         assert.deepEqual(
             replies[0].result.tools.map((tool: { name: string }) => tool.name),
-            ['doctor', 'list_pages', 'read_logs', 'read_dom'],
+            ['doctor', 'list_pages', 'read_logs', 'read_dom', 'screenshot', 'reload'],
         );
         assert.equal(replies[1].error.code, -32700);
         assert.match(replies[2].result.structuredContent.problem, /adb not found/);
         assert.match(replies[3].result.structuredContent.problem, /adb not found/);
         assert.deepEqual(replies[3].result.structuredContent.entries, []);
-        assert.match(replies[4].result.structuredContent.problem, /adb not found/);
+        for (const reply of replies.slice(4)) {
+            assert.match(reply.result.structuredContent.problem, /adb not found/);
+            assert.equal(reply.result.content.length, 1);
+        }
     });
 });

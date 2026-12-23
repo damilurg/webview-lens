@@ -26,6 +26,7 @@ import { connectWebKitInspector } from './webkit-targets.ts';
 import { detectLanAddresses, networkChecks } from './network.ts';
 import { createWipCdpBridge } from './wip-cdp-bridge.ts';
 import { createLogger } from '../../logger.ts';
+import { captureWipScreen } from '../../screenshot.ts';
 
 // Silent unless logging is configured (--verbose); callers pass their own callbacks to show it.
 const iosLog = createLogger('ios');
@@ -71,6 +72,7 @@ export const createIosInspectorSession = (rawWip: Cdp): InspectorSession =>
             await enableIfSupported(rawWip, 'Runtime.enable');
             await enableIfSupported(rawWip, 'Network.enable');
         },
+        captureScreen: (area) => captureWipScreen(rawWip, area),
     });
 
 export interface IosDriverDeps {

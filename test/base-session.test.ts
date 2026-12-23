@@ -23,6 +23,7 @@ const sessionWith = (answers: Record<string, (params: Record<string, unknown>) =
         platform: 'android',
         capabilities: { lcp: true, cls: true, inp: true, cdpFetchOverride: true },
         enableTelemetry: async () => undefined,
+        captureScreen: async () => ({ mimeType: 'image/png', data: '' }),
     });
 
     return { session, calls };

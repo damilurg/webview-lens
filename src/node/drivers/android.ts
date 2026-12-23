@@ -18,6 +18,7 @@ import {
 import { type Cdp, connectCdp, type DevtoolsPage, getVersion, listPages } from '../cdp.ts';
 import { diagnose, waitForPage } from '../device.ts';
 import { decodePerformanceMetrics } from '../protocol.ts';
+import { captureCdpScreen } from '../screenshot.ts';
 import { createProtocolInspectorSession } from './base-session.ts';
 import type {
     ConnectedDevice,
@@ -79,6 +80,7 @@ export const createCdpInspectorSession = (cdp: Cdp): InspectorSession => {
             await cdp.send('Runtime.enable');
             await cdp.send('Network.enable');
         },
+        captureScreen: () => captureCdpScreen(cdp),
     });
 
     return {

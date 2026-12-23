@@ -141,7 +141,7 @@ Flags override it. Every key is optional and validated on start.
 }
 ```
 
-Four read-only tools: `doctor` says what blocks the connection, `list_pages` lists the app's WebView
+Six tools; all but `reload` only read. `doctor` says what blocks the connection, `list_pages` lists the app's WebView
 pages (addresses without the query string), `read_logs` gives the console, uncaught exceptions and
 failed requests of the page on screen. Its first call returns what the console still holds, each next
 call what came since the previous one. Tokens, cookies, `Authorization` values and address queries
@@ -155,9 +155,25 @@ shadow roots. On a long page the agent asks for one part with a CSS `selector`. 
 The rest of the text on the screen is sent as it is: names, balances and one-time codes included, and a
 short code or key with no name next to it cannot be told from a word. Use test accounts.
 
-On iOS a page takes one inspector at a time: once `read_logs` or `read_dom` has read it, Safari Web
-Inspector cannot attach until the agent stops the server. `--serial`, `--app` and `--match` work as in
-the other commands. `read_logs` and `read_dom` are covered by tests only, not yet checked on a phone.
+`screenshot` gives a picture of the visible part of the page, without the native parts of the app and the
+keyboard. **A picture cannot be redacted:** whatever the page shows is in it, names, balances and one-time
+codes included, so here a test account matters most. What was typed stays private: for the moment of the
+picture, text in fields and `contenteditable` editors turns into dots and every `<iframe>` (a payment form,
+for example) is left blank; the phone may flicker once. The same text repeated elsewhere on the page (a card
+preview, a summary) stays readable. The answer says how many were covered
+(`coveredFields`, `hiddenFrames`). If the page changed meanwhile and a field could be readable, the agent
+gets no picture and is asked to try again. A page behind another screen or on a locked phone is not
+pictured.
+
+`reload` loads the page again without its cache and answers when it has loaded, so the agent can check a
+fix: `reload`, then `read_logs` or `screenshot`. What was typed on the page is lost. A page that was opened
+by sending a form may send it again, so do not let an agent reload in the middle of a payment or a sign-in.
+MCP clients that ask before a tool changes something can ask before this one.
+
+On iOS a page takes one inspector at a time: once any tool but `doctor` and `list_pages` has used it, Safari
+Web Inspector cannot attach until the agent stops the server. `--serial`, `--app` and `--match` work as in
+the other commands. `read_logs`, `read_dom`, `screenshot` and `reload` are covered by tests only, not yet
+checked on a phone.
 
 Next: [Recipes](recipes.md) for keyboards, safe areas, signing the WebView in, the native bridge and
 scripting webview-lens from your own code.

@@ -7,6 +7,7 @@
 
 import { type Decoder, num, oneOf, rec, str } from '../shared/decode.ts';
 import { errorMessage } from '../shared/utils.ts';
+import { redactSecrets } from './redact.ts';
 
 export const MCP_VERSION = '2026-07-28';
 
@@ -31,13 +32,27 @@ const META = 'io.modelcontextprotocol/';
 /** The tool list is fixed for the life of the process. */
 const CACHE = { ttlMs: 3_600_000, cacheScope: 'private' } as const;
 
+/** An image for the agent; `data` is base64. */
+export interface McpImage {
+    mimeType: string;
+    data: string;
+}
+
 export interface McpTool {
     name: string;
     description: string;
     /** Arguments it takes, all optional. They arrive as sent: `run` decodes them. */
     input?: Readonly<Record<string, { type: 'string'; description: string }>>;
-    /** Runs the tool. The value is sent as JSON; a thrown error is shown to the agent as text. */
-    run(args: Readonly<Record<string, unknown>>): Promise<object>;
+    /** It does something to the page, which a client may ask the person about first. */
+    changesPage?: true;
+    /**
+     * Runs the tool. The value is sent as JSON, after it the images passed to `attach`; a thrown
+     * error is shown to the agent as text.
+     */
+    run(
+        args: Readonly<Record<string, unknown>>,
+        attach: (image: McpImage) => void,
+    ): Promise<object>;
 }
 
 export interface McpServerOptions {
@@ -92,20 +107,30 @@ export const createMcpHandler = ({
                 ...(tool.input ? { properties: tool.input } : {}),
                 additionalProperties: false,
             },
-            annotations: { readOnlyHint: true },
+            annotations: tool.changesPage
+                ? { readOnlyHint: false, destructiveHint: true }
+                : { readOnlyHint: true },
         })),
     });
 
     const callTool = async (tool: McpTool, args: Record<string, unknown>): Promise<Reply> => {
+        const images: McpImage[] = [];
+
         try {
-            const value = await tool.run(args);
+            const value = await tool.run(args, (image) => images.push(image));
 
             return {
-                content: [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+                content: [
+                    { type: 'text', text: JSON.stringify(value, null, 2) },
+                    ...images.map(({ mimeType, data }) => ({ type: 'image', mimeType, data })),
+                ],
                 structuredContent: value,
             };
         } catch (error) {
-            return { content: [{ type: 'text', text: errorMessage(error) }], isError: true };
+            // A driver's error can name the page with its whole address.
+            const text = redactSecrets(errorMessage(error));
+
+            return { content: [{ type: 'text', text }], isError: true };
         }
     };
 
