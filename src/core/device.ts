@@ -10,6 +10,9 @@ export type Runtime = 'physical' | 'simulator' | 'emulator' | 'browser';
 
 export type Transport = 'usb' | 'wifi' | 'local' | 'remote';
 
+/** How far a thing can be trusted: the phone's own, made to look like it, or not there at all. */
+export type Fidelity = 'native' | 'simulated' | 'unsupported';
+
 /** What not every provider can do. Listing the phones and reading a page are what each one does. */
 export type Capability =
     'pairing' | 'override' | 'networkThrottle' | 'cpuThrottle' | 'memory' | 'logs' | 'screenshot';

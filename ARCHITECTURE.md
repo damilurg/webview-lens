@@ -18,6 +18,8 @@ src/
     session.ts           the states of a session with a page, as a table; createSession runs the steps
     device.ts            what is said about a phone: which one, how it is reached, its capabilities;
                          UnsupportedError for what a provider cannot do
+    device-profile.ts    iPhones for a browser on this computer: versioned numbers, and a report that says
+                         what is simulated; no command uses it yet
     scope.ts             who closes what: sockets, timers, processes and ports, released together
   node/                  the Node library (`webview-lens`)
     adb.ts device.ts     Android: adb, socket discovery, port forwards, waiting for a page
@@ -137,5 +139,8 @@ assumptions. New protocol code starts from a capture on a device (`--log-file` h
   to `src/cli/providers.ts`; `test/providers.test.ts` runs the contract of all providers
   (`test/helpers/provider-contract.ts`) on it. What it cannot do is `false` in its capabilities and rejects with
   `UnsupportedError`. The ports are internal: the public contract is `DeviceDriver` and `InspectorSession`.
+- **A device profile:** numbers copied from a source that is named next to them, never from memory; the source's
+  part goes to `test/fixtures/`. A version that is in `DEVICE_PROFILES` does not change: new numbers are the next
+  version, added next to it.
 - **A browser module:** a folder under `src/`, an entry in `package.json` `exports`, the Edge-safe
   invariant extended to it.
