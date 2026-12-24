@@ -90,9 +90,20 @@ export interface IosDriverDeps {
     connectTimeoutMs?: number;
 }
 
-/** Said by `doctor` on Linux next to every result, so that a passed check is not read as support. */
-const LINUX_NOT_CHECKED =
-    '. iOS on Linux has not been checked with an iPhone yet, see https://damilurg.github.io/webview-lens/ios';
+/** Systems nobody has connected an iPhone to yet, as far as this project knows. */
+const NOT_CHECKED: ReadonlyMap<string, string> = new Map([
+    ['linux', 'Linux'],
+    ['win32', 'Windows'],
+]);
+
+/** Said by `doctor` there next to every result, so that a passed check is not read as support. */
+const notCheckedRemark = (platform: string): string => {
+    const system = NOT_CHECKED.get(platform);
+
+    return system
+        ? `. iOS on ${system} has not been checked with an iPhone yet, see https://damilurg.github.io/webview-lens/ios`
+        : '';
+};
 
 /** Newer UDIDs have a hyphen after 8 digits, and not every tool writes it. */
 export const isSameUdid = (one: string, other: string): boolean =>
@@ -104,7 +115,7 @@ const parsePortFromIwdpUrl = (url: string, fallback: number | string): string =>
     return match?.[1] ?? String(fallback);
 };
 
-/** Creates a cross-platform iOS DeviceDriver (macOS and Windows; Linux not checked with an iPhone). */
+/** Creates a cross-platform iOS DeviceDriver (macOS; Windows and Linux not checked with an iPhone). */
 export const createIosDriver = (deps: IosDriverDeps = {}): DeviceDriver => {
     const hostPlatform = deps.platform ?? process.platform;
     const controlPort = deps.controlPort ?? 9221;
@@ -201,7 +212,7 @@ export const createIosDriver = (deps: IosDriverDeps = {}): DeviceDriver => {
         diagnose,
         async doctor(options: DriverTargetOptions = {}): Promise<DoctorReport> {
             const { serial } = options;
-            const remark = hostPlatform === 'linux' ? LINUX_NOT_CHECKED : '';
+            const remark = notCheckedRemark(hostPlatform);
             const checks: DoctorCheck[] = [];
             const status = await listIosDevicesFn({ platform: hostPlatform });
             const usbProblem = describeIosDevices(status, serial, hostPlatform);

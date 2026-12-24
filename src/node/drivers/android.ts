@@ -6,6 +6,7 @@ import {
     AdbNotFoundError,
     type AdbRunner,
     describeDevices,
+    describeMissingAdb,
     findAdb,
     forwardSteps,
     isKeyguardShowing,
@@ -177,10 +178,7 @@ export const createAndroidDriver = (deps: AndroidDriverDeps = {}): DeviceDriver 
             const { adb, checked } = findAdbFn();
 
             if (!adb) {
-                checks.push({
-                    ok: false,
-                    message: `adb not found, looked in: ${checked.join('; ')}`,
-                });
+                checks.push({ ok: false, message: describeMissingAdb(checked) });
 
                 return { platform: 'android', checks, targets: [] };
             }
@@ -228,7 +226,7 @@ export const createAndroidDriver = (deps: AndroidDriverDeps = {}): DeviceDriver 
                     ok: false,
                     message:
                         error instanceof AdbNotFoundError
-                            ? 'adb not found'
+                            ? describeMissingAdb(error.checked)
                             : `${error instanceof PortTakenError ? '' : 'adb: '}${errorMessage(error)}`,
                 });
 

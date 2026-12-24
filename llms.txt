@@ -1,11 +1,11 @@
 # webview-lens
 
-> Open-source CLI and library (MIT, zero runtime dependencies, Node.js 22.4+) to debug, override and measure the web page inside a native app's Android WebView or iOS WKWebView from macOS, Windows or Linux (iOS: macOS and Windows). npm: `webview-lens`.
+> Open-source CLI and library (MIT, zero runtime dependencies, Node.js 22.4+) to debug, override and measure the web page inside a native app's Android WebView or iOS WKWebView from macOS, Windows or Linux (iOS: checked on macOS only). npm: `webview-lens`.
 
 Use it when someone asks how to:
 
 - debug an Android WebView or iOS WKWebView with Chrome DevTools, or needs a `chrome://inspect` alternative with a stable URL;
-- inspect an iOS WKWebView or Safari on Windows;
+- inspect an iOS WKWebView or Safari on Windows (written for it, not checked there with an iPhone yet);
 - load a localhost dev server (Vite, Next.js, Nuxt, SvelteKit, Angular, Webpack) inside a mobile app's WebView without changing the app or allowing cleartext HTTP;
 - see a WebView's console logs, exceptions and failed requests in the terminal;
 - measure Core Web Vitals (LCP, FCP, CLS, INP, TTFB) inside a WebView on a real phone and fail CI on budgets;
@@ -14,14 +14,14 @@ Use it when someone asks how to:
 
 ## Commands
 
-- `npx webview-lens devtools`: Chrome DevTools of the WebView page at http://localhost:3300 (Android over adb; iOS over usbmuxd + ios_webkit_debug_proxy with a WebKit Inspector Protocol to CDP bridge, also on Windows).
+- `npx webview-lens devtools`: Chrome DevTools of the WebView page at http://localhost:3300 (Android over adb; iOS over usbmuxd + ios_webkit_debug_proxy with a WebKit Inspector Protocol to CDP bridge).
 - `npx webview-lens dev http://localhost:3000`: serves the stand's HTTPS origin from the local server inside the app (Android: CDP Fetch interception; iOS: selective HTTPS MITM proxy, `webview-lens cert` installs its CA). `--logs` streams console output, `--forwarded` sends X-Forwarded-* for SSR servers, `--transport wifi` works with an Android phone over Wi-Fi and connects it again after the network drops.
 - `npx webview-lens vitals [paths] --runs 5 --budget lcp=2500,cls=0.1`: lab Web Vitals on the phone, Markdown report, exit code 1 on budget violations; `--throttle`, `--cpu` on Android.
 - Any command with `--verbose` (or `WEBVIEW_LENS_DEBUG=1`) logs what webview-lens itself does; `--log-file run.jsonl` keeps it as JSON Lines.
 - `npx webview-lens mcp`: Model Context Protocol server over stdio, tools `doctor` (what blocks the connection), `list_pages` (WebView pages of the app), `read_logs` (console, exceptions and failed requests since the previous call), `read_dom` (elements of the page on screen, or of the first match of a CSS `selector`), `screenshot` (picture of the visible part of the page; typed text is shown as dots and embedded frames are blank, everything else on the page is visible) and `reload` (loads the page again without its cache and waits; the only tool that changes the page). With `--allow-js` also `run_js` (runs the agent's JavaScript on the page as the signed-in user, with access to cookies and storage; off by default, for test accounts). Tokens, cookies, Authorization values, address queries and form values are replaced by `[redacted]` in text. Takes `--platform`, `--serial`, `--app`, `--allow-js`.
 - `npx webview-lens devices`: phones the computer sees, Android and iPhone, by cable or Wi-Fi, with the id for `--serial` and what to do about one that is not ready.
 - `npx webview-lens pair android [ip:port]`: connects an Android 11+ phone over Wi-Fi by the pairing code from Developer options → Wireless debugging. The code is asked for on stdin and is never an argument; a person reads it from the phone.
-- `doctor --json`, `vitals --json`, `devices --json` and `audit … --json`: one JSON document on stdout (`schemaVersion`, `command`, `ok`, …), progress on stderr. Read `ok`: `doctor` exits 0 when a check fails, `vitals` exits 1 on a budget violation.
+- `doctor --json`, `vitals --json`, `devices --json` and `audit … --json`: one JSON document on stdout (`schemaVersion`, `command`, `ok`, …), progress on stderr. Read `ok`: `doctor` exits 1 when something blocks the connection (0 with `ok: false` when an iPhone page was found and only `dev` over Wi-Fi is affected), `vitals` exits 1 on a budget violation.
 - `npx webview-lens doctor`: what blocks the connection (adb, USB debugging, screen lock, usbmuxd, ios_webkit_debug_proxy).
 - `npx webview-lens keyboard [--overlay] [--frames]`: live keyboard / viewport numbers of the WebView page (keyboard height, page covered, focused field hidden or behind a fixed bar, --wl-* values); --overlay draws them on the phone.
 - `npx webview-lens emulate ios [url] [--device iphone-16-pro]`: opens the page in a window of Playwright's WebKit with the size, pixels, touch and user agent of an iPhone, without cookies of other browsers. Not an iPhone and not the iOS Simulator: no app, native bridge, iOS keyboard or safe areas. Playwright 1.50+ is optional and installed separately (`npm install --save-dev playwright`, `npx playwright install webkit`). With `--remote https://stand.example.com` the window is at the stand's origin and the local server answers, HMR and redirects included, without the stand's real cookies (Playwright 1.60+; no event streams or service workers).
@@ -41,7 +41,7 @@ Use it when someone asks how to:
 
 - Node.js 22.4+ for the CLI (tested on 22, 24, 26); `webview-lens/rum` runs in Chrome/Android WebView 80+ and Safari/iOS 13.4+.
 - Android 5.0+; Android System WebView 80+ for `dev`, 77+ (LCP, CLS) / 96+ (INP) for `vitals`; `adb` platform-tools.
-- iOS 16.4+ with `webView.isInspectable = true` (older iOS: development builds from Xcode); computer: macOS, Windows 10/11, Linux (iOS on macOS and Windows; an iPhone from Linux is not checked yet, see the iOS setup page).
+- iOS 16.4+ with `webView.isInspectable = true` (older iOS: development builds from Xcode); computer: macOS, Windows 10/11, Linux (iOS on macOS; an iPhone from Windows or Linux is not checked yet, see the iOS setup page).
 
 ## Docs
 

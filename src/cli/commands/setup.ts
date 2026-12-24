@@ -1,8 +1,10 @@
 // Setup commands: `doctor` (what blocks the connection), `cert` (iOS Root CA profile), `init`.
 
+import { describeMissingAdb, findAdb, type FindAdbResult } from '../../node/adb.ts';
 import { defaultCertDir, ensureRootCa } from '../../node/drivers/ios/certs.ts';
 import { writeStarterConfig } from '../../node/config.ts';
 import { detectLanAddresses } from '../../node/drivers/ios/network.ts';
+import type { DoctorReport, Platform, PlatformSelection } from '../../node/drivers/types.ts';
 import { renderQrTerminal } from '../../node/qr.ts';
 import type { CliContext } from '../context.ts';
 import { startAskingProxy } from '../ios-proxy.ts';
@@ -10,22 +12,60 @@ import { doctorJson } from '../json.ts';
 import { forever, registerCleanup, releaseForwardsOnExit } from '../runtime.ts';
 import { requestLog, terminal } from '../output.ts';
 
-export const doctor = async (ctx: CliContext): Promise<void> => {
+/**
+ * Whether the phone's page is out of reach: the exit code. On an iPhone whose page was found, what
+ * can still fail concerns `dev` over Wi-Fi (no network address here, a page at another local one),
+ * and `devtools` and logs work without that.
+ */
+export const isConnectionBlocked = (report: DoctorReport): boolean => {
+    if (report.platform === 'ios' && report.targets.length > 0) return false;
+
+    return !doctorJson(report).ok;
+};
+
+/**
+ * Without --platform `doctor` checks one platform and says nothing about the other. When adb is
+ * missing, that would hide why an Android phone is not seen, or send an iPhone's owner after adb.
+ */
+export const otherPlatformLine = (
+    selection: PlatformSelection,
+    checked: Platform,
+    { adb, checked: places }: FindAdbResult,
+): string | undefined => {
+    if (selection !== 'auto' || adb) return undefined;
+    if (checked === 'android') {
+        return 'No iPhone was found either. To check for one: webview-lens doctor --platform ios';
+    }
+
+    return `Android was not checked, an iPhone does not need it. ${describeMissingAdb(places)}`;
+};
+
+const printReport = ({ checks, targets }: DoctorReport): void => {
+    for (const { ok, message } of checks) terminal.line(`${ok ? '✓' : '✗'} ${message}`);
+    for (const { type, url } of targets) terminal.line(`    ${type} ${url}`);
+};
+
+export const doctor = async (
+    ctx: CliContext,
+    findAdbTool: () => FindAdbResult = findAdb,
+): Promise<void> => {
     const driver = await ctx.selectDriver();
     const port = ctx.portFor(driver.platform);
 
     if (driver.platform === 'android') releaseForwardsOnExit(130);
 
     const report = await driver.doctor({ ...(port ? { port } : {}), ...ctx.targetOptions });
+    const otherPlatform = otherPlatformLine(
+        ctx.cfg.platform ?? 'auto',
+        report.platform,
+        findAdbTool(),
+    );
 
-    if (ctx.values.json) return terminal.json(doctorJson(report));
-
-    for (const check of report.checks) {
-        terminal.line(`${check.ok ? '✓' : '✗'} ${check.message}`);
-    }
-    for (const target of report.targets) {
-        terminal.line(`    ${target.type} ${target.url}`);
-    }
+    if (isConnectionBlocked(report)) process.exitCode = 1;
+    if (ctx.values.json) terminal.json(doctorJson(report));
+    if (!ctx.values.json) printReport(report);
+    // Not a check, so not in the document: with --json it goes to stderr.
+    if (otherPlatform) ctx.progress(otherPlatform);
 };
 
 export const cert = async (ctx: CliContext): Promise<void> => {

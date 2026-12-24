@@ -1,16 +1,16 @@
 # iOS WKWebView Setup (macOS & Windows)
 
-`webview-lens` supports inspecting, overriding, and measuring iOS `WKWebView` screens from both **macOS** and **Windows** with zero runtime dependencies. From **Linux** it has not been checked with an iPhone yet: [what is known](#linux-not-checked-with-an-iphone-yet).
+`webview-lens` supports inspecting, overriding, and measuring iOS `WKWebView` screens from **macOS** with zero runtime dependencies. It is written for **Windows** and **Linux** too, but has not been checked there with an iPhone yet: what is known about [Windows](#windows-not-checked-with-an-iphone-yet) and [Linux](#linux-not-checked-with-an-iphone-yet).
 
 ## 1. Prerequisites
 
-| Requirement                                       | macOS                                                                                                                                                                                                     | Windows                                                                          |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| **USB transport (`usbmuxd`)**                     | Built into macOS (`/var/run/usbmuxd`)                                                                                                                                                                     | Install **Apple Devices** or **iTunes** from Microsoft Store (`127.0.0.1:27015`) |
-| **WebInspector proxy (`ios_webkit_debug_proxy`)** | `brew install ios-webkit-debug-proxy`                                                                                                                                                                     | `scoop install ios-webkit-debug-proxy` (or unpack into `~/Downloads`)            |
-| **Test build flag**                               | `webView.isInspectable = true` (iOS 16.4+)                                                                                                                                                                | `webView.isInspectable = true` (iOS 16.4+)                                       |
-| **iPhone setting**                                | _Settings → Safari → Advanced → Web Inspector_ ON                                                                                                                                                         | _Settings → Safari → Advanced → Web Inspector_ ON                                |
-| **Network for `dev`**                             | the iPhone and this computer on the same Wi-Fi, without client isolation; `devtools` and `--logs` need only USB ([why](troubleshooting.md#the-phone-cannot-reach-your-computer-keep-them-on-one-network)) | same                                                                             |
+| Requirement                                       | macOS                                                                                                                                                                                                     | Windows                                                                                               |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| **USB transport (`usbmuxd`)**                     | Built into macOS (`/var/run/usbmuxd`)                                                                                                                                                                     | Install **Apple Devices** or **iTunes** from Microsoft Store (`127.0.0.1:27015`)                      |
+| **WebInspector proxy (`ios_webkit_debug_proxy`)** | `brew install ios-webkit-debug-proxy`                                                                                                                                                                     | `scoop bucket add extras`, then `scoop install ios-webkit-debug-proxy` (or unpack into `~/Downloads`) |
+| **Test build flag**                               | `webView.isInspectable = true` (iOS 16.4+)                                                                                                                                                                | `webView.isInspectable = true` (iOS 16.4+)                                                            |
+| **iPhone setting**                                | _Settings → Safari → Advanced → Web Inspector_ ON                                                                                                                                                         | _Settings → Safari → Advanced → Web Inspector_ ON                                                     |
+| **Network for `dev`**                             | the iPhone and this computer on the same Wi-Fi, without client isolation; `devtools` and `--logs` need only USB ([why](troubleshooting.md#the-phone-cannot-reach-your-computer-keep-them-on-one-network)) | same                                                                                                  |
 
 Verify everything with:
 
@@ -136,6 +136,30 @@ it from your local dev server, and tunnels every other host untouched.
 | `Devices on the network cannot use the proxy: there is no terminal …` | input or output of the command is redirected                           | run it in a terminal window of its own                                                                                                                                            |
 | `Proxy refused … → localhost:4000: only programs on this computer …`  | the app asks for a server on `localhost` that is not the `--local` one | let that server listen on the network (`0.0.0.0`) and use `http://<mac-ip>:4000` in the app                                                                                       |
 | No internet on the iPhone after you stopped `dev`                     | the Wi-Fi proxy still points at the Mac                                | Configure Proxy → Off                                                                                                                                                             |
+
+## Windows: not checked with an iPhone yet
+
+Every [recorded check](verification.md) with an iPhone was made from a Mac. The code for Windows is written and its tests pass
+there, but nobody has recorded a run with an iPhone, so this is what is known and what is not.
+
+| What                                              | On Windows                                                                                                                                                                                                                                                                                              |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dev` without `--logs`, `cert`                    | Need neither Apple's software nor `ios_webkit_debug_proxy`: the iPhone reaches the computer over Wi-Fi. The tests of the proxy ran on Windows in CI. **Not checked:** an iPhone as the client. Windows may ask whether Node.js may accept connections: without that, the iPhone cannot reach the proxy. |
+| `devtools`, `--logs`, `vitals`, `keyboard`, `mcp` | Need Apple's service at `127.0.0.1:27015` and `ios_webkit_debug_proxy`. **Not checked** with either of them, nor with an iPhone: only tests with stand-ins ran.                                                                                                                                         |
+| `doctor`, `devices`                               | **Not checked:** the real service with an iPhone.                                                                                                                                                                                                                                                       |
+| Apple Devices instead of iTunes                   | **Not checked.** [`ios_webkit_debug_proxy`](https://github.com/google/ios-webkit-debug-proxy#windows) says that it works on Windows and asks for iTunes.                                                                                                                                                |
+
+The tests ran in CI on Windows Server with Node.js 22, 24 and 26, last for version 0.4.2; what has changed since runs there
+before the next release.
+
+If you want to try it:
+
+1. Install **iTunes** or **Apple Devices** from the Microsoft Store.
+2. Install `ios_webkit_debug_proxy` with [Scoop](https://scoop.sh): `scoop bucket add extras`, then `scoop install ios-webkit-debug-proxy`.
+3. Plug the iPhone in, unlock it, tap **Trust**, then run `npx webview-lens doctor --platform ios`.
+
+Whether it worked or not, [tell us](https://github.com/damilurg/webview-lens/issues/new) the versions of Windows and iOS,
+iTunes or Apple Devices, and what `doctor` printed.
 
 ## Linux: not checked with an iPhone yet
 

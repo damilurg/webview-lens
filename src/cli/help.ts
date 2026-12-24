@@ -14,12 +14,12 @@ Usage
   webview-lens audit keyboard [url]        what a keyboard would cover on the page, without a phone
   webview-lens audit screen [url]          whether the page still looks as in a kept picture
   webview-lens cert [options]              serve local Root CA profile (.mobileconfig) for iOS setup
-  webview-lens doctor                      what blocks the connection to the phone
+  webview-lens doctor                      what blocks the connection to the phone; exits 1 when something does
   webview-lens mcp [options]               MCP server for coding agents, over stdin and stdout
 
 Common options
   --config <file>   path to project config JSON (default: webview-lens.config.json if present)
-  --platform <p>    device platform: auto, android, ios (auto). ios: from macOS and Windows; from
+  --platform <p>    device platform: auto, android, ios (auto). ios: from macOS; from Windows and
                     Linux not checked with an iPhone yet
   --port <n>        local port forwarded to the WebView DevTools socket (9223, env DEVTOOLS_PORT)
   --serial <id>     target Android device serial when multiple phones are connected (env ANDROID_SERIAL)
@@ -119,5 +119,5 @@ mcp
                     test account
 
 The phone: USB debugging on (or Wireless debugging and pair android), the app's WebView debuggable (WebView.setWebContentsDebuggingEnabled).
-iPhone, Linux included: https://damilurg.github.io/webview-lens/ios
+iPhone, Windows and Linux included: https://damilurg.github.io/webview-lens/ios
 adb is found in ADB, ANDROID_HOME, ANDROID_SDK_ROOT, the Android SDK, PATH and Downloads.`;

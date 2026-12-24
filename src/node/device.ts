@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { bestEffort, errorMessage } from '../shared/utils.ts';
 import {
+    ADB_INSTALL_HINT,
     AdbNotFoundError,
     type AdbRunner,
     type AdbSteps,
@@ -47,7 +48,7 @@ export const describeAdbError = (error: unknown): string => {
     return [
         'adb not found. Looked in:',
         ...error.checked.map((place) => `    ${place}`),
-        '  Install Android platform-tools (unpacking the archive into Downloads is enough) or set ADB=/path/to/adb',
+        `  ${ADB_INSTALL_HINT}`,
     ].join('\n');
 };
 

@@ -65,6 +65,13 @@ export const findAdb = ({
     return { adb: fromDownloads, checked };
 };
 
+export const ADB_INSTALL_HINT =
+    'Install Android platform-tools (unpacking the archive into Downloads is enough) or set ADB=/path/to/adb';
+
+/** In one line; `checked` are the places findAdb looked at. */
+export const describeMissingAdb = (checked: readonly string[]): string =>
+    `adb not found, looked in: ${checked.join('; ')}. ${ADB_INSTALL_HINT}`;
+
 export class AdbNotFoundError extends Error {
     readonly checked: string[];
 

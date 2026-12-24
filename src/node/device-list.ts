@@ -5,6 +5,7 @@ import { errorMessage } from '../shared/utils.ts';
 import {
     AdbNotFoundError,
     type AdbTransport,
+    describeMissingAdb,
     type ListedAdbDevice,
     parseDeviceList,
     reconnectHint,
@@ -65,7 +66,7 @@ const listAndroid = async (run: AsyncAdbRunner): Promise<DeviceListReport> => {
     } catch (error) {
         const message =
             error instanceof AdbNotFoundError
-                ? `adb not found, looked in: ${error.checked.join('; ')}`
+                ? describeMissingAdb(error.checked)
                 : `adb: ${errorMessage(error).split('\n')[0] ?? ''}`;
 
         return { devices: [], problems: [{ platform: 'android', message }] };

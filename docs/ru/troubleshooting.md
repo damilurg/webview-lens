@@ -30,14 +30,14 @@ Android показывает только WebView тех приложений, �
 
 ## Отладка iOS WKWebView на Windows
 
-Web Inspector из Safari работает только на Mac. `npx webview-lens devtools --platform ios` работает
-на Windows и macOS: находит iPhone по USB (`usbmuxd` из Apple Devices или iTunes на Windows),
+Web Inspector из Safari работает только на Mac. Команда `npx webview-lens devtools --platform ios` написана
+и для Windows, но там её [с iPhone пока никто не проверял](ios.md#windows-с-iphone-пока-не-проверено). Она находит iPhone по USB (`usbmuxd` из Apple Devices или iTunes на Windows),
 запускает `ios_webkit_debug_proxy` и переводит WebKit Inspector Protocol в Chrome DevTools, которые
 открываются на `http://localhost:3300`. В приложении нужно `webView.isInspectable = true` (iOS
 16.4+), на iPhone — Настройки → Safari → Дополнения → Веб-инспектор. По шагам:
 [iOS на macOS и Windows](ios.md).
 
-Linux с iPhone пока не проверен: [что известно и как попробовать](ios.md#linux-с-iphone-пока-не-проверено).
+Linux с iPhone тоже пока не проверен: [что известно и как попробовать](ios.md#linux-с-iphone-пока-не-проверено).
 
 ## Открыть локальный dev-сервер внутри приложения
 

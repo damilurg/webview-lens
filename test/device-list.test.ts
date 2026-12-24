@@ -91,7 +91,7 @@ describe('listAllDevices', () => {
             problems.map(({ platform }) => platform),
             ['android', 'ios'],
         );
-        assert.match(problems[0]?.message ?? '', /adb not found.*PATH/);
+        assert.match(problems[0]?.message ?? '', /adb not found.*PATH.*platform-tools/);
     });
 
     it('--platform asks only that side', async () => {

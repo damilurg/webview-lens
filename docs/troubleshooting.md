@@ -29,13 +29,13 @@ several WebViews alive (an earlier screen in the stack), it follows the one on t
 
 ## Debug an iOS WKWebView on Windows
 
-Safari's Web Inspector runs only on a Mac. `npx webview-lens devtools --platform ios` works on Windows
-and macOS: it finds the iPhone over USB (`usbmuxd`, from Apple Devices or iTunes on Windows), starts
+Safari's Web Inspector runs only on a Mac. `npx webview-lens devtools --platform ios` is written for Windows
+as well as macOS, but on Windows [nobody has checked it with an iPhone yet](ios.md#windows-not-checked-with-an-iphone-yet): it finds the iPhone over USB (`usbmuxd`, from Apple Devices or iTunes on Windows), starts
 `ios_webkit_debug_proxy` and translates the WebKit Inspector Protocol to Chrome DevTools, which opens
 at `http://localhost:3300`. The app must set `webView.isInspectable = true` (iOS 16.4+), and Settings
 → Safari → Advanced → Web Inspector must be on. Step by step: [iOS on macOS and Windows](ios.md).
 
-Linux has not been checked with an iPhone yet: [what is known, and how to try](ios.md#linux-not-checked-with-an-iphone-yet).
+Linux has not been checked with an iPhone either: [what is known, and how to try](ios.md#linux-not-checked-with-an-iphone-yet).
 
 ## Load your localhost dev server inside the app
 

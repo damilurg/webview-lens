@@ -221,6 +221,10 @@ describe('iPhone on Linux', () => {
     it('says how to install the proxy on each system', () => {
         assert.match(iwdpInstallHint('linux'), /brew install.*from source/);
         assert.match(iwdpInstallHint('darwin'), /^brew install ios-webkit-debug-proxy$/);
-        assert.match(iwdpInstallHint('win32'), /scoop install/);
+        // The package is not in the bucket Scoop starts with.
+        assert.match(
+            iwdpInstallHint('win32'),
+            /scoop bucket add extras.*scoop install ios-webkit-debug-proxy/,
+        );
     });
 });

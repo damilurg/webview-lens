@@ -101,8 +101,8 @@ All of this is covered by tests with a stand-in for adb; not yet checked on a ph
 ## 4. iOS (macOS and Windows)
 
 1. Computer: `ios_webkit_debug_proxy` (`brew install ios-webkit-debug-proxy`, or Scoop on Windows) and, on
-   Windows, Apple Devices or iTunes. webview-lens starts the proxy itself. Linux is not checked with an iPhone
-   yet: [what is known](ios.md#linux-not-checked-with-an-iphone-yet).
+   Windows, Apple Devices or iTunes. webview-lens starts the proxy itself. [Windows](ios.md#windows-not-checked-with-an-iphone-yet) and
+   [Linux](ios.md#linux-not-checked-with-an-iphone-yet) are not checked with an iPhone yet.
 2. iPhone: **Settings → Safari → Advanced → Web Inspector** on. Connect the cable, tap **Trust**.
 3. Check and use:
 
@@ -220,8 +220,11 @@ Flags override it. Every key is optional and validated on start.
 
 1. `npx webview-lens doctor` (add `--platform ios` for iOS): the first ✗ line is the problem.
    For scripts and coding agents: `doctor --json`, `vitals --json` and `devices --json` print one JSON document on
-   stdout (progress goes to stderr); `ok` says whether every check or budget passed, or a phone can be used. `doctor` exits with 0 even
-   when a check fails, so read `ok`. Page addresses come without the query string.
+   stdout (progress goes to stderr); `ok` says whether every check or budget passed, or a phone can be used.
+   `doctor` exits with 1 when something blocks the connection, with and without `--json`. On an iPhone whose page was
+   found, what can still fail concerns `dev` over Wi-Fi only: `ok` is `false` then, and the code is 0.
+   `doctor` does not start `ios_webkit_debug_proxy`, and without it no iPhone page is found: start it first.
+   Page addresses come without the query string.
 2. Add `--verbose` to any command: every adb call, port forward, socket and proxy decision on stderr.
    `--log-file run.jsonl` keeps it as a file for a bug report.
 3. iOS proxy: the [symptom → cause → fix table](ios.md#when-it-does-not-work).

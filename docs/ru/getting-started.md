@@ -103,8 +103,8 @@ npx webview-lens dev http://localhost:5173 --remote https://stand.example.com --
 ## 4. iOS (macOS и Windows)
 
 1. Компьютер: `ios_webkit_debug_proxy` (`brew install ios-webkit-debug-proxy`, на Windows — Scoop), на
-   Windows ещё Apple Devices или iTunes. webview-lens запускает прокси сам. Linux с iPhone пока не проверен:
-   [что известно](ios.md#linux-с-iphone-пока-не-проверено).
+   Windows ещё Apple Devices или iTunes. webview-lens запускает прокси сам. [Windows](ios.md#windows-с-iphone-пока-не-проверено)
+   и [Linux](ios.md#linux-с-iphone-пока-не-проверено) с iPhone пока не проверены.
 2. iPhone: **Настройки → Safari → Дополнения → Веб-инспектор**. Подключите кабель, нажмите **Доверять**.
 3. Проверьте и работайте:
 
@@ -223,8 +223,11 @@ npx webview-lens emulate ios http://localhost:5173 --remote https://stand.exampl
 
 1. `npx webview-lens doctor` (для iOS с `--platform ios`): первая строка с ✗ и есть проблема.
    Для скриптов и ИИ-агентов: `doctor --json`, `vitals --json` и `devices --json` печатают один JSON-документ
-   в stdout (ход работы идёт в stderr); `ok` говорит, прошли ли все проверки или бюджеты и есть ли готовый телефон. `doctor` завершается с
-   кодом 0, даже если проверка не прошла, поэтому смотрите на `ok`. Адреса страниц выводятся без query.
+   в stdout (ход работы идёт в stderr); `ok` говорит, прошли ли все проверки или бюджеты и есть ли готовый телефон.
+   `doctor` завершается с кодом 1, если подключению что-то мешает, с `--json` и без него. Если страница на iPhone найдена,
+   не пройти может только то, что касается `dev` по Wi-Fi: тогда `ok` равен `false`, а код 0.
+   `ios_webkit_debug_proxy` сам `doctor` не запускает, а без него страница на iPhone не найдётся: запустите его заранее.
+   Адреса страниц выводятся без query.
 2. Добавьте к любой команде `--verbose`: каждый вызов adb, port forward, сокет и решение прокси в stderr.
    `--log-file run.jsonl` сохранит это в файл для баг-репорта.
 3. iOS-прокси: [таблица «симптом → причина → что сделать»](ios.md#если-не-работает).

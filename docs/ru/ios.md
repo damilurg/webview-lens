@@ -1,6 +1,6 @@
 # Настройка iOS WKWebView (macOS и Windows)
 
-`webview-lens` поддерживает инспекцию, локальную подмену кода и замеры для iOS `WKWebView` с **macOS** и **Windows** без runtime-зависимостей. С **Linux** это пока не проверено с iPhone: [что известно](#linux-с-iphone-пока-не-проверено).
+`webview-lens` поддерживает инспекцию, локальную подмену кода и замеры для iOS `WKWebView` с **macOS** без runtime-зависимостей. Для **Windows** и **Linux** он тоже написан, но с iPhone там пока не проверен: что известно про [Windows](#windows-с-iphone-пока-не-проверено) и [Linux](#linux-с-iphone-пока-не-проверено).
 
 ## 1. Предварительные требования
 
@@ -137,6 +137,30 @@ Server-Sent Events тоже доходят до страницы. Когда с�
 | `Devices on the network cannot use the proxy: there is no terminal …`         | ввод или вывод команды перенаправлен                                          | запустить её в отдельном окне терминала                                                                                                                                        |
 | `Proxy refused … → localhost:4000: only programs on this computer …`          | приложение обращается к серверу на `localhost`, который не указан в `--local` | пусть этот сервер слушает сеть (`0.0.0.0`), а в приложении укажите `http://<ip-мака>:4000`                                                                                     |
 | После остановки `dev` на iPhone пропал интернет                               | прокси Wi-Fi всё ещё указывает на мак                                         | Настроить прокси → Выкл.                                                                                                                                                       |
+
+## Windows: с iPhone пока не проверено
+
+Все [записанные проверки](verification.md) с iPhone сделаны с Mac. Код для Windows написан, и его тесты там проходят, но
+запусков с iPhone никто не записал, поэтому вот что известно, а что нет.
+
+| Что                                               | На Windows                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dev` без `--logs`, `cert`                        | Не нужны ни программы Apple, ни `ios_webkit_debug_proxy`: iPhone обращается к компьютеру по Wi-Fi. Тесты прокси запускались на Windows в CI. **Не проверено:** iPhone в роли клиента. Windows может спросить, можно ли Node.js принимать подключения: без этого iPhone не достучится до прокси. |
+| `devtools`, `--logs`, `vitals`, `keyboard`, `mcp` | Нужны служба Apple на `127.0.0.1:27015` и `ios_webkit_debug_proxy`. **Не проверено** ни с ними, ни с iPhone: запускались только тесты с заменителями.                                                                                                                                           |
+| `doctor`, `devices`                               | **Не проверено:** настоящая служба с iPhone.                                                                                                                                                                                                                                                    |
+| Apple Devices вместо iTunes                       | **Не проверено.** [`ios_webkit_debug_proxy`](https://github.com/google/ios-webkit-debug-proxy#windows) пишет, что работает на Windows, и просит iTunes.                                                                                                                                         |
+
+Тесты запускались в CI на Windows Server с Node.js 22, 24 и 26, последний раз для версии 0.4.2; то, что изменилось с тех пор,
+пройдёт их там перед следующим релизом.
+
+Если хотите попробовать:
+
+1. Установите **iTunes** или **Apple Devices** из Microsoft Store.
+2. Установите `ios_webkit_debug_proxy` через [Scoop](https://scoop.sh): `scoop bucket add extras`, затем `scoop install ios-webkit-debug-proxy`.
+3. Подключите iPhone, разблокируйте его, нажмите **Доверять** и запустите `npx webview-lens doctor --platform ios`.
+
+Получилось или нет, [напишите нам](https://github.com/damilurg/webview-lens/issues/new): версии Windows и iOS, iTunes или
+Apple Devices и что вывел `doctor`.
 
 ## Linux: с iPhone пока не проверено
 

@@ -27,10 +27,11 @@ every time the app restarts, Safari's inspector needs a Mac, the app cannot load
 and the logs stay on the phone.
 
 `webview-lens` is a command-line tool (and three small browser modules) for that page in **Android
-WebView and iOS WKWebView**, from **macOS, Windows or Linux** (an iPhone from Linux is [not checked yet](docs/ios.md#linux-not-checked-with-an-iphone-yet)):
+WebView and iOS WKWebView**, from **macOS, Windows or Linux** (an iPhone
+from [Windows](docs/ios.md#windows-not-checked-with-an-iphone-yet) or [Linux](docs/ios.md#linux-not-checked-with-an-iphone-yet) is not checked yet):
 
 - **Chrome DevTools at a fixed `http://localhost:3300`**: after an app restart, one click on
-  _Reconnect DevTools_ brings the same tab back on the new page. iPhone included, on Windows too.
+  _Reconnect DevTools_ brings the same tab back on the new page. iPhone included.
 - **Your localhost dev server inside the app** under its real HTTPS address, with hot reload, the
   session cookie and the JS bridge intact. No changes to the app or the frontend.
 - **The page's `console.log`, errors and failed requests in your terminal.**
@@ -56,7 +57,7 @@ SvelteKit, Angular, Webpack or any HTTP server.
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `webview-lens init`         | Detects your bundler (`next`, `nuxt`, `sveltekit`, `angular`, `vite`, `webpack`) and creates `webview-lens.config.json`                                                                                                                                    |
 | `webview-lens dev`          | Serves the stand's HTTPS origin from your local dev server (Android: CDP `Fetch`; iOS: selective HTTPS MITM) with HMR and `--logs`; `--transport wifi` keeps an Android phone without a cable, also after the network drops (covered by tests only so far) |
-| `webview-lens devtools`     | Full Chrome DevTools at a **fixed** `http://localhost:3300` (same address after app restarts; bridges iOS WIP ↔ CDP on Windows & macOS)                                                                                                                    |
+| `webview-lens devtools`     | Full Chrome DevTools at a **fixed** `http://localhost:3300` (same address after app restarts; bridges iOS WIP ↔ CDP)                                                                                                                                       |
 | `webview-lens cert`         | Generates a local X.509 v3 Root CA and prints a terminal QR code to install `.mobileconfig` on a test iPhone                                                                                                                                               |
 | `webview-lens vitals`       | Lab LCP, FCP, CLS, INP, TTFB, Long Tasks, JS Heap and marks from a real phone + `--throttle`, `--cpu`, and CI `--budget`                                                                                                                                   |
 | `webview-lens doctor`       | Diagnoses everything blocking the connection (`adb`, `usbmuxd`, `ios_webkit_debug_proxy`, screen lock, debuggable WebViews)                                                                                                                                |
@@ -86,7 +87,7 @@ SvelteKit, Angular, Webpack or any HTTP server.
 | Android                          | **5.0** (API 21)                                                                               | `adb reverse` (for `--hmr-port`) needs 5.0; the old `ps` of Android 5–7 is supported.                                                                                                                                                            |
 | Android System WebView / Chrome  | `devtools`: any debuggable WebView · `dev`: **80** · `vitals`: **77** (LCP, CLS), **96** (INP) | CDP `Fetch` (74+) and the injected WebSocket bridge (80+). Android 7+ gets WebView updates from Google Play.                                                                                                                                     |
 | iOS                              | **16.4** with `webView.isInspectable = true`                                                   | Older iOS: only development builds run from Xcode are inspectable. `dev` (MITM) works on any iOS that trusts a user CA.                                                                                                                          |
-| Computer                         | macOS, Windows 10/11, Linux                                                                    | iOS: macOS and Windows (Apple Devices or iTunes, `ios_webkit_debug_proxy`). Linux with an iPhone is not checked yet: [what is known](docs/ios.md#linux-not-checked-with-an-iphone-yet).                                                          |
+| Computer                         | macOS, Windows 10/11, Linux                                                                    | iOS: macOS (`ios_webkit_debug_proxy`). [Windows](docs/ios.md#windows-not-checked-with-an-iphone-yet) and [Linux](docs/ios.md#linux-not-checked-with-an-iphone-yet) are not checked with an iPhone yet.                                           |
 | Frontend                         | any framework or plain HTML                                                                    | Presets for Next.js, Nuxt, SvelteKit, Angular, Vite, Webpack.                                                                                                                                                                                    |
 
 Node.js versions are tested in CI. The phone-side minimums follow from the protocol features and
@@ -95,7 +96,7 @@ browser APIs `webview-lens` uses.
 **Setup on the phone:**
 
 - **Android:** USB debugging enabled (or Wireless debugging and `webview-lens pair android`, Android 11+) and a test build calling `WebView.setWebContentsDebuggingEnabled(true)`.
-- **iOS (macOS & Windows):** a test build with `webView.isInspectable = true`, _Settings → Safari → Advanced → Web Inspector_ enabled. For `devtools`/`vitals`/`--logs`: `ios_webkit_debug_proxy` (auto-started) and Apple Devices / iTunes on Windows. See [docs/ios.md](docs/ios.md).
+- **iOS (macOS; Windows and Linux not checked with an iPhone yet):** a test build with `webView.isInspectable = true`, _Settings → Safari → Advanced → Web Inspector_ enabled. For `devtools`/`vitals`/`--logs`: `ios_webkit_debug_proxy` (auto-started) and Apple Devices / iTunes on Windows. See [docs/ios.md](docs/ios.md).
 
 ## Quick Start
 
@@ -114,7 +115,7 @@ Also mirrored to [GitHub Packages](https://github.com/damilurg/webview-lens/pkgs
 # Android (auto-detects Vite / Next.js / Webpack / Nuxt / Angular)
 npx webview-lens dev http://localhost:5173 --cmd "npm run dev" --logs
 
-# iOS (macOS or Windows — run `npx webview-lens cert` once on the test iPhone)
+# iOS (run `npx webview-lens cert` once on the test iPhone)
 npx webview-lens dev http://localhost:5173 --platform ios --remote https://stand.example.com --cmd "npm run dev" --logs
 ```
 
@@ -158,7 +159,7 @@ npx webview-lens devtools --logs
 npx webview-lens devtools --platform ios --logs
 ```
 
-Opens Chrome DevTools at `http://localhost:3300` without `devtools://` copy-pasting or broken page IDs after app restarts. On iOS, the built-in RFC 6455 WebSocket server translates WebKit Inspector Protocol (WIP) ↔ Chrome DevTools Protocol (CDP), so Chrome DevTools works identically on Windows and macOS. Set `DEVTOOLS_FRONTEND_ORIGIN` to use an internal mirror behind corporate VPNs.
+Opens Chrome DevTools at `http://localhost:3300` without `devtools://` copy-pasting or broken page IDs after app restarts. On iOS, the built-in RFC 6455 WebSocket server translates WebKit Inspector Protocol (WIP) ↔ Chrome DevTools Protocol (CDP), so Chrome DevTools works with an iPhone page as well (checked on macOS). Set `DEVTOOLS_FRONTEND_ORIGIN` to use an internal mirror behind corporate VPNs.
 
 ## Lab Web Vitals & CI Budgets
 

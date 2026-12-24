@@ -66,6 +66,30 @@ describe('Feature: Cross-platform iOS USB Discovery & WKWebView Inspector (macOS
             assert.equal(report.platform, 'ios');
             assert.equal(report.checks[0]?.ok, false);
             assert.match(report.checks[0]?.message ?? '', /Apple|iTunes|27015/i);
+            assert.match(
+                report.checks[0]?.message ?? '',
+                /iOS on Windows has not been checked with an iPhone/,
+            );
+        });
+
+        it('Given win32 with an iPhone and no proxy, When doctor runs, Then the passed check does not claim support, and the failed one gives commands that install it', async () => {
+            const { checks } = await createIosDriver({
+                platform: 'win32',
+                listIosDevices: async () => ({
+                    available: true,
+                    devices: [
+                        { deviceId: 1, udid: 'UDID1', connectionType: 'USB', productId: 4776 },
+                    ],
+                }),
+                findIwdp: () => ({ iwdp: undefined, checked: ['PATH'] }),
+                listIwdpDevices: async () => null,
+                listIwdpPages: async () => null,
+                lanAddresses: () => ['192.168.1.5'],
+            }).doctor();
+
+            assert.equal(checks[0]?.ok, true);
+            assert.match(checks[0]?.message ?? '', /Windows has not been checked with an iPhone/);
+            assert.match(checks[1]?.message ?? '', /scoop bucket add extras/);
         });
     });
 

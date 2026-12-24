@@ -27,10 +27,11 @@
 `localhost`, а логи остаются на телефоне.
 
 `webview-lens` — консольная утилита (и три небольших браузерных модуля) для такой страницы в
-**Android WebView и iOS WKWebView**, с **macOS, Windows или Linux** (iPhone с Linux [пока не проверен](ios.md#linux-с-iphone-пока-не-проверено)):
+**Android WebView и iOS WKWebView**, с **macOS, Windows или Linux** (iPhone с
+[Windows](ios.md#windows-с-iphone-пока-не-проверено) и [Linux](ios.md#linux-с-iphone-пока-не-проверено) пока не проверен):
 
 - **Chrome DevTools на постоянном `http://localhost:3300`**: после перезапуска приложения один клик
-  по _Reconnect DevTools_ возвращает ту же вкладку на новую страницу. В том числе для iPhone и на Windows.
+  по _Reconnect DevTools_ возвращает ту же вкладку на новую страницу. В том числе для iPhone.
 - **Ваш локальный dev-сервер внутри приложения** под его настоящим HTTPS-адресом, с горячей
   перезагрузкой, сессионной кукой и JS-bridge. Без правок приложения и фронтенда.
 - **`console.log`, ошибки и упавшие запросы страницы в вашем терминале.**
@@ -56,7 +57,7 @@ Vite, Next.js, Nuxt, SvelteKit, Angular, Webpack или любой HTTP-серв
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `webview-lens init`         | Определяет сборщик (`next`, `nuxt`, `sveltekit`, `angular`, `vite`, `webpack`) и создаёт `webview-lens.config.json`                                                                                                                               |
 | `webview-lens dev`          | Подменяет HTTPS-домен стенда вашим локальным dev-сервером (Android: CDP `Fetch`; iOS: selective HTTPS MITM) с HMR и `--logs`; `--transport wifi` держит Android-телефон без кабеля, в том числе после обрыва сети (пока проверено только тестами) |
-| `webview-lens devtools`     | Полноценный Chrome DevTools на **постоянном** `http://localhost:3300` (тот же адрес после перезапуска приложения; на iOS работает через WIP ↔ CDP мост на Windows и macOS)                                                                        |
+| `webview-lens devtools`     | Полноценный Chrome DevTools на **постоянном** `http://localhost:3300` (тот же адрес после перезапуска приложения; на iOS работает через WIP ↔ CDP мост)                                                                                           |
 | `webview-lens cert`         | Генерирует локальный X.509 v3 Root CA и выводит QR-код в терминал для установки `.mobileconfig` на тестовый iPhone                                                                                                                                |
 | `webview-lens vitals`       | Лабораторные LCP, FCP, CLS, INP, TTFB, Long Tasks, JS Heap и `performance.mark` на реальном телефоне + `--throttle`, `--cpu` и CI-флаг `--budget`                                                                                                 |
 | `webview-lens doctor`       | Пошаговая диагностика подключения (`adb`, `usbmuxd`, `ios_webkit_debug_proxy`, экран блокировки, доступные WebView)                                                                                                                               |
@@ -75,18 +76,18 @@ Vite, Next.js, Nuxt, SvelteKit, Angular, Webpack или любой HTTP-серв
 
 ## Требования
 
-| Компонент                        | Минимум                                                                                            | Примечания                                                                                                                                                           |
-| -------------------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Node.js для CLI                  | **22.4**                                                                                           | Проверяется в CI на **22, 24 и 26** (Linux, macOS, Windows). Node 20 не поддерживается: нет глобального `WebSocket`, EOL.                                            |
-| Node.js для разработки проекта   | **22.18**                                                                                          | Тесты запускают `.ts` напрямую; `.nvmrc` указывает 26.                                                                                                               |
-| `webview-lens/rum` (на странице) | **Chrome / Android WebView 80**, **Safari / iOS 13.4**                                             | Синтаксис ES2020; сборщик может транспилировать ниже.                                                                                                                |
-| `webview-lens/rum/server`        | любая среда с Fetch API                                                                            | Node 18+, Edge, Bun, Deno, Cloudflare Workers.                                                                                                                       |
-| `adb`                            | Android platform-tools с `adb reverse`                                                             | Ищется автоматически в `ADB`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, Android SDK, `PATH` и `~/Downloads`.                                                               |
-| Android                          | **5.0** (API 21)                                                                                   | `adb reverse` (для `--hmr-port`) требует 5.0; старый `ps` в Android 5–7 поддерживается.                                                                              |
-| Android System WebView / Chrome  | `devtools`: любой отлаживаемый WebView · `dev`: **80** · `vitals`: **77** (LCP, CLS), **96** (INP) | CDP `Fetch` (74+) и внедряемый мост WebSocket (80+). На Android 7+ WebView обновляется через Google Play.                                                            |
-| iOS                              | **16.4** с `webView.isInspectable = true`                                                          | На более старых iOS инспектировать можно только development-сборки, запущенные из Xcode. `dev` (MITM) работает на любой iOS, доверяющей пользовательскому CA.        |
-| Компьютер                        | macOS, Windows 10/11, Linux                                                                        | iOS: macOS и Windows (Apple Devices или iTunes, `ios_webkit_debug_proxy`). Linux с iPhone пока не проверен: [что известно](ios.md#linux-с-iphone-пока-не-проверено). |
-| Фронтенд                         | любой фреймворк или обычный HTML                                                                   | Пресеты для Next.js, Nuxt, SvelteKit, Angular, Vite, Webpack.                                                                                                        |
+| Компонент                        | Минимум                                                                                            | Примечания                                                                                                                                                                 |
+| -------------------------------- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Node.js для CLI                  | **22.4**                                                                                           | Проверяется в CI на **22, 24 и 26** (Linux, macOS, Windows). Node 20 не поддерживается: нет глобального `WebSocket`, EOL.                                                  |
+| Node.js для разработки проекта   | **22.18**                                                                                          | Тесты запускают `.ts` напрямую; `.nvmrc` указывает 26.                                                                                                                     |
+| `webview-lens/rum` (на странице) | **Chrome / Android WebView 80**, **Safari / iOS 13.4**                                             | Синтаксис ES2020; сборщик может транспилировать ниже.                                                                                                                      |
+| `webview-lens/rum/server`        | любая среда с Fetch API                                                                            | Node 18+, Edge, Bun, Deno, Cloudflare Workers.                                                                                                                             |
+| `adb`                            | Android platform-tools с `adb reverse`                                                             | Ищется автоматически в `ADB`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, Android SDK, `PATH` и `~/Downloads`.                                                                     |
+| Android                          | **5.0** (API 21)                                                                                   | `adb reverse` (для `--hmr-port`) требует 5.0; старый `ps` в Android 5–7 поддерживается.                                                                                    |
+| Android System WebView / Chrome  | `devtools`: любой отлаживаемый WebView · `dev`: **80** · `vitals`: **77** (LCP, CLS), **96** (INP) | CDP `Fetch` (74+) и внедряемый мост WebSocket (80+). На Android 7+ WebView обновляется через Google Play.                                                                  |
+| iOS                              | **16.4** с `webView.isInspectable = true`                                                          | На более старых iOS инспектировать можно только development-сборки, запущенные из Xcode. `dev` (MITM) работает на любой iOS, доверяющей пользовательскому CA.              |
+| Компьютер                        | macOS, Windows 10/11, Linux                                                                        | iOS: macOS (`ios_webkit_debug_proxy`). [Windows](ios.md#windows-с-iphone-пока-не-проверено) и [Linux](ios.md#linux-с-iphone-пока-не-проверено) с iPhone пока не проверены. |
+| Фронтенд                         | любой фреймворк или обычный HTML                                                                   | Пресеты для Next.js, Nuxt, SvelteKit, Angular, Vite, Webpack.                                                                                                              |
 
 Версии Node.js проверяются в CI. Минимумы на стороне телефона следуют из возможностей протоколов и
 браузерных API, которые использует `webview-lens`.
@@ -94,7 +95,7 @@ Vite, Next.js, Nuxt, SvelteKit, Angular, Webpack или любой HTTP-серв
 **Настройка телефона:**
 
 - **Android:** включена отладка по USB (или отладка по Wi-Fi и `webview-lens pair android`, Android 11+), тестовая сборка вызывает `WebView.setWebContentsDebuggingEnabled(true)`.
-- **iOS (macOS и Windows):** в тестовой сборке выставлено `webView.isInspectable = true`, на iPhone включён _Настройки → Safari → Дополнительно → Веб-инспектор_. Для `devtools`/`vitals`/`--logs` нужен `ios_webkit_debug_proxy` (запускается автоматически) и Apple Devices / iTunes на Windows. Подробнее: [docs/ru/ios.md](ios.md).
+- **iOS (macOS; Windows и Linux с iPhone пока не проверены):** в тестовой сборке выставлено `webView.isInspectable = true`, на iPhone включён _Настройки → Safari → Дополнительно → Веб-инспектор_. Для `devtools`/`vitals`/`--logs` нужен `ios_webkit_debug_proxy` (запускается автоматически) и Apple Devices / iTunes на Windows. Подробнее: [docs/ru/ios.md](ios.md).
 
 ## Быстрый старт
 
@@ -113,7 +114,7 @@ npx webview-lens dev
 # Android (автоопределение Vite / Next.js / Webpack / Nuxt / Angular)
 npx webview-lens dev http://localhost:5173 --cmd "npm run dev" --logs
 
-# iOS (macOS или Windows — предварительно один раз выполните `npx webview-lens cert`)
+# iOS (предварительно один раз выполните `npx webview-lens cert`)
 npx webview-lens dev http://localhost:5173 --platform ios --remote https://stand.example.com --cmd "npm run dev" --logs
 ```
 

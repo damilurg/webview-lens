@@ -47,7 +47,9 @@ export const iwdpInstallDirs = (platform: string, home: string): string[] => {
 
 /** How to install the proxy on this system. Homebrew has it for Linux too; Ubuntu 24.04 has no package. */
 export const iwdpInstallHint = (platform: string): string => {
-    if (platform === 'win32') return 'scoop install ios-webkit-debug-proxy';
+    if (platform === 'win32') {
+        return 'scoop bucket add extras, then scoop install ios-webkit-debug-proxy';
+    }
     if (platform === 'linux') {
         return 'brew install ios-webkit-debug-proxy, or build it from source: https://github.com/google/ios-webkit-debug-proxy#linux';
     }

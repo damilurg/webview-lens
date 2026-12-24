@@ -97,7 +97,7 @@ export const PAGES: readonly Page[] = [
         route: '/ios',
         title: 'Debug iOS WKWebView on macOS and Windows',
         description:
-            'Inspect iOS WKWebView and Safari in Chrome DevTools on Windows and macOS with usbmuxd and ios_webkit_debug_proxy, and run a local dev server inside an iOS app.',
+            'Inspect iOS WKWebView and Safari in Chrome DevTools with usbmuxd and ios_webkit_debug_proxy, and run a local dev server inside an iOS app. Checked on macOS, not yet with an iPhone on Windows.',
     },
     {
         source: 'docs/ssr.md',
@@ -215,7 +215,7 @@ export const PAGES: readonly Page[] = [
         route: '/ru/ios',
         title: 'Отладка iOS WKWebView на macOS и Windows',
         description:
-            'Инспекция iOS WKWebView и Safari в Chrome DevTools на Windows и macOS через usbmuxd и ios_webkit_debug_proxy, локальный dev-сервер внутри iOS-приложения.',
+            'Инспекция iOS WKWebView и Safari в Chrome DevTools через usbmuxd и ios_webkit_debug_proxy, локальный dev-сервер внутри iOS-приложения. Проверено на macOS, на Windows с iPhone пока нет.',
     },
     {
         source: 'docs/ru/ssr.md',
