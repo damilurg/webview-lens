@@ -130,6 +130,22 @@ that left the network, and the page waits for answers that do not come.
 
 While the phone is away its page is not served by your computer: what it asks for then may go to the stand.
 
+## `dev` waits for a phone while another one is connected
+
+"Waiting for phone "R5CR30ABCDE", which this command started with …" (Android): `dev` stays with the phone it found
+first, so that the stand's cookies and your local page do not go to another one by accident. Connect that phone
+again, by cable or over Wi-Fi, and the page loads by itself. To work with the other phone, stop `dev` and start it
+again; for both at once, see [several devices](../README.md#several-devices-at-once).
+
+`devtools`, `keyboard` and `vitals` take the phone that is connected, or the one in `--serial`. Covered by tests only,
+not yet checked on a phone.
+
+## A command says that the page or the phone did not answer
+
+"The page did not answer in …" or "DevTools of the page did not answer in …": the connection is there and the page is
+silent. Usually the app is in the background, where Android freezes it, or the phone is locked. Bring the app to the
+front: the command tries again by itself, every few seconds.
+
 In every command, an adb call that gets no answer is stopped after 15 seconds at most (pairing: 30), with
 "adb did not answer in …". Meanwhile the command goes on working: the DevTools address opens, and Ctrl+C does not wait
 for that call.

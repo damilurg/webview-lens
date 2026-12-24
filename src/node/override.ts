@@ -17,6 +17,7 @@ import {
     stripTrailingSlashes,
     toWebSocketUrl,
 } from '../shared/utils.ts';
+import { answerInTime } from '../core/scope.ts';
 import { type Cdp, connectCdp, type DevtoolsPage } from './cdp.ts';
 import { BINDING, bridgeShim, RECEIVER } from './bridge-shim.ts';
 import { createLogger } from './logger.ts';
@@ -54,6 +55,9 @@ const DROP_REQUEST = new Set([
 ]);
 
 const MIB = 1024 * 1024;
+
+/** For the page to take the override. Its load after that has no limit: a local server may compile first. */
+const SET_UP_TIMEOUT_MS = 15_000;
 
 /**
  * The longest answer passed to the WebView: it goes as one DevTools message in base64, a third
@@ -665,26 +669,28 @@ export const startOverride = async ({
 
     const shim = bridgeShim(mapper.remoteOrigin, wsPrefixes, hmrPorts);
 
-    await cdp.send('Page.enable');
-    await cdp.send('Network.enable');
-    await cdp.send('Runtime.enable');
-    await cdp.send('Runtime.addBinding', { name: BINDING });
-    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: shim });
+    const setUp = async () => {
+        await cdp.send('Page.enable');
+        await cdp.send('Network.enable');
+        await cdp.send('Runtime.enable');
+        await cdp.send('Runtime.addBinding', { name: BINDING });
+        await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: shim });
 
-    const check = await sendDecoded(
-        cdp,
-        'Runtime.evaluate',
-        { expression: `new Function(${JSON.stringify(shim)}); 'ok'` },
-        decodeEvaluateResult,
-    );
+        const check = await sendDecoded(
+            cdp,
+            'Runtime.evaluate',
+            { expression: `new Function(${JSON.stringify(shim)}); 'ok'` },
+            decodeEvaluateResult,
+        );
 
-    if (check.exception !== undefined) {
-        throw new Error(`WebSocket bridge script: ${check.exception}`);
-    }
+        if (check.exception !== undefined) {
+            throw new Error(`WebSocket bridge script: ${check.exception}`);
+        }
 
-    await cdp.send('Fetch.enable', {
-        patterns: [...mapper.fetchPatterns],
-    });
+        await cdp.send('Fetch.enable', {
+            patterns: [...mapper.fetchPatterns],
+        });
+    };
 
     const reload = async () => {
         await cdp.send('Page.reload', { ignoreCache: true });
@@ -699,13 +705,20 @@ export const startOverride = async ({
         await cdp.send('Page.navigate', { url: mapper.entryUrl });
     };
 
-    await ensureOnTarget();
-
     void cdp.closed.then(() => {
         detachTelemetry?.();
         gone.abort();
         dropAllSockets();
     });
+
+    try {
+        await answerInTime(setUp(), SET_UP_TIMEOUT_MS);
+        await ensureOnTarget();
+    } catch (error) {
+        // The caller gets no session to close.
+        cdp.close();
+        throw error;
+    }
 
     return { reload, close: () => cdp.close(), closed: cdp.closed };
 };

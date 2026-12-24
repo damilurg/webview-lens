@@ -1,5 +1,6 @@
 // Android implementation of DeviceDriver and InspectorSession over ADB + Chrome DevTools Protocol.
 
+import { answerInTime } from '../../core/scope.ts';
 import { errorMessage } from '../../shared/utils.ts';
 import {
     AdbNotFoundError,
@@ -107,6 +108,9 @@ export const createCdpInspectorSession = (cdp: Cdp): InspectorSession => {
         },
     };
 };
+
+/** The page answers at once, unless its app is frozen in the background or the phone is gone. */
+const CONNECT_TIMEOUT_MS = 10_000;
 
 export interface AndroidDriverDeps {
     findAdb?: typeof findAdb;
@@ -276,8 +280,16 @@ export const createAndroidDriver = (deps: AndroidDriverDeps = {}): DeviceDriver 
         async connectInspector(target: InspectableTarget): Promise<InspectorSession> {
             const cdp = await connectCdpFn(target.debuggerUrl);
 
-            await cdp.send('Page.enable');
-            await cdp.send('Network.enable');
+            try {
+                await answerInTime(
+                    cdp.send('Page.enable').then(() => cdp.send('Network.enable')),
+                    CONNECT_TIMEOUT_MS,
+                );
+            } catch (error) {
+                // Nobody else holds this connection yet.
+                cdp.close();
+                throw error;
+            }
 
             return createCdpInspectorSession(cdp);
         },

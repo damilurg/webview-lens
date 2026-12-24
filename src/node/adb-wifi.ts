@@ -9,6 +9,7 @@
 // A phone that comes back can have another port (Wireless debugging was off and on), another address
 // or the name adb gives it over mDNS, so it is known by `ro.serialno`, never by its place in the list.
 
+import { pause } from '../core/scope.ts';
 import { errorMessage, sleep } from '../shared/utils.ts';
 import { isConnected, isPhoneAddress, parseMdnsServices } from './adb-pair.ts';
 import { type ListedAdbDevice, parseDeviceList } from './adb.ts';
@@ -23,6 +24,8 @@ const wifiLog = createLogger('wifi');
 const PHONE_TIMEOUT_MS = 5000;
 
 export interface WifiPhone {
+    /** Which phone it is: `ro.serialno`, the same after each connect(). */
+    id: string;
     /** What adb calls the phone now. It can differ after each connect(). */
     serial: string;
     /** adb, watched: a call the phone does not answer settles `lost`, and `lost` ends the others. */
@@ -35,7 +38,7 @@ export interface WifiPhone {
 
 export interface WifiLink {
     /** The phone, as soon as it answers over Wi-Fi; after a drop, the same phone again. */
-    connect(): Promise<WifiPhone>;
+    connect(signal?: AbortSignal): Promise<WifiPhone>;
 }
 
 export interface WifiLinkOptions {
@@ -83,11 +86,16 @@ export const createWifiLink = ({
     let warnedAbout: string | undefined;
     /** The dead connection being closed: a new one waits for that. */
     let closing: Promise<unknown> | undefined;
+    /** Ends the calls of connect(). */
+    let stop: AbortSignal | undefined;
 
     /** An adb call whose failure means "no": the phone is gone, or there is nothing to close. */
-    const attempt = async (args: string[]): Promise<string | undefined> => {
+    const attempt = async (
+        args: string[],
+        options = stop ? { signal: stop } : {},
+    ): Promise<string | undefined> => {
         try {
-            return await run(args);
+            return await run(args, options);
         } catch (error) {
             wifiLog.debug(`adb ${args[0] === '-s' ? args.slice(2).join(' ') : args.join(' ')}`, {
                 failed: errorMessage(error).split('\n')[0],
@@ -153,9 +161,9 @@ export const createWifiLink = ({
 
     /** The phone, or what to say while there is none. */
     const find = async (): Promise<Phone | string> => {
-        const listed = parseDeviceList(await run(['devices', '-l'])).filter(
-            ({ transport }) => transport === 'wifi',
-        );
+        const listed = parseDeviceList(
+            await run(['devices', '-l'], stop ? { signal: stop } : {}),
+        ).filter(({ transport }) => transport === 'wifi');
         const phones: Phone[] = [];
 
         for (const device of listed) {
@@ -232,8 +240,8 @@ export const createWifiLink = ({
             if (lost.signal.aborted) return;
             lost.abort();
             sayLost();
-            // Takes the port forwards of the phone along.
-            closing = attempt(['disconnect', serial]);
+            // Takes the port forwards of the phone along, also when the command is being stopped.
+            closing = attempt(['disconnect', serial], {});
         };
         const watched: AsyncAdbRunner = async (args, { signal } = {}) => {
             const ended =
@@ -258,6 +266,7 @@ export const createWifiLink = ({
         };
 
         return {
+            id,
             serial,
             adb: { run: watched, atExit },
             lost: lost.signal,
@@ -287,20 +296,24 @@ export const createWifiLink = ({
     };
 
     return {
-        connect: async () => {
+        connect: async (signal = new AbortController().signal) => {
             const started = Date.now();
             let lastHint = '';
+
+            stop = signal;
 
             for (;;) {
                 let hint: string;
 
                 await closing;
+                signal.throwIfAborted();
                 try {
                     const found = await find();
 
                     if (typeof found !== 'string') return await attach(found);
                     hint = found;
                 } catch (error) {
+                    signal.throwIfAborted();
                     hint = describeAdbError(error);
                 }
                 if (known) sayLost();
@@ -311,7 +324,7 @@ export const createWifiLink = ({
                     log(`… ${hint}`);
                     lastHint = hint;
                 }
-                await sleep(intervalMs);
+                await pause(intervalMs, signal);
             }
         },
     };

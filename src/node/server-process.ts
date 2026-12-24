@@ -48,13 +48,15 @@ export interface EnsureServerOptions {
     log?: (line: string) => void;
 }
 
-/**
- * Waits until `url` answers. Starts `command` first when the server is down and the URL is local.
- * Returns the started server (to stop it on exit) or undefined when it was already running.
- */
-export const ensureServer = async (
+export interface WaitForServerOptions extends EnsureServerOptions {
+    /** The server that was started, at once: it must not outlive a command that is stopped meanwhile. */
+    onStart?: (server: StartedServer) => void;
+}
+
+/** ensureServer for the commands, which stop what they started. */
+export const waitForServer = async (
     url: string,
-    { command, log = serverLog.info }: EnsureServerOptions = {},
+    { command, log = serverLog.info, onStart }: WaitForServerOptions = {},
 ): Promise<StartedServer | undefined> => {
     if (await isServerUp(url)) return undefined;
 
@@ -64,13 +66,14 @@ export const ensureServer = async (
     if (command && isLocalhost) {
         log(`Starting the local server: ${command}`);
         server = spawnServer(command, { log });
+        onStart?.(server);
     }
     if (!server) {
         log(`… Local server ${url} does not respond: start it (or pass --cmd), waiting`);
     }
 
     while (!(await isServerUp(url))) {
-        if (server && server.process.exitCode !== null) {
+        if (server && (server.process.exitCode !== null || server.process.signalCode !== null)) {
             throw new Error('The local server did not start: see the [server] output above');
         }
         await sleep(1000);
@@ -79,3 +82,12 @@ export const ensureServer = async (
 
     return server;
 };
+
+/**
+ * Waits until `url` answers. Starts `command` first when the server is down and the URL is local.
+ * Returns the started server (to stop it on exit) or undefined when it was already running.
+ */
+export const ensureServer = (
+    url: string,
+    options: EnsureServerOptions = {},
+): Promise<StartedServer | undefined> => waitForServer(url, options);

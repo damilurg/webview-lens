@@ -177,6 +177,12 @@ export const createFakeAdb = ({
 
             return name;
         },
+        /** The phone on a cable, where adb calls it by its id. */
+        plug: (phone: FakeWifiPhone): string => {
+            connected.set(phone.id, { phone, state: 'device' });
+
+            return phone.id;
+        },
         setState: (serial: string, state: string) => {
             const entry = connected.get(serial);
 

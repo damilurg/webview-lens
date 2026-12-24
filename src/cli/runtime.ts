@@ -3,15 +3,21 @@
 
 import { fileURLToPath } from 'node:url';
 
+import { createSession, type SessionDevice, type SessionOptions } from '../core/session.ts';
+import { pause, type Scope } from '../core/scope.ts';
 import { releaseForwards, resolveAdb } from '../node/adb.ts';
 import { cancelAdbCalls } from '../node/adb-async.ts';
 import type { ProjectConfig } from '../node/config.ts';
-import { ensureIwdp } from '../node/drivers/ios/iwdp.ts';
+import type { DeviceDriver, InspectableTarget } from '../node/drivers/types.ts';
+import { defaultSpawnIwdp, ensureIwdp } from '../node/drivers/ios/iwdp.ts';
 import { readPackageJson } from '../node/fs-utils.ts';
+import { createLogger } from '../node/logger.ts';
 import { fromGitBashPath } from '../node/paths.ts';
 import { str } from '../shared/decode.ts';
-import { errorMessage, sleep } from '../shared/utils.ts';
-import { terminal } from './output.ts';
+import { errorMessage } from '../shared/utils.ts';
+import { pageLog, terminal } from './output.ts';
+
+const sessionLog = createLogger('session');
 
 /** Runs `cleanup` once on exit, Ctrl+C or SIGTERM. `interruptCode`: the exit code of the last two. */
 export const registerCleanup = (cleanup: () => void, interruptCode = 0): void => {
@@ -48,42 +54,76 @@ export const basePathOptions = (cfg: ProjectConfig) => ({
     ...(cfg.bypass ? { bypassPrefixes: cfg.bypass.map(fromGitBashPath) } : {}),
 });
 
+/** Runs a session (see createSession) until the command ends, which closes it. */
+export const runSession = <Device extends SessionDevice, Page>(
+    steps: SessionOptions<Device, Page>,
+): Promise<void> => {
+    const session = createSession({
+        onAttachError: (error) => terminal.error(errorMessage(error)),
+        onReleaseError: (error) => sessionLog.warn(`release failed: ${errorMessage(error)}`),
+        onChange: ({ status, failures }) => sessionLog.debug(status, { failures }),
+        ...steps,
+    });
+
+    registerCleanup(() => {
+        void session.close();
+    });
+    // Its end is in `finished`.
+    void session.connect().catch(() => undefined);
+
+    return session.finished;
+};
+
+/** Attaching for logs and measurements only: the page has nothing to load meanwhile. */
+export const ATTACH_TIMEOUT_MS = 15_000;
+
 export interface TelemetryLoopOptions<T extends { url: string; title?: string }> {
-    waitTarget: () => Promise<T>;
-    attach: (target: T) => Promise<{ closed: Promise<void>; detach: () => void }>;
+    waitTarget: (signal: AbortSignal) => Promise<T>;
+    /** What it opens is handed over to `scope`. */
+    attach: (target: T, scope: Scope) => Promise<{ closed: Promise<void> }>;
     streamLogs: boolean;
     onTarget?: (target: T) => void;
     idleDelayMs?: number;
 }
 
+/** The logs of a page through its driver's session, which `scope` closes. */
+export const attachLogs = async (
+    driver: Pick<DeviceDriver, 'connectInspector'>,
+    target: InspectableTarget,
+    { own }: Scope,
+): Promise<{ closed: Promise<void> }> => {
+    const session = await driver.connectInspector(target);
+
+    // First of all: a page on iOS takes one inspector, and one left open keeps the next one out.
+    own(session.close);
+    own((await session.attachTelemetry?.(pageLog)) ?? (() => undefined));
+
+    return { closed: session.closed };
+};
+
 /** Waits for a page, streams its logs until it closes, then waits for the next one. */
-export const runTelemetryLoop = async <T extends { url: string; title?: string }>({
+export const runTelemetryLoop = <T extends { url: string; title?: string }>({
     waitTarget,
     attach,
     streamLogs,
     onTarget,
     idleDelayMs = 5000,
-}: TelemetryLoopOptions<T>): Promise<never> => {
-    for (;;) {
-        const target = await waitTarget();
+}: TelemetryLoopOptions<T>): Promise<void> =>
+    runSession({
+        findDevice: () => Promise.resolve({}),
+        findPage: async (_device, { signal }) => ({ page: await waitTarget(signal) }),
+        attach: async (target, scope) => {
+            onTarget?.(target);
+            if (!streamLogs) return { ended: pause(idleDelayMs, scope.signal) };
 
-        onTarget?.(target);
-        if (!streamLogs) {
-            await sleep(idleDelayMs);
-            continue;
-        }
-        try {
-            const { closed, detach } = await attach(target);
+            const { closed } = await attach(target, scope);
 
             terminal.line(`Live logs attached to ${target.url}`);
-            await closed;
-            detach();
-        } catch (error) {
-            terminal.error(errorMessage(error));
-            await sleep(2000);
-        }
-    }
-};
+
+            return { ended: closed };
+        },
+        attachTimeoutMs: ATTACH_TIMEOUT_MS,
+    });
 
 /** Frees the ports forwarded to the phone when the command ends. */
 export const releaseForwardsOnExit = (interruptCode?: number): void =>
@@ -103,7 +143,15 @@ export const logAdbPath = (log: (line: string) => void = terminal.line): void =>
 export const ensureIosProxy = async (
     log: (line: string) => void = terminal.line,
 ): Promise<void> => {
-    const iwdpProc = await ensureIwdp({ log });
+    await ensureIwdp({
+        log,
+        // At once: the command may be stopped before the proxy answers.
+        spawnIwdp: (bin, args) => {
+            const started = defaultSpawnIwdp(bin, args);
 
-    if (iwdpProc) registerCleanup(iwdpProc.stop);
+            registerCleanup(started.stop);
+
+            return started;
+        },
+    });
 };

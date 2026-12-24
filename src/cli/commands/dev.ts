@@ -4,8 +4,10 @@
 import readline from 'node:readline';
 
 import { type AdbRunner, removeReversePort } from '../../node/adb.ts';
-import { adbFor, processAdb } from '../../node/adb-async.ts';
+import { adbFor } from '../../node/adb-async.ts';
+import { type CableLink, type CablePhone, createCableLink } from '../../node/adb-cable.ts';
 import { createWifiLink, type WifiPhone } from '../../node/adb-wifi.ts';
+import { openCdp } from '../../node/cdp.ts';
 import { waitForOtherPageOnScreen, waitForPageWithAdb } from '../../node/device.ts';
 import { startDevtoolsLink } from '../../node/devtools-link.ts';
 import { waitForVisibleTarget } from '../../node/drivers/visible-target.ts';
@@ -18,17 +20,19 @@ import type { DeviceDriver } from '../../node/drivers/types.ts';
 import { type OverrideSession, startOverride } from '../../node/override.ts';
 import { resolvePreset } from '../../node/presets.ts';
 import { renderQrTerminal } from '../../node/qr.ts';
-import { ensureServer } from '../../node/server-process.ts';
-import { errorMessage, sleep, stripTrailingSlashes } from '../../shared/utils.ts';
+import { waitForServer, type WaitForServerOptions } from '../../node/server-process.ts';
+import { errorMessage, stripTrailingSlashes } from '../../shared/utils.ts';
 import type { CliContext } from '../context.ts';
 import { startAskingProxy } from '../ios-proxy.ts';
 import {
+    attachLogs,
     basePathOptions,
     ensureIosProxy,
     forever,
     logAdbPath,
     releaseForwardsOnExit,
     registerCleanup,
+    runSession,
     runTelemetryLoop,
 } from '../runtime.ts';
 import { pageLog, requestLog, terminal } from '../output.ts';
@@ -53,9 +57,12 @@ const devSettings = ({ cfg }: CliContext): DevSettings => {
     };
 };
 
-/** The local server is started (when needed) with its output in the terminal. */
-const serverOptions = (command: string | undefined) =>
-    command ? { command, log: terminal.line } : { log: terminal.line };
+/** The local server is started (when needed) with its output in the terminal, and stops with `dev`. */
+const serverOptions = (command: string | undefined): WaitForServerOptions => ({
+    ...(command ? { command } : {}),
+    log: terminal.line,
+    onStart: ({ stop }) => registerCleanup(stop),
+});
 
 /** Says in the terminal when the phone cannot be reaching the proxy (see network.ts). */
 const watchNetwork = (announced: string, proxy: { port: number; connections(): number }) => {
@@ -90,10 +97,8 @@ const devIos = async (ctx: CliContext, driver: DeviceDriver, settings: DevSettin
         );
     }
 
-    const server = await ensureServer(settings.local, serverOptions(cfg.cmd));
-
     // Before the proxy: its port may be taken, and the server must not outlive the command then.
-    if (server) registerCleanup(server.stop);
+    await waitForServer(settings.local, serverOptions(cfg.cmd));
 
     const proxy = await startAskingProxy({
         remote: remoteOrigin,
@@ -131,20 +136,15 @@ const devIos = async (ctx: CliContext, driver: DeviceDriver, settings: DevSettin
 
     return runTelemetryLoop({
         streamLogs: true,
-        waitTarget: () =>
+        waitTarget: (signal) =>
             waitForVisibleTarget(
                 driver,
                 (t) =>
                     t.type === 'page' &&
                     (cfg.match ? t.url.includes(cfg.match) : t.url.startsWith(remoteOrigin)),
-                ctx.targetOptions,
+                { ...ctx.targetOptions, signal },
             ),
-        attach: async (target) => {
-            const session = await driver.connectInspector(target);
-            const detach = (await session.attachTelemetry?.(pageLog)) ?? (() => undefined);
-
-            return { closed: session.closed, detach };
-        },
+        attach: (target, scope) => attachLogs(driver, target, scope),
     });
 };
 
@@ -186,46 +186,31 @@ const createHmrReverser = (hmrPorts: readonly number[]) => {
 };
 
 /** The phone `dev` works with: the one adb lists, or one kept over Wi-Fi. */
-type Phone = Omit<WifiPhone, 'serial'> & { serial?: string };
+type Phone = CablePhone & Partial<Pick<WifiPhone, 'watch'>>;
 
-const connectPhone = ({ transport, serial, targetOptions }: CliContext): (() => Promise<Phone>) => {
-    if (transport === 'wifi') {
-        return createWifiLink({
-            ...(serial ? { serial } : {}),
-            log: targetOptions.log,
-            warn: terminal.error,
-        }).connect;
-    }
+interface PhoneLink {
+    connect(signal: AbortSignal): Promise<Phone>;
+    /** The phone behind the port, once its page is found: the one to stay with. */
+    keep?: CableLink['keep'];
+}
 
-    return () =>
-        Promise.resolve({
-            ...(serial ? { serial } : {}),
-            adb: processAdb,
-            lost: new AbortController().signal,
-            watch: () => () => undefined,
-        });
+const phoneLink = ({ transport, serial, targetOptions: { log } }: CliContext): PhoneLink => {
+    const options = { ...(serial ? { serial } : {}), log };
+
+    return transport === 'wifi'
+        ? createWifiLink({ ...options, warn: terminal.error })
+        : createCableLink(options);
 };
-
-/** Settles once `signal` is aborted. */
-const aborted = (signal: AbortSignal): Promise<'lost'> =>
-    new Promise((resolve) => {
-        if (signal.aborted) resolve('lost');
-        signal.addEventListener('abort', () => resolve('lost'), { once: true });
-    });
 
 const devAndroid = async (ctx: CliContext, settings: DevSettings) => {
     const { cfg, port, isTarget, remoteOrigin } = ctx;
-    const server = await ensureServer(settings.local, serverOptions(cfg.cmd));
+
+    await waitForServer(settings.local, serverOptions(cfg.cmd));
+
     const hmr = createHmrReverser(settings.hmrPorts);
-    const connect = connectPhone(ctx);
+    const phones = phoneLink(ctx);
 
-    if (server || settings.hmrPorts.length > 0) {
-        registerCleanup(() => {
-            hmr.removeAll();
-            server?.stop();
-        });
-    }
-
+    if (settings.hmrPorts.length > 0) registerCleanup(hmr.removeAll);
     logAdbPath();
     releaseForwardsOnExit();
     terminal.line(`Preset: ${settings.presetName} (ws: ${settings.wsPrefixes.join(', ')})`);
@@ -236,48 +221,41 @@ const devAndroid = async (ctx: CliContext, settings: DevSettings) => {
         isTarget,
         log: terminal.error,
     });
-    let session: OverrideSession | undefined;
+    let override: OverrideSession | undefined;
 
     readline.createInterface({ input: process.stdin }).on('line', () => {
-        session?.reload().catch((error: unknown) => {
+        override?.reload().catch((error: unknown) => {
             terminal.error(`Reload failed: ${errorMessage(error)}`);
         });
     });
 
-    /** The page on the phone, or undefined when the phone was lost meanwhile. */
-    const findPage = async ({ serial, adb, lost }: Phone) => {
-        try {
-            return await waitForPageWithAdb(port, isTarget, {
+    return runSession({
+        findDevice: ({ signal }) => phones.connect(signal),
+        findPage: async (phone, { signal }) => {
+            const page = await waitForPageWithAdb(port, isTarget, {
                 ...ctx.targetOptions,
-                ...(serial ? { serial } : {}),
-                adb,
-                signal: lost,
-                // What blocks the page no longer matters then.
+                ...(phone.serial ? { serial: phone.serial } : {}),
+                adb: phone.adb,
+                signal,
+                // What blocks the page no longer matters once the phone is gone.
                 log: (line) => {
-                    if (!lost.aborted) ctx.targetOptions.log(line);
+                    if (!signal.aborted) ctx.targetOptions.log(line);
                 },
             });
-        } catch (error) {
-            if (lost.aborted) return undefined;
-            throw error;
-        }
-    };
+            const kept: Phone = (await phones.keep?.(port, signal)) ?? phone;
 
-    for (;;) {
-        const phone = await connect();
-        const page = await findPage(phone);
+            return { page: { page, phone: kept }, device: kept.id };
+        },
+        attach: async ({ page, phone }, { signal, own }) => {
+            const remote = remoteOrigin ?? new URL(page.url).origin;
 
-        if (!page) continue;
+            if (phone.watch) own(phone.watch(port));
+            await hmr.reverseAll(phone);
+            signal.throwIfAborted();
+            terminal.line(`WebView: ${page.title} (${remote})`);
+            terminal.line(`DevTools of the phone: ${link.url}, open it in Chrome`);
 
-        const remote = remoteOrigin ?? new URL(page.url).origin;
-        const lost = aborted(phone.lost);
-        const stopWatch = phone.watch(port);
-
-        await hmr.reverseAll(phone);
-        terminal.line(`WebView: ${page.title} (${remote})`);
-        terminal.line(`DevTools of the phone: ${link.url}, open it in Chrome`);
-        try {
-            const starting = startOverride({
+            const started = await startOverride({
                 page,
                 remote,
                 local: settings.local,
@@ -289,56 +267,37 @@ const devAndroid = async (ctx: CliContext, settings: DevSettings) => {
                 forwardedHeaders: Boolean(cfg.forwarded),
                 telemetry: ctx.logsEnabled ? pageLog : false,
                 logger: requestLog,
+                // A phone that is gone answers nothing: only closing the connection ends the attach.
+                connect: (url) => openCdp(url, { signal }),
             });
-            // A phone that is gone answers nothing, so the attach alone would never end.
-            const started = await Promise.race([starting, lost]);
 
-            if (started === 'lost') {
-                // Closing the connection to the phone fails the attach: nothing is left of it.
-                starting.then(
-                    (late) => late.close(),
-                    () => undefined,
-                );
-                continue;
-            }
-            session = started;
+            override = started;
+            own(() => {
+                override = undefined;
+            });
             terminal.line(
                 `Override on: ${remote} → ${settings.local}. Enter reloads the page, Ctrl+C exits.`,
             );
-            // Follow the app: a WebView recreated on rotation or a new screen takes over, and the
-            // one we hold stays alive but hidden.
-            const watch = new AbortController();
-            const otherOnScreen = waitForOtherPageOnScreen(port, page.id, isTarget, {
-                signal: watch.signal,
-            });
 
-            // Aborted once the race is decided: that rejection is expected, not an error.
-            otherOnScreen.catch(() => undefined);
+            const leave = (line: string) => {
+                // Otherwise the Wi-Fi link has said what happened.
+                if (!signal.aborted) terminal.line(line);
+            };
 
-            const outcome = await Promise.race([
-                session.closed.then(() => 'closed' as const),
-                otherOnScreen,
-                lost,
-            ]).finally(() => watch.abort());
-
-            session.close();
-            session = undefined;
-            // The Wi-Fi link has said what happened.
-            if (outcome === 'lost') continue;
-            terminal.line(
-                outcome === 'closed'
-                    ? 'The WebView page closed, waiting for a new one…'
-                    : `Another WebView is on screen now (${outcome.url}), switching to it…`,
-            );
-        } catch (error) {
-            session = undefined;
-            if (phone.lost.aborted) continue;
-            terminal.error(errorMessage(error));
-            await sleep(2000);
-        } finally {
-            stopWatch();
-        }
-    }
+            return {
+                ended: Promise.race([
+                    started.closed.then(() =>
+                        leave('The WebView page closed, waiting for a new one…'),
+                    ),
+                    // Follow the app: a WebView recreated on rotation or a new screen takes over,
+                    // and the one we hold stays alive but hidden.
+                    waitForOtherPageOnScreen(port, page.id, isTarget, { signal }).then(({ url }) =>
+                        leave(`Another WebView is on screen now (${url}), switching to it…`),
+                    ),
+                ]),
+            };
+        },
+    });
 };
 
 export const dev = async (ctx: CliContext): Promise<void> => {

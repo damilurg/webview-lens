@@ -1,6 +1,7 @@
 // A minimal Chrome DevTools Protocol client over the global WebSocket (Node 22.4+).
 
 import { parseJson, rec } from '../shared/decode.ts';
+import { answerInTime, untilAborted } from '../core/scope.ts';
 import { errorMessage, isRecord } from '../shared/utils.ts';
 import { createLogger } from './logger.ts';
 import { decodeRpcMessage } from './protocol.ts';
@@ -100,7 +101,7 @@ export interface Cdp {
     on(method: string, listener: (params: unknown) => void): () => void;
     once(method: string): Promise<unknown>;
     close(): void;
-    /** Settles when the socket closes (page closed, app restarted). */
+    /** Settles when the socket closes (page closed, app restarted), 2 s after close() at the latest. */
     closed: Promise<void>;
 }
 
@@ -125,10 +126,25 @@ export interface ConnectCdpOptions {
     adapter?: TransportAdapterFactory;
 }
 
-export const connectCdp = async (
+/** A forwarded port accepts a connection also when the app behind it is frozen, and says no more. */
+const OPEN_TIMEOUT_MS = 10_000;
+/** How long the other side may take to answer a close. Node's WebSocket waits for it forever. */
+const CLOSE_TIMEOUT_MS = 2000;
+
+export interface OpenCdpOptions extends ConnectCdpOptions {
+    /** Ends the attempt, or the connection once it is open. */
+    signal?: AbortSignal;
+    /** For the connection to open. */
+    timeoutMs?: number;
+}
+
+/** connectCdp for the commands, which can cancel it. */
+export const openCdp = async (
     webSocketDebuggerUrl: string,
-    { adapter }: ConnectCdpOptions = {},
+    { adapter, signal, timeoutMs = OPEN_TIMEOUT_MS }: OpenCdpOptions = {},
 ): Promise<Cdp> => {
+    signal?.throwIfAborted();
+
     const ws = new WebSocket(webSocketDebuggerUrl);
     const pending = new Map<
         number,
@@ -137,7 +153,7 @@ export const connectCdp = async (
     const listeners = new Map<string, Set<(params: unknown) => void>>();
     let nextId = 0;
 
-    await new Promise<void>((resolve, reject) => {
+    const opening = new Promise<void>((resolve, reject) => {
         ws.onopen = () => resolve();
         ws.onerror = () =>
             reject(
@@ -146,6 +162,17 @@ export const connectCdp = async (
                 ),
             );
     });
+
+    try {
+        await answerInTime(
+            signal ? untilAborted(opening, signal) : opening,
+            timeoutMs,
+            'DevTools of the page',
+        );
+    } catch (error) {
+        ws.close();
+        throw error;
+    }
 
     const handleMessage = (raw: string) => {
         // A malformed frame must not crash the process (listener errors surface as uncaught).
@@ -189,16 +216,35 @@ export const connectCdp = async (
 
     ws.onmessage = ({ data }) => receive(String(data));
 
+    const failPending = () => {
+        wrapped?.dispose();
+        for (const { reject } of pending.values()) reject(new Error('DevTools connection closed'));
+        pending.clear();
+    };
+    let settle = () => {};
+    let closeTimer: ReturnType<typeof setTimeout> | undefined;
     const closed = new Promise<void>((resolve) => {
-        ws.onclose = () => {
-            log.debug(`socket closed ${webSocketDebuggerUrl}`, { pending: pending.size });
-            wrapped?.dispose();
-            for (const { reject } of pending.values())
-                reject(new Error('DevTools connection closed'));
-            pending.clear();
-            resolve();
-        };
+        settle = resolve;
     });
+
+    ws.onclose = () => {
+        log.debug(`socket closed ${webSocketDebuggerUrl}`, { pending: pending.size });
+        clearTimeout(closeTimer);
+        failPending();
+        settle();
+    };
+
+    const close = () => {
+        if (closeTimer !== undefined || ws.readyState === WebSocket.CLOSED) return;
+        closeTimer = setTimeout(settle, CLOSE_TIMEOUT_MS);
+        ws.close();
+        // Nobody reads the answers any more, and they may never come.
+        failPending();
+    };
+
+    if (signal?.aborted) close();
+    signal?.addEventListener('abort', close, { once: true });
+    void closed.then(() => signal?.removeEventListener('abort', close));
 
     const on = (method: string, listener: (params: unknown) => void) => {
         const set = listeners.get(method) ?? new Set();
@@ -223,10 +269,12 @@ export const connectCdp = async (
             }),
         on,
         once: onceVia(on),
-        close: () => {
-            wrapped?.dispose();
-            ws.close();
-        },
+        close,
         closed,
     };
 };
+
+export const connectCdp = (
+    webSocketDebuggerUrl: string,
+    options: ConnectCdpOptions = {},
+): Promise<Cdp> => openCdp(webSocketDebuggerUrl, options);

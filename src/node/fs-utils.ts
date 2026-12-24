@@ -63,6 +63,8 @@ export const readPackageJson = (cwd: string): Record<string, unknown> | undefine
 export interface KillableProcess {
     readonly pid?: number | undefined;
     readonly exitCode: number | null;
+    /** The signal that ended it; `exitCode` stays null then. */
+    readonly signalCode?: NodeJS.Signals | null;
     kill(signal?: NodeJS.Signals | number): boolean;
 }
 
@@ -86,7 +88,7 @@ export const killProcessTree = (
     child: KillableProcess,
     platform: string = process.platform,
 ): void => {
-    if (child.exitCode !== null || child.pid === undefined) return;
+    if (child.exitCode !== null || child.signalCode || child.pid === undefined) return;
     if (platform === 'win32') {
         spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
 

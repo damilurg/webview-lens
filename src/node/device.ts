@@ -2,7 +2,7 @@
 
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { bestEffort, errorMessage, sleep } from '../shared/utils.ts';
+import { bestEffort, errorMessage } from '../shared/utils.ts';
 import {
     AdbNotFoundError,
     type AdbRunner,
@@ -210,6 +210,7 @@ export const waitForOtherPageOnScreen = async (
         if (onScreen && onScreen.id !== currentId && current && !isPageOnScreen(current)) {
             return onScreen;
         }
-        await sleep(intervalMs);
+        // An aborted pause ends at once, and the loop throws the reason.
+        await bestEffort(delay(intervalMs, undefined, signal ? { signal } : {}));
     }
 };

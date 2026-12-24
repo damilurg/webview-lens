@@ -329,6 +329,17 @@ describe('Repository architectural invariants', () => {
         assert.deepEqual(violations, []);
     });
 
+    it('keeps src/core/ free of platforms and the CLI: it imports itself and src/shared/ only', () => {
+        const foreign = listTsFiles(path.join(ROOT, 'src/core')).flatMap((file) =>
+            [...fs.readFileSync(file, 'utf8').matchAll(/from\s+['"]([^'"]+)['"]/g)]
+                .map((match) => match[1] ?? '')
+                .filter((source) => !/^\.\/|^\.\.\/shared\//.test(source))
+                .map((source) => `${path.relative(ROOT, file)}: ${source}`),
+        );
+
+        assert.deepEqual(foreign, []);
+    });
+
     it('satisfies npm release package.json invariants (engines, files, exports, bin shebang)', () => {
         const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as {
             engines?: { node?: string };

@@ -179,7 +179,7 @@ export interface EnsureIwdpOptions {
     log?: (line: string) => void;
 }
 
-const defaultSpawnIwdp = (bin: string, args: string[]): StartedIwdp => {
+export const defaultSpawnIwdp = (bin: string, args: string[]): StartedIwdp => {
     const child = spawn(bin, args, { stdio: 'ignore' });
 
     return {

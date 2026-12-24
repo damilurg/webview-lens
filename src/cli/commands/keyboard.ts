@@ -1,11 +1,18 @@
 // `webview-lens keyboard`: live keyboard and viewport numbers from the page in the app's WebView.
 
+import { pause } from '../../core/scope.ts';
 import type { InspectableTarget } from '../../node/drivers/types.ts';
 import { waitForVisibleTarget } from '../../node/drivers/visible-target.ts';
 import { type KeyboardWatchEnd, watchKeyboard } from '../../node/keyboard-probe.ts';
-import { errorMessage, isHttpUrl, sleep } from '../../shared/utils.ts';
+import { isHttpUrl } from '../../shared/utils.ts';
 import type { CliContext } from '../context.ts';
-import { ensureIosProxy, logAdbPath, releaseForwardsOnExit } from '../runtime.ts';
+import {
+    ATTACH_TIMEOUT_MS,
+    ensureIosProxy,
+    logAdbPath,
+    releaseForwardsOnExit,
+    runSession,
+} from '../runtime.ts';
 import { terminal } from '../output.ts';
 
 const END_MESSAGES: Readonly<Record<KeyboardWatchEnd, string>> = {
@@ -32,29 +39,36 @@ export const keyboard = async (ctx: CliContext): Promise<void> => {
         (!ctx.cfg.match || page.url.includes(ctx.cfg.match));
 
     // Follow the app across restarts and screens, like --logs.
-    for (;;) {
-        const target = await waitForVisibleTarget(driver, matches, targetOptions);
-
-        try {
+    return runSession({
+        findDevice: () => Promise.resolve({}),
+        findPage: async (_device, { signal }) => ({
+            page: await waitForVisibleTarget(driver, matches, { ...targetOptions, signal }),
+        }),
+        attach: async (target, { signal, own }) => {
             const session = await driver.connectInspector(target);
 
+            own(session.close);
             terminal.line(
                 `Watching the keyboard in ${target.url}. Tap a field on the phone; Ctrl+C exits.`,
             );
 
-            const end = await watchKeyboard({
-                session,
-                overlay: Boolean(ctx.values.overlay),
-                frames: Boolean(ctx.values.frames),
-                log: terminal.line,
-            });
+            const watch = async () => {
+                const end = await watchKeyboard({
+                    session,
+                    overlay: Boolean(ctx.values.overlay),
+                    frames: Boolean(ctx.values.frames),
+                    log: terminal.line,
+                    signal,
+                });
 
-            session.close();
-            terminal.line(END_MESSAGES[end]);
-            await sleep(1000);
-        } catch (error) {
-            terminal.error(errorMessage(error));
-            await sleep(2000);
-        }
-    }
+                session.close();
+                if (signal.aborted) return;
+                terminal.line(END_MESSAGES[end]);
+                await pause(1000, signal);
+            };
+
+            return { ended: watch() };
+        },
+        attachTimeoutMs: ATTACH_TIMEOUT_MS,
+    });
 };

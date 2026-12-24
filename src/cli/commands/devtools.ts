@@ -1,6 +1,6 @@
 // `webview-lens devtools`: Chrome DevTools of the WebView page at a fixed http://localhost:3300.
 
-import { connectCdp } from '../../node/cdp.ts';
+import { openCdp } from '../../node/cdp.ts';
 import { waitForPage } from '../../node/device.ts';
 import { startDevtoolsLink } from '../../node/devtools-link.ts';
 import { startIosDevtoolsLink } from '../../node/drivers/ios/devtools-bridge.ts';
@@ -8,7 +8,13 @@ import type { DeviceDriver } from '../../node/drivers/types.ts';
 import { findVisibleTarget, waitForVisibleTarget } from '../../node/drivers/visible-target.ts';
 import { attachTelemetry } from '../../node/telemetry.ts';
 import type { CliContext } from '../context.ts';
-import { ensureIosProxy, logAdbPath, releaseForwardsOnExit, runTelemetryLoop } from '../runtime.ts';
+import {
+    attachLogs,
+    ensureIosProxy,
+    logAdbPath,
+    releaseForwardsOnExit,
+    runTelemetryLoop,
+} from '../runtime.ts';
 import { pageLog, terminal } from '../output.ts';
 
 const devtoolsIos = async (ctx: CliContext, driver: DeviceDriver) => {
@@ -34,17 +40,12 @@ const devtoolsIos = async (ctx: CliContext, driver: DeviceDriver) => {
         streamLogs: ctx.logsEnabled,
         // Probe for the visible page only when attaching for logs: a probe every few seconds would
         // take the page from DevTools (iOS lets one inspector in).
-        waitTarget: () =>
+        waitTarget: (signal) =>
             ctx.logsEnabled
-                ? waitForVisibleTarget(driver, matchesIosTarget, targetOptions)
-                : driver.waitForTarget(matchesIosTarget, targetOptions),
+                ? waitForVisibleTarget(driver, matchesIosTarget, { ...targetOptions, signal })
+                : driver.waitForTarget(matchesIosTarget, { ...targetOptions, signal }),
         onTarget: (target) => terminal.line(`iOS WKWebView: ${target.title} (${target.url})`),
-        attach: async (target) => {
-            const session = await driver.connectInspector(target);
-            const detach = (await session.attachTelemetry?.(pageLog)) ?? (() => undefined);
-
-            return { closed: session.closed, detach };
-        },
+        attach: (target, scope) => attachLogs(driver, target, scope),
     });
 };
 
@@ -66,15 +67,15 @@ const devtoolsAndroid = async (ctx: CliContext) => {
     // Keeps the forward fresh across app restarts; the link server reads /json/list on each open.
     return runTelemetryLoop({
         streamLogs: ctx.logsEnabled,
-        waitTarget: () => waitForPage(port, isTarget, targetOptions),
-        attach: async (page) => {
-            const cdp = await connectCdp(page.webSocketDebuggerUrl);
-            const detach = attachTelemetry(cdp, pageLog);
+        waitTarget: (signal) => waitForPage(port, isTarget, { ...targetOptions, signal }),
+        attach: async (page, { signal, own }) => {
+            const cdp = await openCdp(page.webSocketDebuggerUrl, { signal });
 
+            own(attachTelemetry(cdp, pageLog));
             await cdp.send('Runtime.enable');
             await cdp.send('Network.enable');
 
-            return { closed: cdp.closed, detach };
+            return { closed: cdp.closed };
         },
     });
 };

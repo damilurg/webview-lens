@@ -13,10 +13,14 @@ src/
   cli/                   context.ts (flags + config, validated once), runtime.ts (cleanup, loops),
                          ask.ts (a hidden answer), approve.ts + ios-proxy.ts (is this your phone?), commands/ (dev, devtools, vitals, devices,
                          pair, keyboard, mcp, doctor/cert/init)
+  core/                  no platform, no CLI: what the rest is run by
+    session.ts           the states of a session with a page, as a table; createSession runs the steps
+    scope.ts             who closes what: sockets, timers, processes and ports, released together
   node/                  the Node library (`webview-lens`)
     adb.ts device.ts     Android: adb, socket discovery, port forwards, waiting for a page
     adb-async.ts         adb without blocking: timeout, cancel by AbortSignal; the commands use this one
     adb-pair.ts          pair android: mDNS search, pairing by code (stdin only), connection
+    adb-cable.ts         dev without --transport: stays with the phone its first page was on
     adb-wifi.ts          dev --transport wifi: which phone, whether it still answers, connecting again
     device-list.ts       devices: Android and iPhone in one list
     cdp.ts               CDP client + TransportAdapter + page picking; protocol.ts decodes frames
@@ -36,7 +40,7 @@ src/
 ```
 
 `src/rum`, `src/viewport` and `src/shared` never import `node:*`: they run in browsers, Edge workers,
-Bun and Deno. A test enforces it.
+Bun and Deno. `src/core` imports only itself and `src/shared`. A test enforces both.
 
 Type checking is split by runtime, so each file sees only the globals it really has (`npm run check`
 is `tsc -b` over the projects listed in `tsconfig.json`):
@@ -62,6 +66,8 @@ Tests of the browser modules live in `test/web/`. The package is built in two pa
    processes and return a handle (`{ send, on, close, closed }`, `{ url, close }`, a stop function).
    State lives in the closure; nothing is exported mutable. The one module-level state is the logging
    configuration (`configureLogging`), set by the entry point.
+   What a command keeps open while it follows a page belongs to the scope of that round: `own(close)` right after
+   opening it, and every wait takes the scope's `signal`. Then stopping needs no list of what to close.
 3. **Dependencies as parameters.** Anything that touches the outside world can be replaced: `runAdb`,
    `fetchImpl`, `connect`, `listPages`, `win` (viewport), driver `deps`. Tests run without a phone.
    A sequence of adb calls is a generator (`AdbSteps`): `runSteps` runs it for the synchronous public
@@ -86,12 +92,14 @@ Tests of the browser modules live in `test/web/`. The package is built in two pa
 
 ## Patterns, and where
 
-| Pattern  | Where                                                                                                                                    |
-| -------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Strategy | `DeviceDriver` with Android and iOS implementations; `resolveDriver` picks one                                                           |
-| Adapter  | `wip-cdp-bridge` (WebKit ↔ CDP), `TransportAdapter` / `createWebKitTargetRouter` (WebKit targets), `toNodeHandler` (Fetch ↔ `node:http`) |
-| Observer | `cdp.on` / `once` for protocol events, `watchViewport({ onChange })`                                                                     |
-| Facade   | `InspectorSession`: the same `evaluate`, `navigate`, `attachTelemetry` over CDP and WebKit                                               |
+| Pattern        | Where                                                                                                                                    |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Strategy       | `DeviceDriver` with Android and iOS implementations; `resolveDriver` picks one                                                           |
+| Adapter        | `wip-cdp-bridge` (WebKit ↔ CDP), `TransportAdapter` / `createWebKitTargetRouter` (WebKit targets), `toNodeHandler` (Fetch ↔ `node:http`) |
+| Observer       | `cdp.on` / `once` for protocol events, `watchViewport({ onChange })`                                                                     |
+| State machine  | `nextSession`: discovered → pairing → connected → active → reconnecting → closed / failed, and no other moves                            |
+| Resource scope | `createScope`: a step hands over how to release what it opens, and closing twice or half way is the same close                           |
+| Facade         | `InspectorSession`: the same `evaluate`, `navigate`, `attachTelemetry` over CDP and WebKit                                               |
 
 Not used on purpose: class hierarchies (factories already give encapsulation, and plain objects test
 better) and reactive streams (a handful of event streams do not pay for RxJS or a hand-made Observable).

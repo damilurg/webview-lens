@@ -282,6 +282,27 @@ describe('dev --transport wifi: the network drops', () => {
         assert.doesNotMatch(hints.join('\n'), /cable/);
     });
 
+    it('waiting for the phone ends when the command is stopped, and adb is not asked again', async () => {
+        const { adb, phone, link, first } = await attached();
+        const stop = new AbortController();
+
+        phone.isReachable = false;
+        await assert.rejects(async () => first.adb.run(['-s', first.serial, 'shell', 'ps']));
+
+        const again = link.connect(stop.signal);
+
+        await sleep(20);
+        stop.abort(new Error('stopped'));
+        await assert.rejects(soon(again), /stopped/);
+
+        const calls = adb.calls.length;
+
+        phone.isReachable = true;
+        await sleep(20);
+        assert.equal(adb.calls.length, calls);
+        assert.deepEqual(adb.serials(), []);
+    });
+
     it('the phone comes back at the same address: connected again, said once', async () => {
         const { adb, phone, link, first, lines } = await attached();
 
