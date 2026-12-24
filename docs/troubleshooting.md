@@ -130,15 +130,15 @@ that left the network, and the page waits for answers that do not come.
 
 While the phone is away its page is not served by your computer: what it asks for then may go to the stand.
 
-## `dev` waits for a phone while another one is connected
+## A command waits for a phone while another one is connected
 
-"Waiting for phone "R5CR30ABCDE", which this command started with …" (Android): `dev` stays with the phone it found
-first, so that the stand's cookies and your local page do not go to another one by accident. Connect that phone
-again, by cable or over Wi-Fi, and the page loads by itself. To work with the other phone, stop `dev` and start it
-again; for both at once, see [several devices](../README.md#several-devices-at-once).
+"Waiting for phone "R5CR30ABCDE", which this command started with …": `dev` on Android, `devtools` and `keyboard` stay
+with the phone they found first, so that the stand's cookies and your local page do not go to another one by accident.
+Connect that phone again, by cable or over Wi-Fi, and the command goes on by itself. To work with the other phone, stop
+the command and start it again; for both at once, see [several devices](../README.md#several-devices-at-once).
 
-`devtools`, `keyboard` and `vitals` take the phone that is connected, or the one in `--serial`. Covered by tests only,
-not yet checked on a phone.
+`vitals` takes the phone that is connected when it starts, `mcp` the one connected at each call, or both the one in
+`--serial`. Covered by tests only, not yet checked on a phone.
 
 ## A command says that the page or the phone did not answer
 

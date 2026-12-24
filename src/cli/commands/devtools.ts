@@ -1,11 +1,10 @@
 // `webview-lens devtools`: Chrome DevTools of the WebView page at a fixed http://localhost:3300.
 
 import { openCdp } from '../../node/cdp.ts';
-import { waitForPage } from '../../node/device.ts';
 import { startDevtoolsLink } from '../../node/devtools-link.ts';
 import { startIosDevtoolsLink } from '../../node/drivers/ios/devtools-bridge.ts';
 import type { DeviceDriver } from '../../node/drivers/types.ts';
-import { findVisibleTarget, waitForVisibleTarget } from '../../node/drivers/visible-target.ts';
+import { findVisibleTarget } from '../../node/drivers/visible-target.ts';
 import { attachTelemetry } from '../../node/telemetry.ts';
 import type { CliContext } from '../context.ts';
 import {
@@ -16,6 +15,7 @@ import {
     runTelemetryLoop,
 } from '../runtime.ts';
 import { pageLog, terminal } from '../output.ts';
+import { androidProvider, iosProvider } from '../providers.ts';
 
 const devtoolsIos = async (ctx: CliContext, driver: DeviceDriver) => {
     const { cfg, remoteOrigin, targetOptions } = ctx;
@@ -28,9 +28,21 @@ const devtoolsIos = async (ctx: CliContext, driver: DeviceDriver) => {
 
         return remoteOrigin ? true : t.url.startsWith('https://');
     };
+    const { inspector } = iosProvider(driver);
+    const pages = inspector.follow({
+        ...targetOptions,
+        matches: matchesIosTarget,
+        // Probe for the visible page only when attaching for logs: a probe every few seconds would
+        // take the page from DevTools (iOS lets one inspector in).
+        onScreen: ctx.logsEnabled,
+    });
     const link = startIosDevtoolsLink({
         port: ctx.linkPort,
-        resolveTarget: () => findVisibleTarget(driver, matchesIosTarget, targetOptions),
+        resolveTarget: () =>
+            findVisibleTarget(driver, matchesIosTarget, {
+                ...targetOptions,
+                ...(pages.serial ? { serial: pages.serial } : {}),
+            }),
         log: terminal.error,
     });
 
@@ -38,18 +50,13 @@ const devtoolsIos = async (ctx: CliContext, driver: DeviceDriver) => {
 
     return runTelemetryLoop({
         streamLogs: ctx.logsEnabled,
-        // Probe for the visible page only when attaching for logs: a probe every few seconds would
-        // take the page from DevTools (iOS lets one inspector in).
-        waitTarget: (signal) =>
-            ctx.logsEnabled
-                ? waitForVisibleTarget(driver, matchesIosTarget, { ...targetOptions, signal })
-                : driver.waitForTarget(matchesIosTarget, { ...targetOptions, signal }),
+        pages,
         onTarget: (target) => terminal.line(`iOS WKWebView: ${target.title} (${target.url})`),
-        attach: (target, scope) => attachLogs(driver, target, scope),
+        attach: (target, scope) => attachLogs(inspector, target, scope),
     });
 };
 
-const devtoolsAndroid = async (ctx: CliContext) => {
+const devtoolsAndroid = async (ctx: CliContext, driver: DeviceDriver) => {
     const { port, isTarget, targetOptions } = ctx;
 
     logAdbPath();
@@ -67,9 +74,14 @@ const devtoolsAndroid = async (ctx: CliContext) => {
     // Keeps the forward fresh across app restarts; the link server reads /json/list on each open.
     return runTelemetryLoop({
         streamLogs: ctx.logsEnabled,
-        waitTarget: (signal) => waitForPage(port, isTarget, { ...targetOptions, signal }),
+        pages: androidProvider({ driver }).inspector.follow({
+            ...targetOptions,
+            port,
+            matches: isTarget,
+            onScreen: false,
+        }),
         attach: async (page, { signal, own }) => {
-            const cdp = await openCdp(page.webSocketDebuggerUrl, { signal });
+            const cdp = await openCdp(page.debuggerUrl, { signal });
 
             own(attachTelemetry(cdp, pageLog));
             await cdp.send('Runtime.enable');
@@ -85,5 +97,5 @@ export const devtools = async (ctx: CliContext): Promise<void> => {
 
     if (driver.platform === 'ios') return devtoolsIos(ctx, driver);
 
-    return devtoolsAndroid(ctx);
+    return devtoolsAndroid(ctx, driver);
 };

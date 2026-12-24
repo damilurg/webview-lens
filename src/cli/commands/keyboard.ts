@@ -2,7 +2,6 @@
 
 import { pause } from '../../core/scope.ts';
 import type { InspectableTarget } from '../../node/drivers/types.ts';
-import { waitForVisibleTarget } from '../../node/drivers/visible-target.ts';
 import { type KeyboardWatchEnd, watchKeyboard } from '../../node/keyboard-probe.ts';
 import { isHttpUrl } from '../../shared/utils.ts';
 import type { CliContext } from '../context.ts';
@@ -14,6 +13,7 @@ import {
     runSession,
 } from '../runtime.ts';
 import { terminal } from '../output.ts';
+import { providerOf } from '../providers.ts';
 
 const END_MESSAGES: Readonly<Record<KeyboardWatchEnd, string>> = {
     closed: 'The page closed, waiting for it again…',
@@ -32,20 +32,24 @@ export const keyboard = async (ctx: CliContext): Promise<void> => {
     }
     if (driver.platform === 'ios') await ensureIosProxy();
 
-    const targetOptions = { ...ctx.targetOptions, ...(port !== undefined ? { port } : {}) };
+    const { inspector } = providerOf(driver);
     const matches = (page: InspectableTarget) =>
         page.type === 'page' &&
         isHttpUrl(page.url) &&
         (!ctx.cfg.match || page.url.includes(ctx.cfg.match));
 
-    // Follow the app across restarts and screens, like --logs.
+    // Follow the app across restarts and screens, like --logs, on the phone of the first page.
+    const pages = inspector.follow({
+        ...ctx.targetOptions,
+        ...(port !== undefined ? { port } : {}),
+        matches,
+    });
+
     return runSession({
-        findDevice: () => Promise.resolve({}),
-        findPage: async (_device, { signal }) => ({
-            page: await waitForVisibleTarget(driver, matches, { ...targetOptions, signal }),
-        }),
+        findDevice: pages.findDevice,
+        findPage: pages.findPage,
         attach: async (target, { signal, own }) => {
-            const session = await driver.connectInspector(target);
+            const session = await inspector.inspect(target);
 
             own(session.close);
             terminal.line(

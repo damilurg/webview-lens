@@ -396,6 +396,15 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
         negative: [no('localhost'), no('localhost:9222/')],
         edge: [no(':'), no('localhost:92a2')],
     },
+    [String.raw`node/drivers/ios/provider.ts /:(\d+)(?:\/|$)/`]: {
+        purpose: 'port in a device or page address of ios_webkit_debug_proxy: which iPhone it is',
+        positive: [
+            yes('localhost:9222', { groups: ['9222'] }),
+            yes('ws://localhost:9223/devtools/page/1', { groups: ['9223'] }),
+        ],
+        negative: [no('localhost'), no('ws://localhost/devtools/page/1')],
+        edge: [no(''), no('localhost:92a2'), yes('ws://[::1]:9222/', { groups: ['9222'] })],
+    },
     [String.raw`node/drivers/ios/mitm-proxy.ts /^\[([^\]]+)\](?::(\d+))?$/`]: {
         purpose: 'IPv6 CONNECT authority, with an optional port',
         positive: [

@@ -8,7 +8,8 @@ import { pause, type Scope } from '../core/scope.ts';
 import { releaseForwards, resolveAdb } from '../node/adb.ts';
 import { cancelAdbCalls } from '../node/adb-async.ts';
 import type { ProjectConfig } from '../node/config.ts';
-import type { DeviceDriver, InspectableTarget } from '../node/drivers/types.ts';
+import type { InspectorPort, PageFollower } from '../node/drivers/ports.ts';
+import type { InspectableTarget } from '../node/drivers/types.ts';
 import { defaultSpawnIwdp, ensureIwdp } from '../node/drivers/ios/iwdp.ts';
 import { readPackageJson } from '../node/fs-utils.ts';
 import { createLogger } from '../node/logger.ts';
@@ -77,41 +78,41 @@ export const runSession = <Device extends SessionDevice, Page>(
 /** Attaching for logs and measurements only: the page has nothing to load meanwhile. */
 export const ATTACH_TIMEOUT_MS = 15_000;
 
-export interface TelemetryLoopOptions<T extends { url: string; title?: string }> {
-    waitTarget: (signal: AbortSignal) => Promise<T>;
+export interface TelemetryLoopOptions {
+    pages: PageFollower;
     /** What it opens is handed over to `scope`. */
-    attach: (target: T, scope: Scope) => Promise<{ closed: Promise<void> }>;
+    attach: (target: InspectableTarget, scope: Scope) => Promise<{ closed: Promise<void> }>;
     streamLogs: boolean;
-    onTarget?: (target: T) => void;
+    onTarget?: (target: InspectableTarget) => void;
     idleDelayMs?: number;
 }
 
-/** The logs of a page through its driver's session, which `scope` closes. */
+/** The logs of a page through its provider's session, which `scope` closes. */
 export const attachLogs = async (
-    driver: Pick<DeviceDriver, 'connectInspector'>,
+    inspector: Pick<InspectorPort, 'inspect'>,
     target: InspectableTarget,
     { own }: Scope,
 ): Promise<{ closed: Promise<void> }> => {
-    const session = await driver.connectInspector(target);
+    const session = await inspector.inspect(target);
 
     // First of all: a page on iOS takes one inspector, and one left open keeps the next one out.
     own(session.close);
-    own((await session.attachTelemetry?.(pageLog)) ?? (() => undefined));
+    own(await session.attachTelemetry(pageLog));
 
     return { closed: session.closed };
 };
 
-/** Waits for a page, streams its logs until it closes, then waits for the next one. */
-export const runTelemetryLoop = <T extends { url: string; title?: string }>({
-    waitTarget,
+/** Waits for a page, streams its logs until it closes, then waits for the next one of that phone. */
+export const runTelemetryLoop = ({
+    pages,
     attach,
     streamLogs,
     onTarget,
     idleDelayMs = 5000,
-}: TelemetryLoopOptions<T>): Promise<void> =>
+}: TelemetryLoopOptions): Promise<void> =>
     runSession({
-        findDevice: () => Promise.resolve({}),
-        findPage: async (_device, { signal }) => ({ page: await waitTarget(signal) }),
+        findDevice: pages.findDevice,
+        findPage: pages.findPage,
         attach: async (target, scope) => {
             onTarget?.(target);
             if (!streamLogs) return { ended: pause(idleDelayMs, scope.signal) };

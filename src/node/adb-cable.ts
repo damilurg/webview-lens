@@ -1,10 +1,11 @@
-// The phone `dev` works with when adb is left to connect it: on a cable, an emulator, or one that
-// was connected over Wi-Fi by hand. The page that `dev` found first decides which phone it is, and
+// The phone a command works with when adb is left to connect it: on a cable, an emulator, or one that
+// was connected over Wi-Fi by hand. The page that the command found first decides which phone it is, and
 // that one stays: another phone plugged in later never gets the local page or the stand's cookies.
 
 import { pause } from '../core/scope.ts';
-import { describeDevices, parseDevices, parseForwards, transportOf } from './adb.ts';
-import { type Adb, adbFor, processAdb } from './adb-async.ts';
+import { describeDevices, parseDevices, transportOf } from './adb.ts';
+import { type Adb, processAdb } from './adb-async.ts';
+import { type KnownPhone, phoneBehind, phoneId, waitingForPhone } from './adb-identity.ts';
 import { describeAdbError } from './device.ts';
 import { createLogger } from './logger.ts';
 
@@ -41,7 +42,7 @@ export const createCableLink = ({
     log = cableLog.info,
     intervalMs = 2000,
 }: CableLinkOptions = {}): CableLink => {
-    let known: { id: string; serial: string } | undefined;
+    let known: KnownPhone | undefined;
 
     const unwatched = (): CablePhone => ({
         ...(given ? { id: given, serial: given } : {}),
@@ -50,7 +51,7 @@ export const createCableLink = ({
     });
 
     /** Notices in the calls that others make: there is nothing to ask in the meantime. */
-    const watched = ({ id, serial }: { id: string; serial: string }): CablePhone => {
+    const watched = ({ id, serial }: KnownPhone): CablePhone => {
         const lost = new AbortController();
 
         return {
@@ -74,26 +75,9 @@ export const createCableLink = ({
         };
     };
 
-    /** `ro.serialno`, the same on a cable and over Wi-Fi; undefined when the phone does not say. */
-    const idOf = async (serial: string, signal: AbortSignal): Promise<string | undefined> => {
-        // Emulators can share one.
-        if (transportOf(serial) === 'emulator') return serial;
-        try {
-            const id = (
-                await adbFor(serial, adb).run(['shell', 'getprop', 'ro.serialno'], { signal })
-            ).trim();
-
-            return id && id !== 'unknown' ? id : serial;
-        } catch {
-            signal.throwIfAborted();
-
-            return undefined;
-        }
-    };
-
     /** What adb calls the known phone now. A network address may have passed to another phone. */
     const findKnown = async (
-        { id, serial }: { id: string; serial: string },
+        { id, serial }: KnownPhone,
         ready: readonly string[],
         others: Set<string>,
         signal: AbortSignal,
@@ -101,7 +85,7 @@ export const createCableLink = ({
         if (ready.includes(serial) && transportOf(serial) !== 'wifi') return serial;
         for (const other of others) if (!ready.includes(other)) others.delete(other);
         for (const candidate of ready.filter((one) => !others.has(one))) {
-            const answer = await idOf(candidate, signal);
+            const answer = await phoneId(candidate, adb, signal);
 
             if (answer === id) return candidate;
             if (answer !== undefined) others.add(candidate);
@@ -140,8 +124,7 @@ export const createCableLink = ({
                     hint =
                         (isListed || ready.length === 0
                             ? describeDevices(output, isListed ? known.serial : undefined)
-                            : undefined) ??
-                        `Waiting for phone "${known.serial}", which this command started with (connected: ${ready.join(', ')}). To work with another phone, stop this command and start it again`;
+                            : undefined) ?? waitingForPhone(known.serial, ready);
                 } catch (error) {
                     signal.throwIfAborted();
                     hint = describeAdbError(error);
@@ -155,15 +138,10 @@ export const createCableLink = ({
             if (known) return watched(known);
             if (given) return unwatched();
             try {
-                const serial = parseForwards(await adb.run(['forward', '--list'], { signal })).find(
-                    ({ local }) => local === `tcp:${port}`,
-                )?.serial;
+                known = await phoneBehind(port, adb, signal);
 
-                // The page is not behind a forward of adb: nothing tells which phone it is on.
-                if (!serial) return unwatched();
-                known = { id: (await idOf(serial, signal)) ?? serial, serial };
-
-                return watched(known);
+                // Not behind a forward of adb: nothing tells which phone the page is on.
+                return known ? watched(known) : unwatched();
             } catch {
                 signal.throwIfAborted();
 

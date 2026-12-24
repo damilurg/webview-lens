@@ -94,6 +94,10 @@ export interface IosDriverDeps {
 const LINUX_NOT_CHECKED =
     '. iOS on Linux has not been checked with an iPhone yet, see https://damilurg.github.io/webview-lens/ios';
 
+/** Newer UDIDs have a hyphen after 8 digits, and not every tool writes it. */
+export const isSameUdid = (one: string, other: string): boolean =>
+    one.replaceAll('-', '') === other.replaceAll('-', '');
+
 const parsePortFromIwdpUrl = (url: string, fallback: number | string): string => {
     const match = url.match(/:(\d+)$/);
 
@@ -115,17 +119,18 @@ export const createIosDriver = (deps: IosDriverDeps = {}): DeviceDriver => {
 
     const resolveIwdpDevice = async (
         serial?: string,
-    ): Promise<{ entry?: IwdpDeviceEntry; port: string }> => {
+    ): Promise<{ entry?: IwdpDeviceEntry; port?: string }> => {
         const entries = await listIwdpDevicesFn(controlPort);
 
         if (!entries || entries.length === 0) {
             return { port: String(defaultDevicePort) };
         }
-        const matched = serial ? entries.find((e) => e.deviceId === serial) : entries[0];
+        const matched = serial ? entries.find((e) => isSameUdid(e.deviceId, serial)) : entries[0];
 
+        // The default port would lead to the first iPhone, which is another one.
         return matched
             ? { entry: matched, port: parsePortFromIwdpUrl(matched.url, defaultDevicePort) }
-            : { port: String(defaultDevicePort) };
+            : {};
     };
 
     const listDevices = async (): Promise<ConnectedDevice[]> => {
@@ -148,6 +153,9 @@ export const createIosDriver = (deps: IosDriverDeps = {}): DeviceDriver => {
         const { port } = explicitPort
             ? { port: String(explicitPort) }
             : await resolveIwdpDevice(serial);
+
+        if (port === undefined) return [];
+
         const pages = await listIwdpPagesFn(port);
 
         if (!pages) return null;

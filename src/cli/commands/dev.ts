@@ -10,20 +10,19 @@ import { createWifiLink, type WifiPhone } from '../../node/adb-wifi.ts';
 import { openCdp } from '../../node/cdp.ts';
 import { waitForOtherPageOnScreen, waitForPageWithAdb } from '../../node/device.ts';
 import { startDevtoolsLink } from '../../node/devtools-link.ts';
-import { waitForVisibleTarget } from '../../node/drivers/visible-target.ts';
 import {
     detectLanAddresses,
     type NetworkWatchState,
     networkHints,
 } from '../../node/drivers/ios/network.ts';
 import type { DeviceDriver } from '../../node/drivers/types.ts';
-import { type OverrideSession, startOverride } from '../../node/override.ts';
+import type { OverrideSession } from '../../node/override.ts';
 import { resolvePreset } from '../../node/presets.ts';
 import { renderQrTerminal } from '../../node/qr.ts';
 import { waitForServer, type WaitForServerOptions } from '../../node/server-process.ts';
 import { errorMessage, stripTrailingSlashes } from '../../shared/utils.ts';
 import type { CliContext } from '../context.ts';
-import { startAskingProxy } from '../ios-proxy.ts';
+import { androidProvider, iosProvider } from '../providers.ts';
 import {
     attachLogs,
     basePathOptions,
@@ -100,7 +99,8 @@ const devIos = async (ctx: CliContext, driver: DeviceDriver, settings: DevSettin
     // Before the proxy: its port may be taken, and the server must not outlive the command then.
     await waitForServer(settings.local, serverOptions(cfg.cmd));
 
-    const proxy = await startAskingProxy({
+    const { inspector, override } = iosProvider(driver);
+    const proxy = await override.start({
         remote: remoteOrigin,
         local: settings.local,
         ...basePathOptions(cfg),
@@ -136,15 +136,13 @@ const devIos = async (ctx: CliContext, driver: DeviceDriver, settings: DevSettin
 
     return runTelemetryLoop({
         streamLogs: true,
-        waitTarget: (signal) =>
-            waitForVisibleTarget(
-                driver,
-                (t) =>
-                    t.type === 'page' &&
-                    (cfg.match ? t.url.includes(cfg.match) : t.url.startsWith(remoteOrigin)),
-                { ...ctx.targetOptions, signal },
-            ),
-        attach: (target, scope) => attachLogs(driver, target, scope),
+        pages: inspector.follow({
+            ...ctx.targetOptions,
+            matches: (t) =>
+                t.type === 'page' &&
+                (cfg.match ? t.url.includes(cfg.match) : t.url.startsWith(remoteOrigin)),
+        }),
+        attach: (target, scope) => attachLogs(inspector, target, scope),
     });
 };
 
@@ -202,7 +200,7 @@ const phoneLink = ({ transport, serial, targetOptions: { log } }: CliContext): P
         : createCableLink(options);
 };
 
-const devAndroid = async (ctx: CliContext, settings: DevSettings) => {
+const devAndroid = async (ctx: CliContext, driver: DeviceDriver, settings: DevSettings) => {
     const { cfg, port, isTarget, remoteOrigin } = ctx;
 
     await waitForServer(settings.local, serverOptions(cfg.cmd));
@@ -255,7 +253,7 @@ const devAndroid = async (ctx: CliContext, settings: DevSettings) => {
             terminal.line(`WebView: ${page.title} (${remote})`);
             terminal.line(`DevTools of the phone: ${link.url}, open it in Chrome`);
 
-            const started = await startOverride({
+            const started = await androidProvider({ driver }).override.start({
                 page,
                 remote,
                 local: settings.local,
@@ -307,5 +305,5 @@ export const dev = async (ctx: CliContext): Promise<void> => {
     if (ctx.loadedConfig.path) terminal.line(`Config: ${ctx.loadedConfig.path}`);
     if (driver.platform === 'ios') return devIos(ctx, driver, settings);
 
-    return devAndroid(ctx, settings);
+    return devAndroid(ctx, driver, settings);
 };

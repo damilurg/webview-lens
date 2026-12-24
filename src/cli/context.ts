@@ -3,7 +3,7 @@
 
 import { parseArgs } from 'node:util';
 
-import type { PagePredicate } from '../node/cdp.ts';
+import type { DevtoolsPage } from '../node/cdp.ts';
 import {
     type LoadedProjectConfig,
     loadProjectConfig,
@@ -94,7 +94,7 @@ export interface CliContext {
     targetOptions: { serial?: string; app?: string; log: (line: string) => void };
     remoteOrigin: string | undefined;
     /** Android page filter: --match, else any page with --remote, else any https page. */
-    isTarget: PagePredicate;
+    isTarget: (page: Pick<DevtoolsPage, 'type' | 'url'>) => boolean;
     /** The Android forward port, or an explicit --port; iOS takes its ports from the proxy. */
     portFor(platform: string): string | undefined;
     selectDriver(): Promise<DeviceDriver>;
