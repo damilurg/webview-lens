@@ -63,6 +63,11 @@ export const parseCliArgs = (argv: string[] = process.argv.slice(2)) =>
             json: { type: 'boolean', default: false },
             // Not a config key: the profiles are not part of the public contract yet.
             device: { type: 'string' },
+            // Not config keys: `audit` is new, and its names may still change.
+            mode: { type: 'string' },
+            scenario: { type: 'string' },
+            button: { type: 'string' },
+            'keyboard-height': { type: 'string' },
             // Not a config key: the person decides this where they start the server.
             'allow-js': { type: 'boolean', default: false },
             overlay: { type: 'boolean', default: false },
@@ -114,7 +119,7 @@ const parseHmrPorts = (raw: string[] | undefined): number[] | undefined =>
     });
 
 /** A flag value from a fixed set: narrowed to the set, or a clear error naming the choices. */
-const choice = <T extends string>(
+export const choice = <T extends string>(
     flag: string,
     value: string | undefined,
     isValid: (candidate: string) => candidate is T,
@@ -161,8 +166,13 @@ const checkFlags = (values: CliValues, command: string): void => {
         throw new Error(`--json works with: ${JSON_COMMANDS.join(', ')}`);
     }
     if (values['allow-js'] && command !== 'mcp') throw new Error('--allow-js works with: mcp');
-    if (values.device !== undefined && command !== 'emulate') {
-        throw new Error('--device works with: emulate');
+    if (values.device !== undefined && command !== 'emulate' && command !== 'audit') {
+        throw new Error('--device works with: emulate, audit');
+    }
+    for (const flag of ['mode', 'scenario', 'button', 'keyboard-height'] as const) {
+        if (values[flag] !== undefined && command !== 'audit') {
+            throw new Error(`--${flag} works with: audit`);
+        }
     }
     if (values.transport !== undefined && command !== 'dev') {
         throw new Error('--transport works with: dev');

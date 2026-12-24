@@ -18,8 +18,8 @@ export const providerOf = (driver: DeviceDriver): DeviceProvider =>
     driver.platform === 'ios' ? iosProvider(driver) : androidProvider({ driver });
 
 /**
- * WebKit without a phone, for `emulate` alone. Playwright is looked for only when this is called.
- * `routing`: for a page at the origin of a stand.
+ * WebKit without a phone, for `emulate` and `audit` alone. Playwright is looked for only when this is called.
+ * `routing`: for a page at the origin of a stand; `headless`: without a window.
  */
-export const startLab = ({ routing }: { routing: boolean }) =>
-    startWebKitLab({ playwright: loadPlaywright({ routing }) });
+export const startLab = ({ routing, headless = false }: { routing: boolean; headless?: boolean }) =>
+    startWebKitLab({ playwright: loadPlaywright({ routing }), headless });

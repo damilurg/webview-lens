@@ -1,7 +1,7 @@
 // The code of the stand-in for the `playwright` package (test/helpers/fake-playwright.ts copies it
 // into a project's node_modules). No browser starts. A page loads its address, runs the inline
 // scripts of the answer in a sandbox with `location`, `document.cookie`, `fetch` and `WebSocket`, and
-// that is all it can do: it has no DOM and does not lay anything out. Its navigator says what WebKit
+// that is all it can do, but for the boxes of small-dom.cjs. Its navigator says what WebKit
 // 27.2 of Playwright 1.66.1 said on a Mac with `hasTouch`: no touch points.
 //
 // What routing does and refuses is copied from the source of Playwright 1.50.0 and 1.66.1 for WebKit:
@@ -15,6 +15,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
+const { createDom } = require('./small-dom.cjs');
 const { version } = require('./package.json');
 const options = require('./options.json');
 
@@ -72,6 +73,26 @@ class Page extends EventEmitter {
         this.href = 'about:blank';
         this.sockets = new Set();
         this.frame = { url: () => this.href, parentFrame: () => null };
+        this.size = context.details.viewport;
+        this.screen = context.details.screen;
+        this.sandbox = undefined;
+        this.dom = undefined;
+    }
+
+    async evaluate(expression) {
+        if (this.closed)
+            throw new Error('page.evaluate: Target page, context or browser has been closed');
+
+        return structuredClone(vm.runInContext(expression, this.sandbox));
+    }
+
+    /** page.js setViewportSize: the screen becomes as large, and wider than high means turned. */
+    async setViewportSize(size) {
+        const wasTurned = this.size.width > this.size.height;
+
+        this.size = size;
+        this.screen = size;
+        this.dom?.resized(wasTurned !== size.width > size.height);
     }
 
     url() {
@@ -286,11 +307,20 @@ class Page extends EventEmitter {
             },
         };
 
+        const dom = createDom(sandbox, {
+            size: () => page.size,
+            screen: () => page.screen,
+        });
+
         vm.createContext(sandbox);
+        this.sandbox = sandbox;
+        this.dom = dom;
 
         const own = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, code]) => code);
+        const parse = '__parse';
 
-        for (const code of [...context.initScripts, ...own]) {
+        sandbox[parse] = () => dom.parse(html);
+        for (const code of [...context.initScripts, parse + '()', ...own]) {
             try {
                 vm.runInContext(code, sandbox);
             } catch (error) {
@@ -372,9 +402,10 @@ const openSocket = (page, url, protocols) => {
 };
 
 class Context extends EventEmitter {
-    constructor(browser) {
+    constructor(browser, details) {
         super();
         this.browser = browser;
+        this.details = details;
         this.jar = [];
         this.open = [];
         this.initScripts = [];
@@ -460,7 +491,7 @@ class Browser extends EventEmitter {
     async newContext(details) {
         record('newContext', details);
 
-        const context = new Context(this);
+        const context = new Context(this, details);
 
         this.contexts.push(context);
         exports.contexts.push(context);

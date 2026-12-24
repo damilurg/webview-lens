@@ -11,6 +11,7 @@ Usage
   webview-lens vitals [paths…] [options]   lab Web Vitals from the phone, Markdown report
   webview-lens keyboard [options]          live keyboard / viewport numbers of the WebView page
   webview-lens emulate ios [url]           the page in WebKit from Playwright (optional): not an iPhone
+  webview-lens audit keyboard [url]        what a keyboard would cover on the page, without a phone
   webview-lens cert [options]              serve local Root CA profile (.mobileconfig) for iOS setup
   webview-lens doctor                      what blocks the connection to the phone
   webview-lens mcp [options]               MCP server for coding agents, over stdin and stdout
@@ -83,6 +84,18 @@ emulate ios
   Playwright is not installed with webview-lens. Once, in the project folder:
     npm install --save-dev playwright
     npx playwright install webkit
+
+audit keyboard
+  url               page to check (default as in emulate ios); --device, --remote and --cmd as there
+  --mode <m>        overlay: a simulated keyboard over the page, as in a WKWebView (default);
+                    resize: the page gets smaller, as with adjustResize on Android;
+                    native: the real keyboard of the page in the app on a phone, for the field you tap
+  --scenario <s>    text or numeric: only the fields with that keyboard (default: all)
+  --button <css>    the button that has to stay in reach (default: the lowest one, and the form's)
+  --keyboard-height <n>  of the simulated keyboard in portrait, CSS px (403)
+  Opens a keyboard at each field and checks the field, fixed and sticky bars, the button, the end of
+  the page and a turn to landscape. Exits 1 when something stays covered. overlay and resize need
+  Playwright, as emulate does, and are no real iOS keyboard: the report says what is simulated.
 
 mcp
   --allow-js        let the agent run its own JavaScript on the page (tool run_js; off by default).

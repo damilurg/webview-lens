@@ -29,10 +29,11 @@ export interface FakeCall {
     [detail: string]: unknown;
 }
 
-const CODE = fs.readFileSync(
-    path.resolve(import.meta.dirname, '../fixtures/playwright-stand-in.cjs'),
-    'utf8',
-);
+const fixture = (name: string) =>
+    fs.readFileSync(path.resolve(import.meta.dirname, '../fixtures', name), 'utf8');
+
+const CODE = fixture('playwright-stand-in.cjs');
+const DOM = fixture('small-dom.cjs');
 
 export const createFakePlaywright = ({
     version = '1.66.1',
@@ -50,6 +51,7 @@ export const createFakePlaywright = ({
     );
     fs.writeFileSync(path.join(dir, 'options.json'), JSON.stringify(options));
     fs.writeFileSync(path.join(dir, 'index.js'), code);
+    fs.writeFileSync(path.join(dir, 'small-dom.cjs'), DOM);
 
     return {
         project,

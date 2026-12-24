@@ -2,6 +2,7 @@
 // webview-lens: the web page inside a native app's Android WebView or iOS WKWebView, from your
 // computer. Entry point: parse the command line, then run one command (src/cli/commands).
 
+import { audit } from './cli/commands/audit.ts';
 import { cert, doctor, init } from './cli/commands/setup.ts';
 import { dev } from './cli/commands/dev.ts';
 import { devices } from './cli/commands/devices.ts';
@@ -37,6 +38,7 @@ const COMMANDS: Readonly<Record<string, (ctx: CliContext) => Promise<void>>> = {
     vitals,
     keyboard,
     emulate,
+    audit,
     cert,
     doctor,
     mcp,

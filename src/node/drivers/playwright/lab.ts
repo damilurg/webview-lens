@@ -2,7 +2,7 @@
 // their own. It is neither an iPhone nor the iOS Simulator, so it is not among the providers of
 // phones (src/cli/providers.ts): no command takes it in place of a phone that is not there.
 
-import type { DeviceProfile, Orientation } from '../../../core/device-profile.ts';
+import type { DeviceProfile, Orientation, Size } from '../../../core/device-profile.ts';
 import { createScope, untilAborted } from '../../../core/scope.ts';
 import { errorMessage, isHttpUrl } from '../../../shared/utils.ts';
 import { isFile } from '../../fs-utils.ts';
@@ -32,11 +32,17 @@ export interface LabPageOptions {
     origin?: LabOriginOptions;
     /** The window went to another origin than that of `url`, or came back to it. */
     onOrigin?: (origin: string) => void;
+    /** Run in every document before its own scripts. */
+    initScripts?: readonly string[];
     /** Gives up on a page that has not opened yet. */
     signal?: AbortSignal;
 }
 
 export interface LabPage {
+    /** The value of an expression in the page, by value. Rejects when it throws. */
+    evaluate(expression: string): Promise<unknown>;
+    /** Lays the page out again in another size, as a turned phone or a smaller WebView does. */
+    resize(size: Size): Promise<void>;
     /** Closes the page with its cookies and storage. Later calls change nothing. */
     close(): Promise<void>;
     /** Settles when the page is gone, also when its window was closed by hand. */
@@ -177,9 +183,11 @@ export const startWebKitLab = async ({
             orientation = 'portrait',
             origin,
             onOrigin,
+            initScripts = [],
             signal = lab.signal,
         }) => {
             const scope = lab.child();
+            let opened: PlaywrightPage;
 
             try {
                 const context = await browser.newContext({
@@ -190,10 +198,12 @@ export const startWebKitLab = async ({
 
                 scope.own(() => context.close());
                 if (profile.touch) await context.addInitScript({ content: TOUCH_POINTS_SCRIPT });
+                for (const content of initScripts) await context.addInitScript({ content });
                 if (origin) await serveOrigin(context, scope.signal, origin);
 
                 const page = await context.newPage();
 
+                opened = page;
                 page.on('close', () => void scope.close(new Error('its window was closed')));
                 if (onOrigin) watchOrigin(page, new URL(url).origin, onOrigin);
                 await untilAborted(
@@ -205,7 +215,12 @@ export const startWebKitLab = async ({
                 throw new Error(`${url} did not open: ${summaryOf(error)}`, { cause: error });
             }
 
-            return { close: scope.close, closed: scope.closed };
+            return {
+                evaluate: (expression) => opened.evaluate(expression),
+                resize: (size) => opened.setViewportSize(size),
+                close: scope.close,
+                closed: scope.closed,
+            };
         },
         close: lab.close,
         closed: lab.closed,

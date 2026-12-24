@@ -123,6 +123,54 @@ centres in the layout viewport, part of which is under the keyboard; the page ha
 lift its last fields; `innerHeight` shrank by 34 px while a fixed bar's field was focused, and the bar
 followed it under the keyboard.
 
+### Without a phone: `webview-lens audit keyboard`
+
+Checks a page before a phone is at hand. It needs [Playwright](getting-started.md#without-an-iphone-the-page-in-webkit),
+as `emulate` does:
+
+```bash
+npx webview-lens audit keyboard http://localhost:5173/checkout
+npx webview-lens audit keyboard http://localhost:5173/checkout --scenario numeric --button "#pay"
+npx webview-lens audit keyboard http://localhost:5173/checkout --mode resize
+```
+
+It opens a keyboard at each field of the page, upright and then turned to landscape, waits until the page has
+reacted, and checks:
+
+| Check         | Question                                                                                            |
+| ------------- | --------------------------------------------------------------------------------------------------- |
+| `focus`       | Is the field in sight, and does it still have the focus?                                            |
+| `sticky`      | Does a fixed or sticky bar cover the field? Is a bar itself under the keyboard?                     |
+| `button`      | Can the button at the bottom and the one of the form be reached? `--button <css>` names another one |
+| `scroll`      | Can the end of the page be scrolled above the keyboard?                                             |
+| `orientation` | Is the field in sight after a turn to landscape?                                                    |
+
+`✗` stays covered or lost, and the command exits with 1. `!` depends on what only a phone shows, such as a field that
+the page left under the keyboard but that can be scrolled up. `–` is `n/a`: there was nothing to check. A page
+without a field that opens a keyboard is an error, not a pass.
+
+**The keyboard is simulated, and the report says so each time.**
+
+- `--mode overlay` (the default) covers the page as in a WKWebView: the visual viewport shrinks, the layout stays.
+  `--mode resize` makes the page smaller, as `adjustResize` on Android and Flutter do.
+- Not imitated: the panning by which iOS itself brings a field into sight, the safe area (`env()` is 0), the bar above the
+  keyboard, autofill. So `✗` may look better on an iPhone, and a pass here is not a pass there.
+- The keyboard is 403 px high: the tallest measured below in an app on an iPhone 17 Pro. A number pad is lower, but its
+  height was not measured, so it gets the same; `--keyboard-height` sets another one. In landscape it is 223 px, which
+  [another project](https://github.com/hookr-dev/YapStack/pull/267) read off the iOS simulator for a native field.
+- Fields in frames and shadow roots are not found, and at most 20 are checked.
+
+The same checks with the real keyboard, for the page that the app has open:
+
+```bash
+npx webview-lens audit keyboard --mode native            # Android; add --platform ios for an iPhone
+```
+
+Tap a field on the phone. The report is about that field, and nothing on the page is scrolled or changed.
+
+Covered by tests with a stand-in for Playwright, whose layout knows simple boxes only, and with a fake page for the
+phone. Not yet run with a real WebKit or on a phone.
+
 ## iOS zooms in when an input gets focus
 
 Safari and WKWebView zoom into fields whose font is smaller than 16px. Keep inputs at 16px or more

@@ -23,6 +23,10 @@ export interface PlaywrightPage {
     goto(url: string, options: { timeout: number; waitUntil: 'commit' }): Promise<unknown>;
     reload(options: { timeout: number; waitUntil: 'commit' }): Promise<unknown>;
     url(): string;
+    /** The value of an expression, by value. */
+    evaluate(expression: string): Promise<unknown>;
+    /** Of the page. Playwright takes it for the size of the screen as well. */
+    setViewportSize(size: Size): Promise<void>;
     on(event: 'close', listener: () => void): unknown;
     on(event: 'framenavigated', listener: (frame: PlaywrightFrame) => void): unknown;
 }
@@ -144,7 +148,7 @@ export const summaryOf = (error: unknown): string =>
     errorMessage(error)
         .split('\n')
         .map((line) =>
-            ['browserType.launch:', 'page.goto:', '║']
+            ['browserType.launch:', 'page.goto:', 'page.evaluate:', '║']
                 .reduce((text, noise) => text.replaceAll(noise, ''), line)
                 .trim(),
         )
@@ -183,7 +187,7 @@ export const loadPlaywright = ({
 
     if (!found) {
         throw new Error(
-            'Playwright is not installed. Only `emulate` needs it: its WebKit shows the page. In the project folder run `npm install --save-dev playwright`, then `npx playwright install webkit`',
+            'Playwright is not installed. Only `emulate` and `audit` need it: its WebKit shows the page. In the project folder run `npm install --save-dev playwright`, then `npx playwright install webkit`',
         );
     }
 
