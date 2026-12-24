@@ -1,6 +1,8 @@
 // A project folder with a stand-in for the `playwright` package in its node_modules, found and loaded
 // the way the real one is. No browser starts: a page asks its address with fetch and keeps cookies
-// for its context, and what was called is written to a file.
+// for its context, and what was called is written to a file. The scripts of the page run with a
+// navigator that says what WebKit 27.2 of Playwright 1.66.1 said on a Mac with `hasTouch`: no touch
+// points.
 //
 // The texts of the errors are Playwright's own: "Executable doesn't exist" as 1.50.0 and 1.66.1 gave
 // it, the other two from its source. What WebKit says about a server that is down was not seen.
@@ -32,6 +34,7 @@ export interface FakeCall {
 const CODE = String.raw`
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const { version } = require('./package.json');
 const options = require('./options.json');
@@ -54,7 +57,18 @@ class Page extends EventEmitter {
         }
         this.context.cookies.push(...answer.headers.getSetCookie().map((cookie) => cookie.split(';')[0]));
         if (options.crashAfterMs !== undefined) setTimeout(() => this.context.browser.end(), options.crashAfterMs);
+        this.runScripts(await answer.text(), url);
         return answer;
+    }
+    runScripts(html, url) {
+        class Navigator { get maxTouchPoints() { return 0; } }
+        const world = vm.createContext({
+            Navigator,
+            navigator: new Navigator(),
+            fetch: (address) => void fetch(new URL(address, url)).catch(() => {}),
+        });
+        const own = [...html.matchAll(/<script>(.*?)<\/script>/gs)].map(([, code]) => code);
+        for (const code of [...this.context.initScripts, ...own]) vm.runInContext(code, world);
     }
     async close() {
         if (this.closed) return;
@@ -64,7 +78,8 @@ class Page extends EventEmitter {
 }
 
 class Context {
-    constructor(browser) { this.browser = browser; this.cookies = []; this.pages = []; }
+    constructor(browser) { this.browser = browser; this.cookies = []; this.pages = []; this.initScripts = []; }
+    async addInitScript({ content }) { this.initScripts.push(content); }
     async newPage() {
         const page = new Page(this);
         this.pages.push(page);

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import fs from 'node:fs';
 import http from 'node:http';
 import { describe, it } from 'node:test';
 import path from 'node:path';
@@ -11,7 +12,8 @@ import { DEVICE_PROFILES } from '../../src/core/device-profile.ts';
 import { sleep } from '../../src/shared/utils.ts';
 import { createEmptyProject, createFakePlaywright } from '../helpers/fake-playwright.ts';
 
-const CLI = path.resolve(import.meta.dirname, '../../src/cli.ts');
+const ROOT = path.resolve(import.meta.dirname, '../..');
+const CLI = path.join(ROOT, 'src/cli.ts');
 
 const start = (args: readonly string[], cwd: string, env: NodeJS.ProcessEnv = {}) => {
     const child = spawn(process.execPath, [CLI, ...args], {
@@ -214,6 +216,27 @@ describe('Feature: a page in WebKit without an iPhone', () => {
             assert.deepEqual(calls(), []);
         } finally {
             remove();
+        }
+    });
+
+    it('The commands that install Playwright install it: with --save-dev, wherever they are given', () => {
+        // Without the flag npm 11 and 12 say "up to date" and install nothing in this repository, where
+        // package.json names Playwright as an optional peer.
+        const texts = [
+            HELP,
+            ...[
+                'CONTRIBUTING.md',
+                'llms.txt',
+                'docs/getting-started.md',
+                'docs/ru/getting-started.md',
+            ].map((file) => fs.readFileSync(path.join(ROOT, file), 'utf8')),
+        ];
+
+        for (const text of texts) {
+            const commands = text.match(/npm (?:install|i) [^\n`&]*playwright/g) ?? [];
+
+            assert.ok(commands.length > 0);
+            for (const command of commands) assert.match(command, / --save-dev /);
         }
     });
 

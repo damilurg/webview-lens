@@ -46,6 +46,18 @@ export interface WebKitLab {
     readonly closed: Promise<void>;
 }
 
+/**
+ * With `hasTouch` a page of Playwright's WebKit has touch events and `pointer: coarse`, but reads 0
+ * touch points (seen with 1.66.1 on a Mac), and some sites take that for no touch. 5 is the number in
+ * the WebKit patch that added the property (https://bugs.webkit.org/show_bug.cgi?id=198468) and what
+ * an iPad gave (https://developer.apple.com/forums/thread/119186). Not read on an iPhone yet.
+ */
+const TOUCH_POINTS_SCRIPT = `Object.defineProperty(Navigator.prototype, 'maxTouchPoints', {
+    configurable: true,
+    enumerable: true,
+    get: () => 5,
+});`;
+
 const contextOptions = (
     { viewport, screen, deviceScaleFactor, touch, userAgent }: DeviceProfile,
     orientation: Orientation,
@@ -140,6 +152,7 @@ export const startWebKitLab = async ({
                 const context = await browser.newContext(contextOptions(profile, orientation));
 
                 scope.own(() => context.close());
+                if (profile.touch) await context.addInitScript({ content: TOUCH_POINTS_SCRIPT });
 
                 const page = await context.newPage();
 

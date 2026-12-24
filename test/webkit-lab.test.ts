@@ -1,6 +1,6 @@
 // WebKit from Playwright: finding the package, its version and its browser, and a page in a context
 // of its own. The contract runs on a stand-in; with WEBVIEW_LENS_REAL_WEBKIT=1 also on the real
-// WebKit, once `npm install --no-save playwright && npx playwright install webkit` has run here.
+// WebKit, once `npm install --no-save --save-dev playwright && npx playwright install webkit` has run here.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -66,15 +66,22 @@ const loadApart = (from: readonly string[]): string => {
     return stdout.trim();
 };
 
-/** A server that signs every visitor in and keeps the cookies it was sent. */
+/** A server that signs every visitor in and keeps the cookies and what its page has told it. */
 const startStand = async () => {
     const cookies: (string | undefined)[] = [];
+    let tell = (_: string) => {};
+    const told = new Promise<string>((resolve) => {
+        tell = resolve;
+    });
     const server = http.createServer((request, response) => {
+        if (request.url?.startsWith('/touch?')) tell(request.url);
         if (request.url !== '/') return void response.writeHead(404).end();
         cookies.push(request.headers.cookie);
         response
             .writeHead(200, { 'content-type': 'text/html', 'set-cookie': 'session=synthetic' })
-            .end('<title>Stand</title>');
+            .end(
+                "<title>Stand</title><script>fetch('/touch?' + navigator.maxTouchPoints)</script>",
+            );
     });
 
     server.listen(0, '127.0.0.1');
@@ -87,6 +94,8 @@ const startStand = async () => {
     return {
         url: `http://127.0.0.1:${address.port}/`,
         cookies,
+        /** The number of touch points, as the page's own script reads it. */
+        told,
         close: () => {
             server.closeAllConnections();
             server.close();
@@ -281,6 +290,21 @@ describe('startWebKitLab: what stops it', () => {
             }
         }));
 
+    it('a profile without touch gets no touch points', () =>
+        withFake({}, async (_, load) => {
+            const stand = await startStand();
+            const lab = await startWebKitLab({ playwright: load() });
+
+            try {
+                await lab.openPage({ url: stand.url, profile: { ...PROFILE, touch: false } });
+                await settles(stand.told, 'the page');
+                assert.equal(await stand.told, '/touch?0');
+            } finally {
+                await lab.close();
+                stand.close();
+            }
+        }));
+
     it('the end of the browser ends the lab and its pages', () =>
         withFake({ crashAfterMs: 10 }, async (_, load) => {
             const stand = await startStand();
@@ -345,6 +369,20 @@ const itOpensPages = (name: string, load: () => Playwright, skip: false | string
                 await visit(1);
                 assert.deepEqual(stand.cookies, [undefined, undefined, undefined]);
             } finally {
+                stand.close();
+            }
+        });
+
+        it('the page reads 5 touch points, not the 0 of WebKit on a computer', async () => {
+            const stand = await startStand();
+            const lab = await startWebKitLab({ playwright: load(), headless: true });
+
+            try {
+                await lab.openPage({ url: stand.url, profile: PROFILE });
+                await settles(stand.told, 'the page');
+                assert.equal(await stand.told, '/touch?5');
+            } finally {
+                await lab.close();
                 stand.close();
             }
         });

@@ -144,7 +144,7 @@ WKWebView in an app. There is no app, no native bridge, no iOS keyboard, no safe
 computer has other bugs than the one in iOS. A layout that is broken here is worth fixing; one that looks right here
 still has to be checked on a phone. DevTools, `--logs`, `vitals` and `keyboard` do not work with this window.
 
-Covered by tests with a stand-in for Playwright; not yet run with a real WebKit.
+Run on a Mac with WebKit 27.2 of Playwright 1.66.1; on Windows and Linux covered by tests with a stand-in only.
 
 ## 5. Environment variables
 

@@ -19,6 +19,8 @@ export interface PlaywrightPage {
 }
 
 export interface PlaywrightContext {
+    /** Runs in every document before its own scripts. */
+    addInitScript(script: { content: string }): Promise<unknown>;
     newPage(): Promise<PlaywrightPage>;
     close(): Promise<void>;
 }
