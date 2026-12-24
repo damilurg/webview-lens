@@ -13,6 +13,7 @@ Usage
   webview-lens emulate ios [url]           the page in WebKit from Playwright (optional): not an iPhone
   webview-lens audit keyboard [url]        what a keyboard would cover on the page, without a phone
   webview-lens audit screen [url]          whether the page still looks as in a kept picture
+  webview-lens audit [url] --budget <spec>  whether the page shows itself in time in that WebKit
   webview-lens cert [options]              serve local Root CA profile (.mobileconfig) for iOS setup
   webview-lens doctor                      what blocks the connection to the phone; exits 1 when something does
   webview-lens mcp [options]               MCP server for coding agents, over stdin and stdout
@@ -107,7 +108,21 @@ audit screen
   Each device, system and version of WebKit has a picture of its own: they draw differently. Exits 1
   when the page looks different or there is no picture yet. It is not the look on an iPhone.
 
-audit, both, in CI
+audit [url] --budget lcp=2500
+  url               page to measure; --device, --remote and --cmd as in audit keyboard
+  --budget <spec>   as in vitals; --runs and --throttle as there too, also from the config
+  Each run is a first visit. Exits 1 when the median is over the budget or nothing was measured. What
+  this WebKit does not measure (CLS; INP needs a person) is n/a, never a pass. It is the speed of this
+  computer: for that of a phone use vitals.
+
+audit keyboard and audit screen, before they look
+  --fill <css>=<v>  type into a field, or choose; on or off for a box. Repeatable. Not for passwords
+                    and codes. What is typed is in no report, but others see a command line: test data
+  --press <css>     press this after that, and check what comes
+  --throttle <p>    everything the page loads comes as over fast-4g, slow-4g or 3g (simulated)
+  --offline         take the page off the network before --press (simulated)
+
+audit, all three, in CI
   No window is opened. Exits 1 as well when nothing could be checked, 130 when it was stopped
   --artifacts <dir>  a folder for each audit in it, with report.json, junit.xml and, when a check
                     failed, pictures. What was typed is shown as dots; all else on the page is seen

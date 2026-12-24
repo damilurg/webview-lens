@@ -13,6 +13,7 @@ import { describeLab, inLab } from './audit-lab.ts';
 import { type AuditFile, fileName, pageName, reportAudit } from './audit-report.ts';
 import type { CliContext } from './context.ts';
 import { DEFAULT_DEVICE, openingOf } from './lab-page.ts';
+import { labStartOf } from './lab-setup.ts';
 
 const DEFAULT_BASELINE = 'webview-lens-baseline';
 
@@ -120,11 +121,13 @@ export const auditPicture = async (ctx: CliContext, address: string | undefined)
     const opening = openingOf(address, ctx);
     const profile = findProfile(values.device ?? DEFAULT_DEVICE);
     const allowedShare = allowedShareOf(values['max-diff']);
+    const start = labStartOf(ctx);
     const isUpdate = values['update-baseline'] ?? false;
     const dir = values.baseline ?? DEFAULT_BASELINE;
     const page = pageName(opening.url, values.name);
-    const part = values.name === undefined ? fileName(element ?? '') : '';
-    const name = part === '' ? page : `${page}-${part}`;
+    // A page in another state looks different, so it has a picture of its own.
+    const parts = values.name === undefined ? [fileName(element ?? ''), start.state] : [];
+    const name = [page, ...parts].filter(Boolean).join('-');
     const report = {
         ctx,
         subject: 'screen',
@@ -136,7 +139,8 @@ export const auditPicture = async (ctx: CliContext, address: string | undefined)
         inLab(opening, {
             ctx,
             profile,
-            check: async (opened, engine, signal) => {
+            start,
+            look: async (opened, engine, signal) => {
                 const lab = describeLab(profile, engine);
                 // Engines and the fonts of a system draw differently, so each has a picture of its own.
                 const file = `${name}.${lab.device}.${lab.os}.webkit-${lab.webkit}.png`;
@@ -149,8 +153,12 @@ export const auditPicture = async (ctx: CliContext, address: string | undefined)
                     allowedShare,
                     signal,
                 });
+
+                return { found, lab, file, kept, expected: expected?.data };
+            },
+            tell: ({ found, lab, file, kept, expected }) => {
                 const status = statusOf(found, isUpdate);
-                const compared = { found, dir, name, file, expected: expected?.data };
+                const compared = { found, dir, name, file, expected };
                 const detail = DESCRIBE[status](compared);
                 const files = filesOf(status, compared);
                 const ok = status === 'same' || status === 'updated';

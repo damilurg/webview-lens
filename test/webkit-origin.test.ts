@@ -10,7 +10,7 @@ import { describe, it } from 'node:test';
 import { findProfile } from '../src/core/device-profile.ts';
 import { type LabPageOptions, startWebKitLab } from '../src/node/drivers/playwright/lab.ts';
 import { parseSetCookie } from '../src/node/drivers/playwright/cookies.ts';
-import { redirectPage } from '../src/node/drivers/playwright/origin.ts';
+import { redirectPage } from '../src/node/drivers/playwright/redirect-page.ts';
 import { loadPlaywright, type Playwright } from '../src/node/drivers/playwright/load.ts';
 import { sleep } from '../src/shared/utils.ts';
 import { createFakePlaywright } from './helpers/fake-playwright.ts';

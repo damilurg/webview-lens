@@ -15,13 +15,15 @@ const compile = (text) => {
 
     if (rest === '') throw new SyntaxError('empty selector');
     while (rest !== '') {
-        const [whole, not, tag, id, className, attribute, value] =
-            /^:not\(([^)]*)\)|^(\*|[a-zA-Z][\w-]*)|^#([a-zA-Z][\w-]*)|^\.([a-zA-Z][\w-]*)|^\[([\w-]+)(?:=["']?([^"'\]]*)["']?)?\]/.exec(
+        const [whole, not, tag, id, className, attribute, quoted, bare] =
+            /^:not\(([^)]*)\)|^(\*|[a-zA-Z][\w-]*)|^#([a-zA-Z][\w-]*)|^\.([a-zA-Z][\w-]*)|^\[([\w-]+)(?:=(?:"([^"]*)"|([^"\]]*)))?\]/.exec(
                 rest,
             ) ?? [];
 
         if (whole === undefined) throw new SyntaxError("'" + text + "' is not a valid selector");
         rest = rest.slice(whole.length);
+        const value = quoted ?? bare;
+
         if (not !== undefined) {
             const inner = compile(not);
 
@@ -89,6 +91,7 @@ exports.createDom = (sandbox, { size, screen }) => {
                 get: (all, name) => own[name] ?? all[name] ?? '',
             });
             this.value = attributes.value ?? '';
+            this.checked = 'checked' in attributes;
         }
         get tagName() {
             return this.localName.toUpperCase();
@@ -100,6 +103,15 @@ exports.createDom = (sandbox, { size, screen }) => {
             return this.localName === 'input'
                 ? (this.attributes.type ?? 'text')
                 : this.attributes.type;
+        }
+        /** Of a select: the first choice, until another one is chosen. */
+        get value() {
+            return this.localName === 'select' && this.typed === ''
+                ? (this.querySelector('option')?.value ?? '')
+                : this.typed;
+        }
+        set value(text) {
+            this.typed = text;
         }
         get readOnly() {
             return 'readonly' in this.attributes;
@@ -275,7 +287,7 @@ exports.createDom = (sandbox, { size, screen }) => {
         let at = parent;
 
         for (const [, close, open, attributes, words] of text.matchAll(
-            /<\/([a-z]+)>|<([a-z]+)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*>|([^<]+)/g,
+            /<\/([a-z][a-z0-9]*)>|<([a-z][a-z0-9]*)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*>|([^<]+)/g,
         )) {
             if (words !== undefined) {
                 at.childNodes.push({ nodeType: 3, textContent: words });
@@ -407,8 +419,42 @@ exports.createDom = (sandbox, { size, screen }) => {
         return drawn;
     };
 
+    /** An event of the element that its listeners on the document hear as well. */
+    const happen = (el, type) => {
+        el.dispatchEvent(new Event(type));
+        send(documentTarget, type, el);
+    };
+
     return {
         bands,
+        /** What a person does, as Playwright does it: with the focus and the events. */
+        type: (el, value) => {
+            el.focus();
+            el.value = value;
+            happen(el, 'input');
+        },
+        choose: (el, value) => {
+            const choice = el
+                .querySelectorAll('option')
+                .find((one) => one.value === value || one.textContent.trim() === value);
+
+            if (!choice) return false;
+            el.value = choice.value;
+            happen(el, 'input');
+            happen(el, 'change');
+
+            return true;
+        },
+        check: (el, on) => {
+            if (el.checked === on) return;
+            el.focus();
+            el.checked = on;
+            happen(el, 'click');
+            happen(el, 'change');
+        },
+        press: (el) => happen(el, 'click'),
+        loaded: () => send(windowTarget, 'load'),
+        disconnected: () => send(windowTarget, 'offline'),
         parse: (text) => {
             const markup = text
                 .replaceAll(/<!doctype[^>]*>/gi, '')

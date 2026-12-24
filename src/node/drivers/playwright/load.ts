@@ -30,6 +30,18 @@ export interface PlaywrightPictureOptions {
     timeout: number;
 }
 
+/** The first element that a selector finds. Each waits for it until the time is up. */
+export interface PlaywrightElement {
+    /** Of the whole element, scrolled to first. */
+    screenshot(options: PlaywrightPictureOptions): Promise<Buffer>;
+    /** As typed: the page hears it. For fields with text. */
+    fill(value: string, options: { timeout: number }): Promise<void>;
+    /** By its value or its text. */
+    selectOption(value: string, options: { timeout: number }): Promise<unknown>;
+    setChecked(checked: boolean, options: { timeout: number }): Promise<void>;
+    click(options: { timeout: number }): Promise<void>;
+}
+
 export interface PlaywrightPage {
     /** `null`: the address differs from the one before in its fragment only. */
     goto(
@@ -48,10 +60,7 @@ export interface PlaywrightPage {
     screenshot(options: PlaywrightPictureOptions): Promise<Buffer>;
     locator(selector: string): {
         /** The first one on the page; without it more than one is an error. */
-        first(): {
-            /** Of the whole element, scrolled to first. */
-            screenshot(options: PlaywrightPictureOptions): Promise<Buffer>;
-        };
+        first(): PlaywrightElement;
     };
     on(event: 'close', listener: () => void): unknown;
     on(event: 'framenavigated', listener: (frame: PlaywrightFrame) => void): unknown;
@@ -68,14 +77,25 @@ export interface PlaywrightRequest {
     redirectedFrom(): PlaywrightRequest | null;
 }
 
+export interface PlaywrightAnswer {
+    status(): number;
+    /** Names in lower case, as they came: the body is unpacked, `content-encoding` is still there. */
+    headers(): Record<string, string>;
+    body(): Promise<Buffer>;
+}
+
 export interface PlaywrightRoute {
     request(): PlaywrightRequest;
+    /** Asks the server from this process, with the cookies of the context, and keeps those it sets. */
+    fetch(options: { maxRedirects: number; timeout: number }): Promise<PlaywrightAnswer>;
+    /** Lets the browser ask by itself. */
+    continue(): Promise<void>;
     fulfill(answer: {
         status: number;
         headers: Record<string, string>;
         body: Buffer | string;
     }): Promise<void>;
-    abort(reason: 'connectionrefused' | 'failed'): Promise<void>;
+    abort(reason: 'connectionrefused' | 'failed' | 'internetdisconnected'): Promise<void>;
 }
 
 /** The side of a routed socket that the page holds. It opens when the handler has returned. */
@@ -118,7 +138,12 @@ export interface PlaywrightContext {
     cookies(url: string): Promise<PlaywrightCookie[]>;
     addCookies(cookies: PlaywrightCookie[]): Promise<void>;
     clearCookies(which: { name: string; domain: string; path: string }): Promise<void>;
-    on(event: 'request', listener: (request: PlaywrightRequest) => void): unknown;
+    /** For its pages. Playwright does not say when WebKit has not taken it. */
+    setOffline(offline: boolean): Promise<void>;
+    on(
+        event: 'request' | 'requestfinished' | 'requestfailed',
+        listener: (request: PlaywrightRequest) => void,
+    ): unknown;
     close(): Promise<void>;
 }
 
@@ -180,6 +205,11 @@ export const summaryOf = (error: unknown): string =>
                 'page.evaluate:',
                 'page.screenshot:',
                 'locator.screenshot:',
+                'route.fetch:',
+                'locator.fill:',
+                'locator.selectOption:',
+                'locator.setChecked:',
+                'locator.click:',
                 '║',
             ]
                 .reduce((text, noise) => text.replaceAll(noise, ''), line)

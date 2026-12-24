@@ -21,12 +21,14 @@ import {
 } from '../../override.ts';
 import { isServerUp } from '../../server-process.ts';
 import { createLabCookies } from './cookies.ts';
+import { type LabNetwork, wireSize } from './network.ts';
 import type {
     PlaywrightContext,
     PlaywrightRequest,
     PlaywrightRoute,
     PlaywrightSocket,
 } from './load.ts';
+import { redirectPage } from './redirect-page.ts';
 
 const originLog = createLogger('lab-origin');
 
@@ -57,6 +59,11 @@ export interface LabOriginOptions {
     logger: OverrideLogger;
 }
 
+export interface ServeOriginOptions extends LabOriginOptions {
+    /** How long an answer takes to the page, and whether there is any. */
+    network: Pick<LabNetwork, 'hold' | 'isLost'>;
+}
+
 interface Ask {
     url: string;
     method: string;
@@ -65,13 +72,6 @@ interface Ask {
 
 /** A redirect to follow, or why it is not followed. */
 type Redirect = { to: string; method: string } | { refused: string };
-
-/** The page that a redirect of a page is answered with. The part after # stays, as in a browser. */
-export const redirectPage = (to: string): string => {
-    const address = JSON.stringify(to).replaceAll('<', '\\u003c');
-
-    return `<!doctype html><script>location.replace(${address}${to.includes('#') ? '' : ' + location.hash'})</script>`;
-};
 
 const pathOf = (url: string): string => new URL(url).pathname;
 
@@ -100,7 +100,8 @@ export const serveOrigin = async (
         quietPrefixes = [],
         forwardedHeaders = false,
         logger,
-    }: LabOriginOptions,
+        network,
+    }: ServeOriginOptions,
 ): Promise<void> => {
     const mapper = createUrlMapper({ remote, local, remoteBase, localBase });
     const forwarded = forwardedHeaders ? forwardedHeadersFor(mapper) : undefined;
@@ -177,8 +178,11 @@ export const serveOrigin = async (
     };
 
     const answer = async (route: PlaywrightRoute) => {
+        if (network.isLost()) return route.abort('internetdisconnected');
+
         const request = route.request();
         const isPage = request.isNavigationRequest();
+        const sent = request.postDataBuffer()?.length ?? 0;
         const refuse = async ({ method, url }: Ask, why: string) => {
             logger.error(`FAIL ${method} ${pathOf(url)} ${why}`);
             await route.abort('failed');
@@ -207,6 +211,7 @@ export const serveOrigin = async (
                 if (isPage) {
                     pageRedirects += 1;
                     if (pageRedirects > MAX_REDIRECTS) break;
+                    await network.hold({ sent, received: 0 });
 
                     return route.fulfill({
                         status: 200,
@@ -232,12 +237,21 @@ export const serveOrigin = async (
                 );
             }
 
+            const answered = Buffer.from(await response.arrayBuffer());
+
+            await network.hold({
+                sent,
+                received: wireSize(Object.fromEntries(response.headers), answered),
+            });
+            // It went away while the answer was on its way.
+            if (network.isLost()) return route.abort('internetdisconnected');
+
             return route.fulfill({
                 status: response.status,
                 headers: Object.fromEntries(
                     [...response.headers].filter(([name]) => !DROP_RESPONSE_HEADERS.has(name)),
                 ),
-                body: Buffer.from(await response.arrayBuffer()),
+                body: answered,
             });
         }
         pageRedirects = 0;

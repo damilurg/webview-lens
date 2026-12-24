@@ -9,6 +9,12 @@
 // is kept (headersArrayToObject), a request after a redirect is not routed ("We do not support
 // intercepting redirects"), a routed request has no Cookie among its headers, and a routed WebSocket
 // opens when its handler returns (webSocketMock.ts), telling the page the first protocol it asked for.
+// A routed request can be asked with route.fetch(), which takes and keeps the cookies of the context and
+// unpacks the body (fetch.js), and an answer to another origin gets the CORS headers it lacks
+// (network.js _maybeAddCorsHeaders).
+//
+// Web Vitals: a paint is reported when there is text on the page, the largest one when there is more of
+// it. Which entries this WebKit really observes was not seen: the default is what Safari 26.2 names.
 'use strict';
 
 const fs = require('node:fs');
@@ -27,6 +33,17 @@ const record = (call, details = {}) =>
     );
 
 record('load');
+
+const ENTRY_TYPES = options.entryTypes ?? [
+    'event',
+    'first-input',
+    'largest-contentful-paint',
+    'mark',
+    'measure',
+    'navigation',
+    'paint',
+    'resource',
+];
 
 const withoutFragment = (url) => url.split('#')[0];
 
@@ -160,8 +177,29 @@ class Page extends EventEmitter {
 
         if (css === undefined) throw new Error('stand-in: only css=');
 
+        /** At once: Playwright waits for it until the time is up. */
+        const act =
+            (name, run) =>
+            async (...given) => {
+                const { timeout } = given.at(-1);
+                const el = this.sandbox.document.querySelector(css);
+
+                record('locator.' + name, { selector, timeout });
+                if (!el || el.disabled || run(el, ...given) === false) {
+                    const what = given.length > 1 ? '("' + given[0] + '")' : '';
+
+                    throw new Error(
+                        `locator.${name}: Timeout ${timeout}ms exceeded.\nCall log:\n  - ${name}${what}\n`,
+                    );
+                }
+            };
+
         return {
             first: () => ({
+                fill: act('fill', (el, value) => this.dom.type(el, value)),
+                selectOption: act('selectOption', (el, value) => this.dom.choose(el, value)),
+                setChecked: act('setChecked', (el, on) => this.dom.check(el, on)),
+                click: act('click', (el) => this.dom.press(el)),
                 screenshot: async ({ timeout, ...details }) => {
                     record('locator.screenshot', { selector, timeout, ...details });
 
@@ -232,7 +270,32 @@ class Page extends EventEmitter {
     }
 
     /** One request with the redirects that the browser follows, or the answer of its route. */
-    async load(url, { method = 'GET', headers = {}, body, navigation = false }) {
+    async load(url, given) {
+        const { context } = this;
+        const open = new Set();
+        const end = (type) => {
+            for (const request of open) context.emit(type, request);
+            open.clear();
+        };
+
+        try {
+            const answer = await this.exchange(url, given, (request) => {
+                // The one before was redirected.
+                end('requestfinished');
+                open.add(request);
+                context.emit('request', request);
+            });
+
+            end('requestfinished');
+
+            return answer;
+        } catch (error) {
+            end('requestfailed');
+            throw error;
+        }
+    }
+
+    async exchange(url, { method = 'GET', headers = {}, body, navigation = false }, started) {
         const { context } = this;
         let from = null;
         let fragment = '';
@@ -255,11 +318,12 @@ class Page extends EventEmitter {
                 redirectedFrom: () => redirectedFrom,
             };
 
-            context.emit('request', request);
+            started(request);
 
+            // The last one that was set up comes first.
             const route =
                 redirectedFrom === null &&
-                context.routes.find(({ matches }) => matches(new URL(target)));
+                context.routes.findLast(({ matches }) => matches(new URL(target)));
 
             if (route) return { ...(await this.routed(route.handler, request)), url: target };
 
@@ -269,6 +333,7 @@ class Page extends EventEmitter {
                 .join('; ');
             let answer;
 
+            if (context.offline) throw new Error('The Internet connection appears to be offline.');
             try {
                 answer = await fetch(target, {
                     method,
@@ -285,7 +350,12 @@ class Page extends EventEmitter {
             const location = answer.headers.get('location');
 
             if (answer.status < 300 || answer.status > 399 || !location) {
-                return { status: answer.status, body: await answer.text(), url: target + fragment };
+                return {
+                    status: answer.status,
+                    headers: Object.fromEntries(answer.headers),
+                    body: await answer.text(),
+                    url: target + fragment,
+                };
             }
             if (answer.status < 307 && method === 'POST') {
                 method = 'GET';
@@ -309,6 +379,11 @@ class Page extends EventEmitter {
             Promise.resolve(
                 handler({
                     request: () => request,
+                    fetch: (how) => this.context.ask(request, how),
+                    continue: async () => {
+                        once();
+                        resolve(await this.unrouted(request));
+                    },
                     fulfill: async ({ status = 200, headers = {}, body = '' }) => {
                         once();
                         if (status >= 300 && status < 400)
@@ -319,7 +394,18 @@ class Page extends EventEmitter {
                             throw new Error(
                                 'stand-in: of several cookies only the last would stay',
                             );
-                        resolve({ status, headers, body: body.toString() });
+
+                        const { origin } = request.headers();
+                        const isForeign = origin && origin !== new URL(request.url()).origin;
+
+                        resolve({
+                            status,
+                            headers: {
+                                ...(isForeign ? { 'access-control-allow-origin': origin } : {}),
+                                ...headers,
+                            },
+                            body: body.toString(),
+                        });
                     },
                     abort: async (reason) => {
                         once();
@@ -330,7 +416,24 @@ class Page extends EventEmitter {
         });
     }
 
+    /** Asked by the browser after all, without the redirects. */
+    async unrouted(request) {
+        const body = request.postDataBuffer() ?? undefined;
+        const answer = await fetch(request.url(), {
+            method: request.method(),
+            headers: request.headers(),
+            body,
+        });
+
+        return {
+            status: answer.status,
+            headers: Object.fromEntries(answer.headers),
+            body: await answer.text(),
+        };
+    }
+
     async navigate(url, init = {}) {
+        const start = performance.now();
         const answer = await this.load(url, { ...init, navigation: true });
 
         if (this.closed) return;
@@ -343,10 +446,61 @@ class Page extends EventEmitter {
         this.status = answer.status;
         this.emit('framenavigated', this.frame);
         record('document', { url: this.href, status: answer.status });
-        this.run(answer.body);
+        this.run(answer.body, {
+            start,
+            responseStart: performance.now() - start,
+        });
     }
 
-    run(html) {
+    /** `performance` and `PerformanceObserver` of a document that was asked for at `start`. */
+    timing({ start, responseStart }, textLength) {
+        const now = () => performance.now() - start;
+        const name = this.href;
+        const seen = [{ entryType: 'navigation', name, startTime: 0, responseStart }];
+        const observers = [];
+        const report = (entry) => {
+            if (!ENTRY_TYPES.includes(entry.entryType)) return;
+            seen.push(entry);
+            for (const { type, tell } of observers) if (type === entry.entryType) tell([entry]);
+        };
+        let largest = 0;
+        const look = () => {
+            const length = textLength();
+
+            if (length <= largest) return;
+            if (largest === 0)
+                report({ entryType: 'paint', name: 'first-contentful-paint', startTime: now() });
+            largest = length;
+            report({ entryType: 'largest-contentful-paint', startTime: now() });
+        };
+        const timer = setInterval(() => {
+            if (this.closed || this.href !== name) return clearInterval(timer);
+            look();
+        }, 10).unref();
+
+        return {
+            performance: {
+                now,
+                getEntriesByType: (type) => seen.filter(({ entryType }) => entryType === type),
+            },
+            PerformanceObserver: class {
+                static supportedEntryTypes = ENTRY_TYPES;
+                constructor(callback) {
+                    this.callback = callback;
+                }
+                observe({ type }) {
+                    // As in a browser: an unknown type is no error, and nothing comes.
+                    const tell = (entries) => this.callback({ getEntries: () => entries });
+                    const before = seen.filter(({ entryType }) => entryType === type);
+
+                    observers.push({ type, tell });
+                    if (before.length > 0) setImmediate(() => tell(before));
+                }
+            },
+        };
+    }
+
+    run(html, times) {
         const page = this;
         const { context } = this;
         const document = this.href;
@@ -360,6 +514,9 @@ class Page extends EventEmitter {
         class Navigator {
             get maxTouchPoints() {
                 return 0;
+            }
+            get onLine() {
+                return !context.offline;
             }
         }
         const sandbox = {
@@ -398,12 +555,14 @@ class Page extends EventEmitter {
                     },
                 }),
             fetch: async (url, { method = 'GET', body, headers = {} } = {}) => {
+                const { origin } = new URL(document);
+                const isForeign = new URL(resolve(url)).origin !== origin;
                 const answer = await page
                     .load(resolve(url), {
                         method,
                         body,
                         headers: {
-                            ...(method === 'GET' ? {} : { origin: new URL(document).origin }),
+                            ...(method === 'GET' && !isForeign ? {} : { origin }),
                             ...headers,
                         },
                     })
@@ -412,6 +571,9 @@ class Page extends EventEmitter {
                         if (page.closed) return new Promise(() => {});
                         throw new TypeError(error.message);
                     });
+
+                if (isForeign && !answer.headers['access-control-allow-origin'])
+                    throw new TypeError('Origin is not allowed by Access-Control-Allow-Origin.');
 
                 return { status: answer.status, text: async () => answer.body };
             },
@@ -424,6 +586,14 @@ class Page extends EventEmitter {
             size: () => page.size,
             screen: () => page.screen,
         });
+
+        Object.assign(
+            sandbox,
+            this.timing(
+                times,
+                () => sandbox.document.body?.textContent.replaceAll(/\s+/g, ' ').trim().length ?? 0,
+            ),
+        );
 
         vm.createContext(sandbox);
         this.sandbox = sandbox;
@@ -441,6 +611,7 @@ class Page extends EventEmitter {
                 record('script failed', { reason: String(error) });
             }
         }
+        setImmediate(dom.loaded);
     }
 
     async close() {
@@ -524,6 +695,57 @@ class Context extends EventEmitter {
         this.initScripts = [];
         this.routes = [];
         this.socketRoutes = [];
+        this.offline = false;
+    }
+
+    async setOffline(offline) {
+        record('setOffline', { offline });
+        if (options.keepsNetwork) return;
+        this.offline = offline;
+        for (const { dom } of this.pages()) dom?.disconnected();
+    }
+
+    /** route.fetch() */
+    async ask(request, { maxRedirects }) {
+        let url = request.url();
+        let method = request.method();
+        let body = request.postDataBuffer() ?? undefined;
+
+        for (let hop = 0; ; hop += 1) {
+            const at = url;
+            const cookie = this.jar
+                .filter((one) => isFor(one, at))
+                .map(({ name, value }) => name + '=' + value)
+                .join('; ');
+            const answer = await fetch(at, {
+                method,
+                headers: { ...request.headers(), ...(cookie ? { cookie } : {}) },
+                body,
+                redirect: 'manual',
+            }).catch(() => {
+                throw new Error('route.fetch: connect ECONNREFUSED');
+            });
+
+            for (const header of answer.headers.getSetCookie()) this.keep(nativeCookie(header, at));
+
+            const location = answer.headers.get('location');
+
+            if (answer.status < 300 || answer.status > 399 || !location || maxRedirects === 0) {
+                const bytes = Buffer.from(await answer.arrayBuffer());
+
+                return {
+                    status: () => answer.status,
+                    headers: () => Object.fromEntries(answer.headers),
+                    body: async () => bytes,
+                };
+            }
+            if (hop >= maxRedirects) throw new Error('route.fetch: Max redirect count exceeded');
+            if (answer.status < 307 && method === 'POST') {
+                method = 'GET';
+                body = undefined;
+            }
+            url = new URL(location, at).href;
+        }
     }
 
     keep(cookie) {

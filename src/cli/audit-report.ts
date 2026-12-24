@@ -64,7 +64,7 @@ export interface AuditOutcome {
 
 export interface AuditReportOptions {
     ctx: Pick<CliContext, 'values' | 'progress'>;
-    subject: 'keyboard' | 'screen';
+    subject: 'keyboard' | 'screen' | 'budget';
     /** Of the folder and the test suite. Runs with the same name replace each other's report. */
     name: string;
     /** `undefined`: a page on a phone, found later. */

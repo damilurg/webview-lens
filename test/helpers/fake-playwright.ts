@@ -22,6 +22,10 @@ export interface FakePlaywrightOptions {
     crashAfterMs?: number;
     /** The error of every picture of a page. */
     screenshotError?: string;
+    /** What `PerformanceObserver` of the page can observe. */
+    entryTypes?: readonly string[];
+    /** `setOffline` changes nothing: Playwright says nothing when WebKit refuses it. */
+    keepsNetwork?: boolean;
     /** The code of the package, when it is not the stand-in's. */
     code?: string;
 }

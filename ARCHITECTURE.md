@@ -15,7 +15,8 @@ src/
                          providers.ts (what each provider is made of), commands/ (dev, devtools, vitals, devices,
                          pair, keyboard, emulate, audit, mcp, doctor/cert/init);
                          lab-page.ts (which page emulate and audit open), audit-lab.ts (that page without a
-                         window), audit-report.ts (JSON, JUnit XML and files for CI), audit-screen.ts
+                         window), audit-report.ts (JSON, JUnit XML and files for CI), audit-screen.ts,
+                         audit-budget.ts, lab-setup.ts (the flags for a page in a certain state)
   core/                  no platform, no CLI: what the rest is run by
     session.ts           the states of a session with a page, as a table; createSession runs the steps
     device.ts            what is said about a phone: which one, how it is reached, its capabilities;
@@ -42,6 +43,8 @@ src/
                          keyboard-audit-page.ts is the page side
     screen-audit.ts      `audit screen`: waits until the page is like the kept picture or has stopped changing;
                          lab-picture.ts covers what was typed, png.ts reads and writes PNG
+    budget-audit.ts      `audit --budget`: first visits measured with the collector of vitals-lab.ts
+    lab-setup.ts         before an audit looks: fills in fields, takes the network away, presses a button
     dom-snapshot.ts      read_dom: the page side lists nodes, this side cuts secrets and prints
     run-js.ts            run_js: wraps the agent's code so that the page answers with JSON
     screenshot.ts        screenshot: the picture by platform; covers what the user typed meanwhile
@@ -50,7 +53,8 @@ src/
                          ports.ts: what a command needs from a platform, in four small parts;
                          android-provider.ts and ios/provider.ts have them, made of the drivers;
                          playwright/: a page in the WebKit of Playwright, which is not a phone;
-                         origin.ts shows it at a stand's origin (`emulate --remote`), cookies.ts its cookies
+                         origin.ts shows it at a stand's origin (`emulate --remote`), cookies.ts its cookies;
+                         network.ts holds answers back (`--throttle`): WebKit has no slow network
   rum/                   index.ts browser RUM client, context.ts its pure part, server.ts +
                          aggregator.ts Fetch API handlers (Edge-safe)
   viewport/              browser keyboard/viewport helpers (Edge-safe)

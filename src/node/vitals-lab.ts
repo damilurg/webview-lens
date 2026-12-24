@@ -228,6 +228,40 @@ export const formatMetric = (name: MetricName, value: number | null | undefined)
 export const rateOrNone = (name: MetricName, value: number | null): Rating | null =>
     value === null ? null : rate(name, value);
 
+/** The medians of the runs of one screen; the rest is that of the last run. */
+export const summarizeRuns = (
+    path: string,
+    runs: readonly LabRun[],
+    heaps: readonly (number | null)[] = [],
+): LabRow => {
+    const pick = (key: 'lcp' | 'fcp' | 'cls' | 'inp' | 'ttfb') => median(runs.map((r) => r[key]));
+    const last = runs.at(-1);
+    const ltCount = median(runs.map((r) => r.longTasksCount));
+    const ltTotal = median(runs.map((r) => r.longTasksTotalMs));
+    const medianHeap = median(heaps);
+
+    return {
+        path,
+        LCP: pick('lcp'),
+        FCP: pick('fcp'),
+        CLS: pick('cls'),
+        INP: pick('inp'),
+        TTFB: pick('ttfb'),
+        lcpElement: last?.lcpElement ?? null,
+        shifts: last?.shifts ?? [],
+        ...(ltCount !== null || ltTotal !== null
+            ? {
+                  longTasks: {
+                      count: Math.round(ltCount ?? 0),
+                      totalMs: Math.round(ltTotal ?? 0),
+                  },
+              }
+            : {}),
+        ...(last?.marks && Object.keys(last.marks).length > 0 ? { marks: last.marks } : {}),
+        ...(medianHeap !== null ? { jsHeapMb: medianHeap } : {}),
+    };
+};
+
 export const measureVitals = async ({
     devtoolsPort,
     driver,
@@ -328,33 +362,7 @@ export const measureVitals = async ({
                 );
             }
 
-            const pick = (key: 'lcp' | 'fcp' | 'cls' | 'inp' | 'ttfb') =>
-                median(results.map((r) => r[key]));
-            const last = results.at(-1);
-            const ltCount = median(results.map((r) => r.longTasksCount));
-            const ltTotal = median(results.map((r) => r.longTasksTotalMs));
-            const medianHeap = median(heaps);
-
-            rows.push({
-                path: pagePath,
-                LCP: pick('lcp'),
-                FCP: pick('fcp'),
-                CLS: pick('cls'),
-                INP: pick('inp'),
-                TTFB: pick('ttfb'),
-                lcpElement: last?.lcpElement ?? null,
-                shifts: last?.shifts ?? [],
-                ...(ltCount !== null || ltTotal !== null
-                    ? {
-                          longTasks: {
-                              count: Math.round(ltCount ?? 0),
-                              totalMs: Math.round(ltTotal ?? 0),
-                          },
-                      }
-                    : {}),
-                ...(last?.marks && Object.keys(last.marks).length > 0 ? { marks: last.marks } : {}),
-                ...(medianHeap !== null ? { jsHeapMb: medianHeap } : {}),
-            });
+            rows.push(summarizeRuns(pagePath, results, heaps));
         }
     } finally {
         // Best-effort restore: the page may already be gone, and the measurement result stands.

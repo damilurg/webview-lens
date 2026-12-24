@@ -1,6 +1,7 @@
 // `audit keyboard`: what a keyboard covers on a page. In WebKit on this computer the keyboard is
 // simulated; on a phone it is the real one, for the field that the person taps. The report says which.
 // `audit screen`: whether the page in that WebKit still looks like the picture that was kept.
+// `audit --budget`: whether it shows itself there in time.
 
 import type { CheckCase } from '../../core/check-report.ts';
 import { type DeviceProfile, findProfile } from '../../core/device-profile.ts';
@@ -27,14 +28,16 @@ import { redactSecrets } from '../../node/redact.ts';
 import { errorMessage, isHttpUrl } from '../../shared/utils.ts';
 import { describeLab, inLab, INTERRUPTED } from '../audit-lab.ts';
 import { type AuditOutcome, fileName, pageName, reportAudit } from '../audit-report.ts';
+import { auditSpeed } from '../audit-budget.ts';
 import { auditPicture } from '../audit-screen.ts';
 import { choice, type CliContext, type CliValues } from '../context.ts';
 import { DEFAULT_DEVICE, openingOf } from '../lab-page.ts';
+import { labStartOf } from '../lab-setup.ts';
 import { providerOf } from '../providers.ts';
 import { ensureIosProxy, logAdbPath, registerCleanup, releaseForwardsOnExit } from '../runtime.ts';
 
 const USAGE =
-    'webview-lens audit keyboard [url] [--mode overlay|resize|native] or webview-lens audit screen [url]';
+    'webview-lens audit keyboard [url] [--mode overlay|resize|native], webview-lens audit screen [url] or webview-lens audit [url] --budget lcp=2500';
 
 const commandLog = createLogger('audit');
 
@@ -124,7 +127,15 @@ const auditHere = async (
     );
     const profile = findProfile(values.device ?? DEFAULT_DEVICE);
     const height = heightOf(values['keyboard-height'], profile);
-    const name = ['keyboard', mode, scenario, pageName(opening.url, values.name), profile.name]
+    const start = labStartOf(ctx);
+    const name = [
+        'keyboard',
+        mode,
+        scenario,
+        pageName(opening.url, values.name),
+        values.name === undefined && start.state,
+        profile.name,
+    ]
         .filter(Boolean)
         .join('-');
 
@@ -132,9 +143,10 @@ const auditHere = async (
         inLab(opening, {
             ctx,
             profile,
+            start,
             initScripts: keyboardAuditScripts(profile),
-            check: async (page, lab, signal) => {
-                const audit = await auditKeyboard({
+            look: (page, _, signal) =>
+                auditKeyboard({
                     page,
                     profile,
                     mode,
@@ -144,8 +156,8 @@ const auditHere = async (
                     pictures: values.artifacts !== undefined,
                     log: progress,
                     signal,
-                });
-
+                }),
+            tell: (audit, lab) => {
                 formatKeyboardAudit(audit).forEach((line) => progress(line));
 
                 return keyboardOutcome(audit, describeLab(profile, lab), audit.pictures);
@@ -154,8 +166,16 @@ const auditHere = async (
     );
 };
 
-/** What only a simulated keyboard takes. */
-const LAB_FLAGS = ['device', 'scenario', 'keyboard-height'] as const;
+/** What only a page in WebKit on this computer takes. */
+const LAB_FLAGS = [
+    'device',
+    'scenario',
+    'keyboard-height',
+    'throttle',
+    'fill',
+    'press',
+    'offline',
+] as const;
 
 const auditPhone = async (ctx: CliContext, address: string | undefined): Promise<void> => {
     const { values } = ctx;
@@ -167,7 +187,9 @@ const auditPhone = async (ctx: CliContext, address: string | undefined): Promise
     }
     for (const flag of LAB_FLAGS) {
         if (values[flag] !== undefined) {
-            throw new Error(`--${flag} is for a simulated keyboard, not for --mode native`);
+            throw new Error(
+                `--${flag} is for a page in WebKit on this computer, not for --mode native`,
+            );
         }
     }
 
@@ -221,29 +243,48 @@ const checkPhone = async (ctx: CliContext): Promise<AuditOutcome> => {
     }
 };
 
-/** Flags that only one of the two checks takes. */
-const OWN_FLAGS = {
-    keyboard: ['mode', 'scenario', 'button', 'keyboard-height'],
-    screen: ['element', 'baseline', 'update-baseline', 'max-diff'],
-} as const;
+/** Flags that some of the checks do not take, and those that do. */
+const ONLY_FOR = [
+    ...(['mode', 'scenario', 'button', 'keyboard-height'] as const).map(
+        (flag) => [flag, 'audit keyboard', ['keyboard']] as const,
+    ),
+    ...(['element', 'baseline', 'update-baseline', 'max-diff'] as const).map(
+        (flag) => [flag, 'audit screen', ['screen']] as const,
+    ),
+    // The numbers are those of a page that opens: what happens to it later does not change them.
+    ...(['fill', 'press', 'offline'] as const).map(
+        (flag) => [flag, 'audit keyboard and audit screen', ['keyboard', 'screen']] as const,
+    ),
+    ['budget', 'audit [url] and vitals', ['budget']],
+] as const;
 
 export const audit = async (ctx: CliContext): Promise<void> => {
-    const { args, values } = ctx;
-    const [subject, address, ...rest] = args;
+    const { args, values, cfg } = ctx;
+    const [first, ...rest] = args;
+    const subject = first === 'keyboard' || first === 'screen' ? first : 'budget';
+    const addresses = subject === 'budget' ? args : rest;
 
-    if ((subject !== 'keyboard' && subject !== 'screen') || rest.length > 0) {
+    if (addresses.length > 1 || (subject === 'budget' && cfg.budget === undefined)) {
         throw new Error(`Expected ${USAGE}: one address`);
     }
 
-    const other = subject === 'keyboard' ? 'screen' : 'keyboard';
-    const foreign = OWN_FLAGS[other].find((flag) => values[flag] !== undefined);
+    const foreign = ONLY_FOR.find(
+        ([flag, , subjects]) =>
+            values[flag] !== undefined && !subjects.some((one) => one === subject),
+    );
 
-    if (foreign) throw new Error(`--${foreign} is for audit ${other}, not for audit ${subject}`);
+    if (foreign) {
+        const [flag, home] = foreign;
+        const here = subject === 'budget' ? 'audit --budget' : `audit ${subject}`;
+
+        throw new Error(`--${flag} is for ${home}, not for ${here}`);
+    }
     if (values.artifacts === '') throw new Error('Expected a folder after --artifacts');
-    if (subject === 'screen') return auditPicture(ctx, address);
+    if (subject === 'budget') return auditSpeed(ctx, cfg.budget ?? '', addresses[0]);
+    if (subject === 'screen') return auditPicture(ctx, addresses[0]);
 
     const mode =
         choice('mode', values.mode, isMode, `one of: ${KEYBOARD_MODES.join(', ')}`) ?? 'overlay';
 
-    return mode === 'native' ? auditPhone(ctx, address) : auditHere(ctx, address, mode);
+    return mode === 'native' ? auditPhone(ctx, addresses[0]) : auditHere(ctx, addresses[0], mode);
 };

@@ -4,17 +4,22 @@
 
 import type { DeviceProfile, Orientation, Size } from '../../../core/device-profile.ts';
 import { createScope, untilAborted } from '../../../core/scope.ts';
-import { bestEffort, errorMessage, isHttpUrl } from '../../../shared/utils.ts';
+import { bestEffort, errorMessage, isHttpUrl, sleep } from '../../../shared/utils.ts';
 import { isFile } from '../../fs-utils.ts';
 import { createLogger } from '../../logger.ts';
+import { createUrlMapper } from '../../override.ts';
+import { NETWORK_THROTTLE_PROFILES } from '../android.ts';
+import type { NetworkThrottlePreset } from '../types.ts';
 import {
     type Playwright,
     type PlaywrightBrowser,
+    type PlaywrightContext,
     type PlaywrightContextOptions,
     type PlaywrightPage,
     type PlaywrightPictureOptions,
     summaryOf,
 } from './load.ts';
+import { createLabNetwork, slowDown } from './network.ts';
 import { type LabOriginOptions, serveOrigin } from './origin.ts';
 
 const labLog = createLogger('webkit-lab');
@@ -23,6 +28,10 @@ const LAUNCH_TIMEOUT_MS = 30_000;
 /** Until the answer begins: a local server may compile the page first. */
 const OPEN_TIMEOUT_MS = 120_000;
 const PICTURE_TIMEOUT_MS = 15_000;
+/** For an element that is there and may be covered or disabled. */
+const ACT_TIMEOUT_MS = 10_000;
+/** Without a request, as Playwright's `networkidle` counts it. */
+const QUIET = { forMs: 500, everyMs: 100 } as const;
 
 export interface LabPageOptions {
     url: string;
@@ -34,11 +43,22 @@ export interface LabPageOptions {
     origin?: LabOriginOptions;
     /** The window went to another origin than that of `url`, or came back to it. */
     onOrigin?: (origin: string) => void;
+    /** A simulated slow network, for everything the page loads. `none`: as fast as it is. */
+    throttle?: NetworkThrottlePreset;
+    /** Hears what did not get through the simulated network. */
+    onNetworkError?: (line: string) => void;
     /** Run in every document before its own scripts. */
     initScripts?: readonly string[];
     /** Gives up on a page that has not opened yet. */
     signal?: AbortSignal;
 }
+
+/** What a person does to an element. */
+export type LabAct =
+    | { kind: 'type'; value: string }
+    | { kind: 'choose'; value: string }
+    | { kind: 'check'; on: boolean }
+    | { kind: 'press' };
 
 export interface LabPage {
     /** The value of an expression in the page, by value. Rejects when it throws. */
@@ -57,6 +77,18 @@ export interface LabPage {
      * selector finds. Whatever the page shows is in it: src/node/lab-picture.ts covers what was typed.
      */
     picture(options?: { element?: string }): Promise<Buffer>;
+    /**
+     * On the first element that a CSS selector finds, once it can be used. The error never has the value
+     * in it.
+     */
+    act(element: string, act: LabAct): Promise<void>;
+    /** Takes the page off the network. Look at `navigator.onLine`: Playwright does not say when it failed. */
+    loseNetwork(): Promise<void>;
+    /**
+     * The answers are handed to the page here, not by the network: the browser knows no time of the
+     * server, and a redirect is a page of its own.
+     */
+    readonly isRouted: boolean;
     /** Closes the page with its cookies and storage. Later calls change nothing. */
     close(): Promise<void>;
     /** Settles when the page is gone, also when its window was closed by hand. */
@@ -126,6 +158,44 @@ const watchOrigin = (
         current = origin;
         onOrigin(origin);
     });
+};
+
+/** Tells when nothing has been asked for a while. Playwright's `networkidle` comes once for a document. */
+const watchRequests = (context: Pick<PlaywrightContext, 'on'>) => {
+    const open = new Set<unknown>();
+    let changedAt = Date.now();
+
+    context.on('request', (request) => {
+        open.add(request);
+        changedAt = Date.now();
+    });
+    for (const end of ['requestfinished', 'requestfailed'] as const) {
+        context.on(end, (request) => {
+            open.delete(request);
+            changedAt = Date.now();
+        });
+    }
+
+    return {
+        /** Settles at `deadline` at the latest. */
+        silence: async (deadline: number): Promise<void> => {
+            while (Date.now() < deadline) {
+                if (open.size === 0 && Date.now() - changedAt >= QUIET.forMs) return;
+                await sleep(QUIET.everyMs);
+            }
+        },
+    };
+};
+
+const doAct = async (page: PlaywrightPage, selector: string, act: LabAct): Promise<unknown> => {
+    const element = cssLocator(page, selector);
+    const options = { timeout: ACT_TIMEOUT_MS };
+
+    if (act.kind === 'type') return element.fill(act.value, options);
+    if (act.kind === 'choose') return element.selectOption(act.value, options);
+    if (act.kind === 'check') return element.setChecked(act.on, options);
+
+    return element.click(options);
 };
 
 /** Where the browser would be; undefined when there is none for this system. */
@@ -209,24 +279,45 @@ export const startWebKitLab = async ({
             orientation = 'portrait',
             origin,
             onOrigin,
+            throttle = 'none',
+            onNetworkError = (line) => labLog.warn(line),
             initScripts = [],
             signal = lab.signal,
         }) => {
             const scope = lab.child();
+            const isSlow = throttle !== 'none';
+            const network = createLabNetwork({
+                ...(isSlow ? { profile: NETWORK_THROTTLE_PROFILES[throttle] } : {}),
+                signal: scope.signal,
+            });
+            let context: PlaywrightContext;
+            let requests: ReturnType<typeof watchRequests>;
             let opened: PlaywrightPage;
             let status: number | undefined;
 
             try {
-                const context = await browser.newContext({
+                context = await browser.newContext({
                     ...contextOptions(profile, orientation),
-                    // The requests of a service worker are not routed: they would reach the stand.
-                    ...(origin ? { serviceWorkers: 'block' } : {}),
+                    // The requests of a service worker are not routed: they would reach the stand, and
+                    // be as fast as ever.
+                    ...(origin || isSlow ? { serviceWorkers: 'block' } : {}),
                 });
 
                 scope.own(() => context.close());
+                requests = watchRequests(context);
                 if (profile.touch) await context.addInitScript({ content: TOUCH_POINTS_SCRIPT });
                 for (const content of initScripts) await context.addInitScript({ content });
-                if (origin) await serveOrigin(context, scope.signal, origin);
+                if (isSlow) {
+                    const mapper = origin && createUrlMapper(origin);
+
+                    await slowDown(context, {
+                        network,
+                        signal: scope.signal,
+                        isElsewhere: (address) => mapper?.matchesRemote(address) ?? false,
+                        log: onNetworkError,
+                    });
+                }
+                if (origin) await serveOrigin(context, scope.signal, { ...origin, network });
 
                 const page = await context.newPage();
 
@@ -250,8 +341,14 @@ export const startWebKitLab = async ({
                 resize: (size) => opened.setViewportSize(size),
                 status,
                 // Its only other reason to fail is a page that has closed: the next call says so.
-                quiet: (timeoutMs) =>
-                    bestEffort(opened.waitForLoadState('networkidle', { timeout: timeoutMs })),
+                quiet: async (timeoutMs) => {
+                    const deadline = Date.now() + timeoutMs;
+
+                    await bestEffort(
+                        opened.waitForLoadState('networkidle', { timeout: timeoutMs }),
+                    );
+                    await requests.silence(deadline);
+                },
                 picture: async ({ element } = {}) => {
                     const from = element === undefined ? opened : cssLocator(opened, element);
 
@@ -263,6 +360,19 @@ export const startWebKitLab = async ({
                         });
                     }
                 },
+                act: async (element, act) => {
+                    try {
+                        await doAct(opened, element, act);
+                    } catch (error) {
+                        // Without the error itself: its call log has the value.
+                        throw new Error(summaryOf(error));
+                    }
+                },
+                loseNetwork: async () => {
+                    network.lose();
+                    await context.setOffline(true);
+                },
+                isRouted: isSlow || origin !== undefined,
                 close: scope.close,
                 closed: scope.closed,
             };

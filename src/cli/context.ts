@@ -74,6 +74,9 @@ export const parseCliArgs = (argv: string[] = process.argv.slice(2)) =>
             'max-diff': { type: 'string' },
             name: { type: 'string' },
             artifacts: { type: 'string' },
+            fill: { type: 'string', multiple: true },
+            press: { type: 'string' },
+            offline: { type: 'boolean' },
             // Not a config key: the person decides this where they start the server.
             'allow-js': { type: 'boolean', default: false },
             overlay: { type: 'boolean', default: false },
@@ -176,6 +179,9 @@ const AUDIT_FLAGS = [
     'max-diff',
     'name',
     'artifacts',
+    'fill',
+    'press',
+    'offline',
 ] as const;
 
 const checkFlags = (values: CliValues, command: string): void => {

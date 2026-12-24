@@ -173,7 +173,7 @@ phone. Not yet run with a real WebKit or on a phone.
 
 ### In CI: reports and pictures
 
-Both audits run without a window, and need no phone (`--mode native` does):
+The audits run without a window, and need no phone (`--mode native` does):
 
 ```bash
 npx webview-lens audit keyboard http://localhost:4173/checkout --cmd "npm run preview" --artifacts lab
@@ -234,8 +234,56 @@ webkit-lab:
             junit: lab/*/junit.xml
 ```
 
-Not there yet: a slow or lost network, filling in a form or signing in before the check, and performance budgets in this WebKit
-(`vitals --budget` measures on a phone). The names of the flags and the fields of the report may still change before 1.0.
+The names of the flags and the fields of the report may still change before 1.0.
+
+Covered by tests with a stand-in for Playwright. Not yet run with a real WebKit.
+
+### In CI: a page that gets slower
+
+```bash
+npx webview-lens audit http://localhost:4173/checkout --budget lcp=2500,fcp=1800 --cmd "npm run preview" --artifacts lab
+npx webview-lens audit http://localhost:4173/checkout --budget lcp=4000 --throttle slow-4g --cmd "npm run preview"
+```
+
+The budgets are those of [`vitals`](#web-vitals-budgets-in-ci), and `"budget"` and `"throttle"` of
+`webview-lens.config.json` count here too. Each of the `--runs` (3) is a first visit, without a cache; the median is compared.
+Exits 1 when it is over a budget.
+
+- **What this WebKit does not measure is `n/a`**, in the terminal and in `report.json`, and a skipped test in `junit.xml`:
+  never 0 and never a pass. WebKit has no CLS, and an older one has no LCP. INP needs a person who taps. When nothing of the
+  budget could be measured, the job fails.
+- It is the speed of the computer that runs it, not of an iPhone. It tells that a page got slower, on the same machine.
+  For the numbers of a phone use `vitals`.
+- Measure a production build: a dev server is slower.
+- With `--throttle` or `--remote`, TTFB is `n/a`, and a page that redirects is not measured: give the address it ends at.
+
+### In CI: after a form, on a slow network, without one
+
+`audit keyboard` and `audit screen` can bring the page to a state before they look:
+
+```bash
+npx webview-lens audit screen http://localhost:4173/checkout \
+  --fill '#email=test@example.com' --fill '#city=Osh' --fill '#agree=on' --press '#next' --artifacts lab
+npx webview-lens audit screen http://localhost:4173/checkout --fill '#email=test@example.com' --offline --press '#next'
+```
+
+The order is always the same: the page loads, the fields are filled in, the network goes away (`--offline`), the button is
+pressed (`--press`). So the second line shows what a person sees who lost the network and sends the form.
+
+- `--fill '<css>=<value>'` types into a field, chooses in a list by value or by text, and sets a box with `on` or `off`. It can be
+  repeated. A field that is not there, or stays empty, fails the job.
+- **Not for passwords and one-time codes**: signing in before a check is not possible yet. What is typed is in no report and
+  no log of webview-lens, but a command line is seen by others and by the log of the job. Use test data. What the next page
+  shows of it is in the picture.
+- `--press` really presses: a form is really sent to your server.
+- The look of such a page is kept under a name of its own, such as `checkout-filled-offline`. Two different forms of one page
+  need `--name`.
+- A page that loads itself again after that has lost what was typed: that is an error, not a result.
+- `--throttle fast-4g`, `slow-4g` or `3g`: everything the page loads comes later, with the numbers that `vitals` uses.
+
+**Both networks are simulated.** WebKit has no slow network of its own, so webview-lens asks for each file itself and hands it over
+when it would have come: whole, not bit by bit. WebSockets and streams (`text/event-stream`) are not slowed down, connecting takes no
+time of its own, and a service worker is off with `--throttle`. `--offline` starts after the page has loaded; open WebSockets stay.
 
 Covered by tests with a stand-in for Playwright. Not yet run with a real WebKit.
 

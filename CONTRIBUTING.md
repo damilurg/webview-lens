@@ -39,7 +39,7 @@ The WebKit of `emulate` and `audit` is checked with a stand-in, so CI needs no b
 
 ```bash
 npm install --no-save --save-dev playwright && npx playwright install webkit
-WEBVIEW_LENS_REAL_WEBKIT=1 node --test test/webkit-lab.test.ts test/webkit-origin.test.ts test/webkit-keyboard.test.ts test/webkit-screen.test.ts
+WEBVIEW_LENS_REAL_WEBKIT=1 node --test test/webkit-lab.test.ts test/webkit-origin.test.ts test/webkit-keyboard.test.ts test/webkit-screen.test.ts test/webkit-setup.test.ts
 ```
 
 `--no-save` keeps `package.json` as it is. `--save-dev` is needed next to it: Playwright is an optional peer here, and
