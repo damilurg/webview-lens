@@ -11,6 +11,8 @@ import { HELP } from '../../src/cli/help.ts';
 import { DEVICE_PROFILES } from '../../src/core/device-profile.ts';
 import { sleep } from '../../src/shared/utils.ts';
 import { createEmptyProject, createFakePlaywright } from '../helpers/fake-playwright.ts';
+import { freePort } from '../helpers/fake-webview.ts';
+import { startLocalProject } from '../helpers/local-project.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '../..');
 const CLI = path.join(ROOT, 'src/cli.ts');
@@ -188,6 +190,136 @@ describe('Feature: a page in WebKit without an iPhone', () => {
 
                 assert.equal(code, 1, args.join(' '));
                 assert.match(stderr, expected);
+            }
+            assert.deepEqual(calls(), []);
+        } finally {
+            remove();
+        }
+    });
+
+    it('Given --remote, Then the window is at the stand, the local server answers and the terminal shows it', async () => {
+        const local = await startLocalProject();
+        const { project, calls, remove } = createFakePlaywright({ closeWindowAfterMs: 600 });
+        const stand = 'https://stand.example.test';
+
+        try {
+            for (const address of [`${local.origin}/old`, `${stand}/old`]) {
+                const { code, stdout, stderr } = await run(
+                    ['emulate', 'ios', address, '--remote', stand, '--bypass', '/api'],
+                    project,
+                    { LOCAL_URL: local.origin },
+                );
+
+                assert.equal(code, 0, stderr);
+                assert.equal(stderr, '');
+                assert.ok(stdout.includes(`${stand} is answered by ${local.origin}`), stdout);
+                assert.match(stdout, /--bypass is not used here/);
+                assert.match(stdout, /^302 GET \/old$/m);
+                assert.match(stdout, /^200 GET \/new$/m);
+                assert.equal(
+                    calls().findLast(({ call }) => call === 'document')?.url,
+                    `${stand}/new?from=old`,
+                );
+            }
+        } finally {
+            remove();
+            await local.close();
+        }
+    });
+
+    it('Given --remote with base paths, Then the window opens the same page below the base of the stand', async () => {
+        const local = await startLocalProject();
+        const { project, calls, remove } = createFakePlaywright({ closeWindowAfterMs: 50 });
+
+        try {
+            const { code, stderr } = await run(
+                [
+                    'emulate',
+                    'ios',
+                    `${local.origin}/data.json?a=1`,
+                    '--remote',
+                    'https://stand.example.test',
+                    '--remote-base',
+                    'shop',
+                ],
+                project,
+            );
+
+            assert.equal(code, 0, stderr);
+            assert.equal(
+                calls().find(({ call }) => call === 'goto')?.url,
+                'https://stand.example.test/shop/data.json?a=1',
+            );
+            assert.equal(local.asked[0]?.path, '/data.json?a=1');
+        } finally {
+            remove();
+            await local.close();
+        }
+    });
+
+    it('Given a server that is not started yet, Then --cmd starts it, and it ends with the window', async () => {
+        const { project, remove } = createFakePlaywright({ closeWindowAfterMs: 50 });
+        const port = await freePort();
+        const code = `require('node:http').createServer((_, r) => r.end('<title>Late</title>')).listen(${port}, 'localhost')`;
+
+        try {
+            const result = await run(
+                [
+                    'emulate',
+                    'ios',
+                    `http://localhost:${port}`,
+                    '--cmd',
+                    `"${process.execPath}" -e "${code}"`,
+                ],
+                project,
+            );
+
+            assert.equal(result.code, 0, result.stderr);
+            assert.match(result.stdout, /Starting the local server/);
+            assert.match(result.stdout, /Opened/);
+            await assert.rejects(fetch(`http://localhost:${port}`));
+        } finally {
+            remove();
+        }
+    });
+
+    it('Given a local page that sends the window elsewhere, Then the terminal says so without the path', async () => {
+        const other = await startServer();
+        const local = await startLocalProject(() => ({
+            '/': [302, { location: `${other.url}/?code=secret` }],
+        }));
+        const { project, remove } = createFakePlaywright({ closeWindowAfterMs: 300 });
+
+        try {
+            const { code, stdout } = await run(['emulate', 'ios', local.origin], project);
+
+            assert.equal(code, 0);
+            assert.match(
+                stdout,
+                /The page went to http:\/\/127\.0\.0\.1:\d+: this is not your local/,
+            );
+            assert.doesNotMatch(stdout, /secret/);
+        } finally {
+            remove();
+            other.close();
+            await local.close();
+        }
+    });
+
+    it('Given --remote that cannot work, Then nothing is started and the reason is one line', async () => {
+        const { project, calls, remove } = createFakePlaywright({ version: '1.59.0' });
+
+        try {
+            for (const [remote, expected] of [
+                ['https://stand.example.test', /1\.59\.0.*--remote.*1\.60/],
+                ['http://localhost:3000', /is the local server itself/],
+                ['shop://stand', /http:\/\/ or https:\/\//],
+            ] as const) {
+                const { code, stderr } = await run(['emulate', 'ios', '--remote', remote], project);
+
+                assert.equal(code, 1, remote);
+                assert.match(stderr, expected);
+                assert.equal(stderr.trim().split('\n').length, 1, stderr);
             }
             assert.deepEqual(calls(), []);
         } finally {

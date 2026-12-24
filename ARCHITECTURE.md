@@ -41,7 +41,8 @@ src/
                          wip-cdp-bridge, devtools-bridge, mitm-proxy, certs), registry.ts;
                          ports.ts: what a command needs from a platform, in four small parts;
                          android-provider.ts and ios/provider.ts have them, made of the drivers;
-                         playwright/: a page in the WebKit of Playwright, which is not a phone
+                         playwright/: a page in the WebKit of Playwright, which is not a phone;
+                         origin.ts shows it at a stand's origin (`emulate --remote`), cookies.ts its cookies
   rum/                   index.ts browser RUM client, context.ts its pure part, server.ts +
                          aggregator.ts Fetch API handlers (Edge-safe)
   viewport/              browser keyboard/viewport helpers (Edge-safe)
@@ -145,6 +146,8 @@ assumptions. New protocol code starts from a capture on a device (`--log-file` h
   `UnsupportedError`. The ports are internal: the public contract is `DeviceDriver` and `InspectorSession`.
 - **What is not a phone** (WebKit of Playwright) is no `DeviceProvider`: `devices`, `vitals` and the others must never
   take it in place of a phone that is not there. It has its own factory (`startWebKitLab`) and its own command.
+  `--remote` there is routing inside the browser, without a listener or a certificate. Cookies are denied by default: the
+  local server gets those of the stand's host and the wide ones it set itself, and nothing is passed through to the stand.
 - **A device profile:** numbers copied from a source that is named next to them, never from memory; the source's
   part goes to `test/fixtures/`. A version that is in `DEVICE_PROFILES` does not change: new numbers are the next
   version, added next to it.

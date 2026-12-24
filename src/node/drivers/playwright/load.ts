@@ -13,15 +13,82 @@ import { readPackageJson } from '../../fs-utils.ts';
 // The part of Playwright's API that is used, in its own words: checked against the types of 1.50.0
 // and 1.66.1. There is no type import, so that the package needs no Playwright to compile or to use.
 
+export interface PlaywrightFrame {
+    url(): string;
+    /** null: the page itself, not a frame in it. */
+    parentFrame(): unknown;
+}
+
 export interface PlaywrightPage {
     goto(url: string, options: { timeout: number; waitUntil: 'commit' }): Promise<unknown>;
+    reload(options: { timeout: number; waitUntil: 'commit' }): Promise<unknown>;
+    url(): string;
     on(event: 'close', listener: () => void): unknown;
+    on(event: 'framenavigated', listener: (frame: PlaywrightFrame) => void): unknown;
+}
+
+export interface PlaywrightRequest {
+    url(): string;
+    method(): string;
+    /** Names in lower case; without the cookies. */
+    headers(): Record<string, string>;
+    postDataBuffer(): Buffer | null;
+    isNavigationRequest(): boolean;
+    /** The request that the network redirected to this one. */
+    redirectedFrom(): PlaywrightRequest | null;
+}
+
+export interface PlaywrightRoute {
+    request(): PlaywrightRequest;
+    fulfill(answer: {
+        status: number;
+        headers: Record<string, string>;
+        body: Buffer | string;
+    }): Promise<void>;
+    abort(reason: 'connectionrefused' | 'failed'): Promise<void>;
+}
+
+/** The side of a routed socket that the page holds. It opens when the handler has returned. */
+export interface PlaywrightSocket {
+    url(): string;
+    /** Since 1.60. */
+    protocols(): string[];
+    onMessage(handler: (message: string | Buffer) => void): void;
+    onClose(handler: () => void): void;
+    send(message: string | Buffer): void;
+    close(options: { code: number; reason: string }): Promise<void>;
+}
+
+export interface PlaywrightCookie {
+    name: string;
+    value: string;
+    /** With a dot in front: of the domain and all below it. */
+    domain: string;
+    path: string;
+    /** In seconds; -1 or none: until the browser ends. */
+    expires?: number;
+    httpOnly?: boolean;
+    secure?: boolean;
+    sameSite?: 'Strict' | 'Lax' | 'None';
 }
 
 export interface PlaywrightContext {
     /** Runs in every document before its own scripts. */
     addInitScript(script: { content: string }): Promise<unknown>;
     newPage(): Promise<PlaywrightPage>;
+    pages(): PlaywrightPage[];
+    route(
+        matches: (url: URL) => boolean,
+        handler: (route: PlaywrightRoute) => Promise<void>,
+    ): Promise<unknown>;
+    routeWebSocket(
+        matches: (url: URL) => boolean,
+        handler: (socket: PlaywrightSocket) => Promise<void>,
+    ): Promise<unknown>;
+    cookies(url: string): Promise<PlaywrightCookie[]>;
+    addCookies(cookies: PlaywrightCookie[]): Promise<void>;
+    clearCookies(which: { name: string; domain: string; path: string }): Promise<void>;
+    on(event: 'request', listener: (request: PlaywrightRequest) => void): unknown;
     close(): Promise<void>;
 }
 
@@ -33,6 +100,7 @@ export interface PlaywrightContextOptions {
     /** The page's `<meta name="viewport">` counts, as on a phone. */
     isMobile: boolean;
     userAgent: string;
+    serviceWorkers?: 'block';
 }
 
 export interface PlaywrightBrowser {
@@ -59,12 +127,13 @@ export interface Playwright {
 
 /** The first version that is supported; the next major one has to be looked at first. */
 const SUPPORTED = { major: 1, minor: 50 };
-const SUPPORTED_TEXT = `${SUPPORTED.major}.${SUPPORTED.minor} or a newer ${SUPPORTED.major}.x`;
+/** The first one that tells the protocols of a routed WebSocket: hot reload of Vite needs them. */
+const ROUTING = { major: 1, minor: 60 };
 
-export const isSupportedPlaywright = (version: string): boolean => {
+export const isSupportedPlaywright = (version: string, from = SUPPORTED): boolean => {
     const [major, minor] = version.split('.').map(Number);
 
-    return major === SUPPORTED.major && minor !== undefined && minor >= SUPPORTED.minor;
+    return major === from.major && minor !== undefined && minor >= from.minor;
 };
 
 /**
@@ -101,11 +170,14 @@ const findIn = (dir: string) => {
 export interface LoadPlaywrightOptions {
     /** Folders to look from, in order. Default: the current one, then the one of webview-lens. */
     from?: readonly string[];
+    /** For a page at the origin of a stand (`--remote`), which needs a newer one. */
+    routing?: boolean;
 }
 
 /** Throws with the commands to run when there is no Playwright, or one that cannot be used. */
 export const loadPlaywright = ({
     from = [process.cwd(), import.meta.dirname],
+    routing = false,
 }: LoadPlaywrightOptions = {}): Playwright => {
     const found = from.map(findIn).find((place) => place !== undefined);
 
@@ -119,9 +191,13 @@ export const loadPlaywright = ({
     const dir = path.dirname(entry);
     const version = str(readPackageJson(dir)?.version) ?? 'without a version';
 
-    if (!isSupportedPlaywright(version)) {
+    const needed = routing ? ROUTING : SUPPORTED;
+
+    if (!isSupportedPlaywright(version, needed)) {
+        const first = `${needed.major}.${needed.minor}`;
+
         throw new Error(
-            `Playwright ${version} is not supported, \`emulate\` needs ${SUPPORTED_TEXT}. Run \`npm install --save-dev playwright@^${SUPPORTED.major}.${SUPPORTED.minor}\`, then \`npx playwright install webkit\``,
+            `Playwright ${version} is not supported, \`emulate${routing ? ' --remote' : ''}\` needs ${first} or a newer ${needed.major}.x. Run \`npm install --save-dev playwright@^${first}\`, then \`npx playwright install webkit\``,
         );
     }
 

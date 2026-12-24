@@ -139,12 +139,46 @@ The page gets the size, pixels, touch and user agent of the iPhone: `iphone-16e`
 default), `iphone-17` or `iphone-17-pro-max`. Each start is without the cookies and storage of your browsers. The
 window closed or Ctrl+C ends the command.
 
+The command waits for a local server that is not up yet, or starts it (`--cmd "npm run dev"`). Hot reload, redirects
+and a test sign-in work as in any browser. When the page takes the window to another site, the terminal says which.
+
+#### The page at the address of your stand
+
+Some code asks where it is: the API address, the sign-in, `Secure` cookies. With `--remote` the window shows the
+stand's address and the local server answers, as with `dev` on a phone. Needs Playwright 1.60 or newer:
+
+```bash
+npx webview-lens emulate ios http://localhost:5173 --remote https://stand.example.com
+```
+
+- Every request to that origin goes to the local server, hot reload included. No proxy, certificate or port is
+  opened, and the stand is not asked. Other addresses (a CDN, an API on another host) are asked as usual.
+- The window starts without cookies, so your sessions on the real stand are not in it. The local server gets the
+  cookies of the stand's host, which only it and its page can set. One of the whole domain (`Domain=example.com`) is
+  passed on only as the local server set it, since another site opened in this window can set one too.
+- `remote`, `remoteBase`, `localBase`, `hmrPorts`, `quiet` and `forwarded` of the config count here too. `--bypass` does
+  not: nothing goes to the stand.
+
+What does not work with `--remote`, and does at the local address without it:
+
+- `text/event-stream` and answers that come in parts: an event stream is refused, the rest arrives whole.
+- Service workers are off. A WebSocket that a worker opens is not routed and goes to the real stand, without your
+  sessions: Vite does this while it waits for a server that was started again.
+- A fetch or an image that is redirected to another origin is refused, and so is a form answered with 307 or 308. After a
+  redirect, `response.url` of a fetch is the first address.
+- A sign-in on another site that comes back by a redirect reaches the real stand, not the local server: Playwright
+  cannot route it. The terminal says so.
+
+Each refusal is a line in the terminal.
+
 **This is not an iPhone and not the iOS Simulator.** The size and the user agent are those of Mobile Safari, not of a
 WKWebView in an app. There is no app, no native bridge, no iOS keyboard, no safe areas, and WebKit built for a
 computer has other bugs than the one in iOS. A layout that is broken here is worth fixing; one that looks right here
 still has to be checked on a phone. DevTools, `--logs`, `vitals` and `keyboard` do not work with this window.
 
-Run on a Mac with WebKit 27.2 of Playwright 1.66.1; on Windows and Linux covered by tests with a stand-in only.
+Run on a Mac with WebKit 27.2 of Playwright 1.66.1, without `--remote`; on Windows and Linux covered by tests with a
+stand-in only. `--remote` is covered by tests with a stand-in and by runs with the real Vite and Next.js servers, not yet
+with a real WebKit.
 
 ## 5. Environment variables
 

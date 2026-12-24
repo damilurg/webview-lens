@@ -74,6 +74,9 @@ emulate ios
   url               page to open (default: "local" of the config, env LOCAL_URL, http://localhost:3000)
   --device <name>   whose size, pixels, touch and user agent the page gets (iphone-16-pro); others:
                     iphone-16e, iphone-16, iphone-17, iphone-17-pro-max
+  --remote <url>    show the page at this origin, answered by the local server (Playwright 1.60 or
+                    newer); --remote-base, --local-base, --hmr-port, --quiet and --forwarded as in dev
+  --cmd <command>   start the local server with this command when it does not answer
   Opens a window with the WebKit that Playwright brings, for looking at a page without a phone. It is
   not an iPhone and not the iOS Simulator: no app, no native bridge, no iOS keyboard, and WebKit
   itself differs. Each start is without the cookies and storage of your browsers.

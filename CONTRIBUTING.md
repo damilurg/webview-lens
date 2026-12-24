@@ -39,7 +39,7 @@ The WebKit of `emulate` is checked with a stand-in, so CI needs no browser. The 
 
 ```bash
 npm install --no-save --save-dev playwright && npx playwright install webkit
-WEBVIEW_LENS_REAL_WEBKIT=1 node --test test/webkit-lab.test.ts
+WEBVIEW_LENS_REAL_WEBKIT=1 node --test test/webkit-lab.test.ts test/webkit-origin.test.ts
 ```
 
 `--no-save` keeps `package.json` as it is. `--save-dev` is needed next to it: Playwright is an optional peer here, and

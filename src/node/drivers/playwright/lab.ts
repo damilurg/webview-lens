@@ -4,15 +4,17 @@
 
 import type { DeviceProfile, Orientation } from '../../../core/device-profile.ts';
 import { createScope, untilAborted } from '../../../core/scope.ts';
-import { errorMessage } from '../../../shared/utils.ts';
+import { errorMessage, isHttpUrl } from '../../../shared/utils.ts';
 import { isFile } from '../../fs-utils.ts';
 import { createLogger } from '../../logger.ts';
 import {
     type Playwright,
     type PlaywrightBrowser,
     type PlaywrightContextOptions,
+    type PlaywrightPage,
     summaryOf,
 } from './load.ts';
+import { type LabOriginOptions, serveOrigin } from './origin.ts';
 
 const labLog = createLogger('webkit-lab');
 
@@ -26,6 +28,10 @@ export interface LabPageOptions {
     profile: DeviceProfile;
     /** Default: portrait. */
     orientation?: Orientation;
+    /** `url` is at the origin of a stand and is answered by a local server. */
+    origin?: LabOriginOptions;
+    /** The window went to another origin than that of `url`, or came back to it. */
+    onOrigin?: (origin: string) => void;
     /** Gives up on a page that has not opened yet. */
     signal?: AbortSignal;
 }
@@ -69,6 +75,26 @@ const contextOptions = (
     isMobile: true,
     userAgent,
 });
+
+/** Tells when the page itself, not a frame in it, is at another origin than before. */
+const watchOrigin = (
+    page: PlaywrightPage,
+    start: string,
+    onOrigin: (origin: string) => void,
+): void => {
+    let current = start;
+
+    page.on('framenavigated', (frame) => {
+        // about:blank and the page of an error have no origin.
+        if (frame.parentFrame() !== null || !isHttpUrl(frame.url())) return;
+
+        const { origin } = new URL(frame.url());
+
+        if (origin === current) return;
+        current = origin;
+        onOrigin(origin);
+    });
+};
 
 /** Where the browser would be; undefined when there is none for this system. */
 const browserPath = ({ webkit }: Playwright): string | undefined => {
@@ -145,18 +171,31 @@ export const startWebKitLab = async ({
 
     return {
         engine: { webkit: browser.version(), playwright: playwright.version },
-        openPage: async ({ url, profile, orientation = 'portrait', signal = lab.signal }) => {
+        openPage: async ({
+            url,
+            profile,
+            orientation = 'portrait',
+            origin,
+            onOrigin,
+            signal = lab.signal,
+        }) => {
             const scope = lab.child();
 
             try {
-                const context = await browser.newContext(contextOptions(profile, orientation));
+                const context = await browser.newContext({
+                    ...contextOptions(profile, orientation),
+                    // The requests of a service worker are not routed: they would reach the stand.
+                    ...(origin ? { serviceWorkers: 'block' } : {}),
+                });
 
                 scope.own(() => context.close());
                 if (profile.touch) await context.addInitScript({ content: TOUCH_POINTS_SCRIPT });
+                if (origin) await serveOrigin(context, scope.signal, origin);
 
                 const page = await context.newPage();
 
                 page.on('close', () => void scope.close(new Error('its window was closed')));
+                if (onOrigin) watchOrigin(page, new URL(url).origin, onOrigin);
                 await untilAborted(
                     page.goto(url, { timeout: OPEN_TIMEOUT_MS, waitUntil: 'commit' }),
                     AbortSignal.any([signal, scope.signal]),
