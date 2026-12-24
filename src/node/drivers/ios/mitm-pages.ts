@@ -12,6 +12,12 @@ export const page = (title: string, body: string): string => `<!doctype html>
 <title>webview-lens · ${title}</title>
 <body style="font:16px/1.5 system-ui;max-width:560px;margin:32px auto;padding:0 16px">${body}`;
 
+export const notLetInPage = (): string =>
+    page(
+        'not let in',
+        '<h1>Proxy: not let in</h1><p>webview-lens on the computer asks about this device in its terminal: press <b>y</b> there, then open this page again.</p><p>Nothing asked there? The device was refused before, or the command does not run in a terminal: stop it and start it again in a terminal window.</p>',
+    );
+
 export const certLandingPage = (
     hostHint: string,
     proxyPort: number,

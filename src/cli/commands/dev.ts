@@ -9,7 +9,6 @@ import { createWifiLink, type WifiPhone } from '../../node/adb-wifi.ts';
 import { waitForOtherPageOnScreen, waitForPageWithAdb } from '../../node/device.ts';
 import { startDevtoolsLink } from '../../node/devtools-link.ts';
 import { waitForVisibleTarget } from '../../node/drivers/visible-target.ts';
-import { startIosMitmProxy } from '../../node/drivers/ios/mitm-proxy.ts';
 import {
     detectLanAddresses,
     type NetworkWatchState,
@@ -22,6 +21,7 @@ import { renderQrTerminal } from '../../node/qr.ts';
 import { ensureServer } from '../../node/server-process.ts';
 import { errorMessage, sleep, stripTrailingSlashes } from '../../shared/utils.ts';
 import type { CliContext } from '../context.ts';
+import { startAskingProxy } from '../ios-proxy.ts';
 import {
     basePathOptions,
     ensureIosProxy,
@@ -95,7 +95,7 @@ const devIos = async (ctx: CliContext, driver: DeviceDriver, settings: DevSettin
     // Before the proxy: its port may be taken, and the server must not outlive the command then.
     if (server) registerCleanup(server.stop);
 
-    const proxy = await startIosMitmProxy({
+    const proxy = await startAskingProxy({
         remote: remoteOrigin,
         local: settings.local,
         ...basePathOptions(cfg),

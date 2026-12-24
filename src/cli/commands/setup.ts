@@ -2,10 +2,10 @@
 
 import { defaultCertDir, ensureRootCa } from '../../node/drivers/ios/certs.ts';
 import { writeStarterConfig } from '../../node/config.ts';
-import { startIosMitmProxy } from '../../node/drivers/ios/mitm-proxy.ts';
 import { detectLanAddresses } from '../../node/drivers/ios/network.ts';
 import { renderQrTerminal } from '../../node/qr.ts';
 import type { CliContext } from '../context.ts';
+import { startAskingProxy } from '../ios-proxy.ts';
 import { doctorJson } from '../json.ts';
 import { forever, registerCleanup, releaseForwardsOnExit } from '../runtime.ts';
 import { requestLog, terminal } from '../output.ts';
@@ -30,7 +30,7 @@ export const doctor = async (ctx: CliContext): Promise<void> => {
 
 export const cert = async (ctx: CliContext): Promise<void> => {
     const certDir = defaultCertDir();
-    const proxy = await startIosMitmProxy({
+    const proxy = await startAskingProxy({
         remote: ctx.remoteOrigin ?? 'https://webview-lens.local',
         local: 'http://127.0.0.1:3000',
         port: ctx.proxyPort,

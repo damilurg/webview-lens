@@ -20,6 +20,8 @@ export interface ProxyLimits {
     bodyBytes: number;
     /** All request bodies kept at once; one that does not fit gets 503. */
     totalBodyBytes: number;
+    /** How long a request waits until the person at the terminal lets its device in. */
+    approvalMs: number;
     /** From CONNECT to the first whole request: the TLS handshake and the headers. */
     firstRequestMs: number;
     /** Reaching another host, or the local server for a WebSocket. */
@@ -44,6 +46,7 @@ export const PROXY_LIMITS: Readonly<ProxyLimits> = {
     clientRequests: 192,
     bodyBytes: 256 * MIB,
     totalBodyBytes: 512 * MIB,
+    approvalMs: MINUTE,
     firstRequestMs: MINUTE,
     connectMs: 15_000,
     // Longer than fetch waits for the local server (5 minutes): its error says more.

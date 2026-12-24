@@ -11,7 +11,7 @@ no runtime dependencies.
 src/
   cli.ts                 entry: parse argv → CliContext → one command
   cli/                   context.ts (flags + config, validated once), runtime.ts (cleanup, loops),
-                         ask.ts (a hidden answer), commands/ (dev, devtools, vitals, devices,
+                         ask.ts (a hidden answer), approve.ts + ios-proxy.ts (is this your phone?), commands/ (dev, devtools, vitals, devices,
                          pair, keyboard, mcp, doctor/cert/init)
   node/                  the Node library (`webview-lens`)
     adb.ts device.ts     Android: adb, socket discovery, port forwards, waiting for a page

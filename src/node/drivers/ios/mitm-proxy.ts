@@ -8,7 +8,7 @@ import net from 'node:net';
 import { pipeline } from 'node:stream';
 import tls from 'node:tls';
 
-import { errorMessage, unbracketHost } from '../../../shared/utils.ts';
+import { errorMessage, unbracketHost, withTimeout } from '../../../shared/utils.ts';
 import { createLogger, createReporter } from '../../logger.ts';
 import { connectAndPipe, createSocketSet } from '../../fs-utils.ts';
 import {
@@ -21,6 +21,7 @@ import {
 } from '../../override.ts';
 import { buildIosMobileConfig, type CertPair, ensureRootCa, generateLeafCert } from './certs.ts';
 import {
+    createAdmission,
     createDestinationGuard,
     createRate,
     createShare,
@@ -30,7 +31,13 @@ import {
 } from './mitm-access.ts';
 import { detectLanAddresses } from './network.ts';
 import { createBodyReader, PROXY_LIMITS, type ProxyLimits } from './mitm-limits.ts';
-import { certLandingPage, INTERCEPT_CHECK_PATH, page, PROXY_CHECK_HOST } from './mitm-pages.ts';
+import {
+    certLandingPage,
+    INTERCEPT_CHECK_PATH,
+    notLetInPage,
+    page,
+    PROXY_CHECK_HOST,
+} from './mitm-pages.ts';
 
 export { INTERCEPT_CHECK_PATH, PROXY_CHECK_HOST };
 
@@ -419,14 +426,19 @@ const forwardPlainHttp = (
 export const startIosMitmProxy = (options: IosMitmProxyOptions): Promise<IosMitmProxy> =>
     startLimitedProxy(options, PROXY_LIMITS);
 
-/** What a test puts in the place of the network. */
+/** What the commands and the tests add to the public options. */
 export interface ProxyInternals {
+    /**
+     * Asks whether a device on the network may use the proxy; the setup page needs no answer.
+     * Default: a private address is enough (`allowClient`).
+     */
+    approve?: (client: string) => Promise<boolean>;
     /** Whether a client is a program of this computer and not a device on the network. */
     isThisComputer?: (address: string | undefined) => boolean;
     lookup?: LookupAll;
 }
 
-/** `startIosMitmProxy` with other limits, for tests: reaching the real ones takes too long there. */
+/** `startIosMitmProxy` for the commands, which ask about a device, and for tests with other limits. */
 export const startLimitedProxy = async (
     {
         remote,
@@ -445,7 +457,7 @@ export const startLimitedProxy = async (
         logger = { request: debugLog.info, error: debugLog.error },
     }: IosMitmProxyOptions,
     limits: ProxyLimits,
-    { isThisComputer = isLoopbackClient, lookup }: ProxyInternals = {},
+    { approve, isThisComputer = isLoopbackClient, lookup }: ProxyInternals = {},
 ): Promise<IosMitmProxy> => {
     const mapper = createUrlMapper({ remote, local, remoteBase, localBase });
     const targetHost = new URL(mapper.remoteOrigin).hostname;
@@ -470,6 +482,22 @@ export const startLimitedProxy = async (
     const networkAgent = new http.Agent({ keepAlive: true });
     let answering = 0;
 
+    const admission = approve ? createAdmission(approve) : undefined;
+    /** Whether the device may go on; waits for the answer, but not longer than a phone would. */
+    const isLetIn = async (address: string | undefined): Promise<boolean> => {
+        if (!admission || isThisComputer(address)) return true;
+
+        const client = address ?? 'unknown';
+        const answer = await withTimeout(admission(client), limits.approvalMs);
+
+        if (answer.timedOut) {
+            reportLimit(`${client} waits for your answer: press y to let it in, n to refuse it`);
+
+            return false;
+        }
+
+        return answer.value;
+    };
     /** Closed addresses are for devices only; `onRefused` is called while the client still listens. */
     const routeFor = (
         client: string | undefined,
@@ -684,7 +712,7 @@ export const startLimitedProxy = async (
 
     // Outer HTTP proxy + CA download server.
     const serverOptions = { keepAlive: true, keepAliveInitialDelay: limits.keepAliveMs };
-    const proxyServer = http.createServer(serverOptions, (req, res) => {
+    const proxyServer = http.createServer(serverOptions, async (req, res) => {
         const base = `http://${req.headers.host ?? 'localhost'}`;
 
         if (!URL.canParse(req.url ?? '/', base)) {
@@ -698,6 +726,14 @@ export const startLimitedProxy = async (
         // With the iPhone's Wi-Fi proxy set, plain http:// traffic arrives in absolute form
         // (`GET http://host/path`): forward it instead of answering with the landing page.
         if (/^http:\/\//i.test(req.url ?? '')) {
+            if (!(await isLetIn(req.socket.remoteAddress))) {
+                res.writeHead(403, { 'content-type': 'text/html; charset=utf-8' });
+                res.end(notLetInPage());
+
+                return;
+            }
+            // The phone left while the question was open.
+            if (req.socket.destroyed) return;
             if (url.hostname === PROXY_CHECK_HOST) {
                 logger.request(`proxy check OK from ${req.socket.remoteAddress ?? 'unknown'}`);
                 res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
@@ -791,7 +827,8 @@ export const startLimitedProxy = async (
             return;
         }
         socket.once('close', () => connectionShare.giveBack(client));
-        if (isThisComputer(socket.remoteAddress) || named.has(client) || named.size >= 100) return;
+        if (admission || isThisComputer(socket.remoteAddress)) return;
+        if (named.has(client) || named.size >= 100) return;
         named.add(client);
         logger.request(
             `${client} uses the proxy. Not your phone? Stop this command: any device on this network can open your local server through it`,
@@ -801,7 +838,7 @@ export const startLimitedProxy = async (
     let lastTlsError = '';
     let lastTlsErrorAt = 0;
 
-    proxyServer.on('connect', (req, clientSocket, head) => {
+    proxyServer.on('connect', async (req, clientSocket, head) => {
         // An HTTP server hands upgrades and CONNECTs a net.Socket; the type says only Duplex.
         if (!(clientSocket instanceof net.Socket)) {
             clientSocket.destroy();
@@ -820,12 +857,21 @@ export const startLimitedProxy = async (
             return;
         }
 
+        const forbid = () => clientSocket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+
+        if (!(await isLetIn(clientSocket.remoteAddress))) {
+            forbid();
+            clientSocket.destroySoon();
+
+            return;
+        }
+        if (clientSocket.destroyed) return;
+
         debugLog.debug(
             `CONNECT ${target.host}:${target.port} → ${shouldInterceptHost(target.host, targetHost) ? 'intercept' : 'tunnel'}`,
             { client: clientSocket.remoteAddress },
         );
         if (!shouldInterceptHost(target.host, targetHost)) {
-            const forbid = () => clientSocket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
             const route = routeFor(clientSocket.remoteAddress, target, forbid);
 
             if (route.isRefused()) {

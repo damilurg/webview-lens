@@ -115,8 +115,8 @@ npx webview-lens vitals / --platform ios
 ```
 
 4. Локальный dev-сервер внутри iOS-приложения идёт через Wi-Fi-прокси на компьютере:
-   `npx webview-lens dev http://localhost:5173 --platform ios --remote https://stand.example.com`, затем
-   восемь шагов из [настройки iOS](ios.md#как-работает-прокси-по-шагам) (прокси проверяет себя сам:
+   `npx webview-lens dev http://localhost:5173 --platform ios --remote https://stand.example.com`,
+   нажмите `y`, когда терминал спросит о телефоне, и пройдите восемь шагов из [настройки iOS](ios.md#как-работает-прокси-по-шагам) (прокси проверяет себя сам:
    **Proxy: OK**, **Interception: OK**).
 
 С несколькими устройствами сразу запускайте по процессу webview-lens на устройство: см. README.

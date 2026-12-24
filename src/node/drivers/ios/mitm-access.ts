@@ -117,6 +117,38 @@ export const createDestinationGuard = ({
 /** An address an ad blocker gives for a blocked name: refused like the others, no news to anyone. */
 export const isNowhere = (address: string): boolean => address === '0.0.0.0' || address === '::';
 
+const MAX_OPEN_QUESTIONS = 20;
+
+/**
+ * Whether a device may use the proxy: asked once for each address, and the answer holds until the
+ * proxy closes. A device over the number of open questions is refused, and asked about later.
+ */
+export const createAdmission = (
+    approve: (client: string) => Promise<boolean>,
+): ((client: string) => Promise<boolean>) => {
+    const answers = new Map<string, Promise<boolean>>();
+    let open = 0;
+
+    return (client) => {
+        const known = answers.get(client);
+
+        if (known) return known;
+        if (open >= MAX_OPEN_QUESTIONS) return Promise.resolve(false);
+        open += 1;
+
+        const answer = approve(client)
+            // Nobody could be asked: not let in.
+            .catch(() => false)
+            .finally(() => {
+                open -= 1;
+            });
+
+        answers.set(client, answer);
+
+        return answer;
+    };
+};
+
 /** How many of something each client holds at once. */
 export const createShare = (
     max: number,

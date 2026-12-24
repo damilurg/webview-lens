@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import fs from 'node:fs';
+import http from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -71,6 +72,39 @@ setTimeout(() => process.exit(), 20_000);`,
         } finally {
             child.kill('SIGKILL');
             taken.close();
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
+    it('Given no terminal to ask in, When `dev` starts, Then it says that devices are refused and what to do, and still serves this computer', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wvl-ios-ask-'));
+        const local = http.createServer((_req, res) => res.end('local'));
+
+        local.listen(0, '127.0.0.1');
+        await once(local, 'listening');
+
+        const proxyPort = await freePort();
+        const child = spawn(
+            process.execPath,
+            [
+                ...[CLI_PATH, 'dev', `http://127.0.0.1:${(local.address() as AddressInfo).port}`],
+                ...['--platform', 'ios', '--remote', 'https://stand.example.test'],
+                ...['--proxy-port', String(proxyPort)],
+            ],
+            { cwd: dir, env: { ...process.env, HOME: dir, USERPROFILE: dir } },
+        );
+        let output = '';
+
+        child.stdout.on('data', (chunk) => (output += chunk));
+        child.stderr.on('data', (chunk) => (output += chunk));
+
+        try {
+            for (let i = 0; i < 100 && !/Ctrl\+C exits/.test(output); i += 1) await sleep(100);
+            assert.match(output, /Devices on the network cannot use the proxy.*terminal window/);
+            assert.equal(await isServerUp(`http://127.0.0.1:${proxyPort}/`), true);
+        } finally {
+            child.kill('SIGKILL');
+            local.close();
             fs.rmSync(dir, { recursive: true, force: true });
         }
     });

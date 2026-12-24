@@ -7,6 +7,7 @@ import net from 'node:net';
 import { describe, it } from 'node:test';
 
 import {
+    createAdmission,
     createDestinationGuard,
     createRate,
     createShare,
@@ -549,5 +550,158 @@ describe('client counters', () => {
         now = 60_000;
         report('refused 0');
         assert.equal(lines.length, 22);
+    });
+});
+
+describe('iOS proxy: a device is let in by the person at the terminal', () => {
+    /** An `approve` answered by the test. */
+    const person = () => {
+        const asked: string[] = [];
+        let answer: (yes: boolean) => void = () => undefined;
+
+        return {
+            asked,
+            answer: (yes: boolean) => answer(yes),
+            approve: (client: string) => {
+                asked.push(client);
+
+                return new Promise<boolean>((resolve) => {
+                    answer = resolve;
+                });
+            },
+        };
+    };
+
+    it('its requests wait for the answer, are asked about once, and then go through', async () => {
+        const { asked, answer, approve } = person();
+        const { proxy, lines, stop } = await start({ internals: { approve } });
+
+        try {
+            const waiting = Promise.all([
+                requestStand(proxy.port, '/'),
+                getPlain(proxy.port, 'http://webview-lens.check/'),
+                connectStatus(proxy.port, `${STAND}:443`),
+            ]);
+
+            await waitFor(() => asked.length === 1);
+            assert.ok((await withTimeout(waiting, 100)).timedOut, 'it did not wait');
+            answer(true);
+
+            const [page, check, tunnel] = await waiting;
+
+            assert.deepEqual([page.statusCode, check.status], [200, 200]);
+            assert.match(tunnel, / 200 /);
+            assert.equal((await requestStand(proxy.port, '/')).statusCode, 200);
+            assert.deepEqual(asked, ['127.0.0.1']);
+            assert.ok(!lines.some((line) => /Not your phone/.test(line)));
+        } finally {
+            await stop();
+        }
+    });
+
+    it('a refused device reaches nothing, and is not asked about again', async () => {
+        const { asked, answer, approve } = person();
+        let reached = 0;
+        const { proxy, seen, service, stop } = await start({
+            internals: { approve },
+            handler: (_req, res) => {
+                reached += 1;
+                res.end();
+            },
+        });
+
+        try {
+            const first = connectStatus(proxy.port, `${STAND}:443`);
+
+            await waitFor(() => asked.length === 1);
+            answer(false);
+            assert.match(await first, / 403 /);
+            assert.match(await connectStatus(proxy.port, 'example.test:443'), / 403 /);
+            assert.equal((await getPlain(proxy.port, `http://${STAND}/`)).status, 403);
+            assert.equal(
+                (await getPlain(proxy.port, `http://127.0.0.1:${service.port}/`)).status,
+                403,
+            );
+            assert.equal(asked.length, 1);
+            assert.deepEqual([reached, seen.length], [0, 0]);
+        } finally {
+            await stop();
+        }
+    });
+
+    it('nobody answers: the request ends with 403, a later answer still counts', async () => {
+        const { asked, answer, approve } = person();
+        const { proxy, errors, stop } = await start({
+            limits: { approvalMs: 100 },
+            internals: { approve },
+        });
+
+        try {
+            assert.match(await connectStatus(proxy.port, `${STAND}:443`), / 403 /);
+
+            const page = await getPlain(proxy.port, 'http://webview-lens.check/');
+
+            assert.equal(page.status, 403);
+            assert.match(page.body, /terminal/);
+            assert.match(errors.join('\n'), /127\.0\.0\.1 waits for your answer/);
+            answer(true);
+            assert.equal((await requestStand(proxy.port, '/')).statusCode, 200);
+            assert.equal(asked.length, 1);
+        } finally {
+            await stop();
+        }
+    });
+
+    it('the setup page and the profile open without a question: they hold nothing private', async () => {
+        const { asked, approve } = person();
+        const { proxy, stop } = await start({ internals: { approve } });
+
+        try {
+            for (const path of ['/', '/webview-lens.mobileconfig', '/ca.cer']) {
+                assert.equal((await getPlain(proxy.port, path)).status, 200, path);
+            }
+            assert.deepEqual(asked, []);
+        } finally {
+            await stop();
+        }
+    });
+
+    it('programs of this computer are not asked about', async () => {
+        const { asked, approve } = person();
+        const { proxy, stop } = await start({ internals: { approve, isThisComputer } });
+
+        try {
+            assert.equal((await requestStand(proxy.port, '/')).statusCode, 200);
+            assert.deepEqual(asked, []);
+        } finally {
+            await stop();
+        }
+    });
+
+    it('a phone that leaves while it waits, and close() with a question open, leave nothing behind', async () => {
+        const { asked, answer, approve } = person();
+        const { proxy, stop } = await start({ internals: { approve } });
+        const socket = await connectTo(proxy.port);
+
+        socket.write(`CONNECT ${STAND}:443 HTTP/1.1\r\nhost: x\r\n\r\n`);
+        await waitFor(() => asked.length === 1);
+        socket.destroy();
+        await sleep(30);
+        answer(true);
+        await sleep(30);
+        await stop();
+    });
+
+    it('many addresses at once do not fill the terminal with questions', async () => {
+        const asked: string[] = [];
+        const admission = createAdmission((client) => {
+            asked.push(client);
+
+            return new Promise<boolean>(() => undefined);
+        });
+
+        for (let i = 0; i < 100; i += 1) void admission(`10.0.0.${i}`);
+        assert.equal(asked.length, 20);
+        assert.equal(await admission('10.0.1.1'), false);
     });
 });
