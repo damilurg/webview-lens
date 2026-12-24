@@ -1,0 +1,161 @@
+// WebKit without a phone: the build of WebKit that Playwright brings, with pages in contexts of
+// their own. It is neither an iPhone nor the iOS Simulator, so it is not among the providers of
+// phones (src/cli/providers.ts): no command takes it in place of a phone that is not there.
+
+import type { DeviceProfile, Orientation } from '../../../core/device-profile.ts';
+import { createScope, untilAborted } from '../../../core/scope.ts';
+import { errorMessage } from '../../../shared/utils.ts';
+import { isFile } from '../../fs-utils.ts';
+import { createLogger } from '../../logger.ts';
+import {
+    type Playwright,
+    type PlaywrightBrowser,
+    type PlaywrightContextOptions,
+    summaryOf,
+} from './load.ts';
+
+const labLog = createLogger('webkit-lab');
+
+const LAUNCH_TIMEOUT_MS = 30_000;
+/** Until the answer begins: a local server may compile the page first. */
+const OPEN_TIMEOUT_MS = 120_000;
+
+export interface LabPageOptions {
+    url: string;
+    /** Its size, pixels, touch and user agent are what the page gets. */
+    profile: DeviceProfile;
+    /** Default: portrait. */
+    orientation?: Orientation;
+    /** Gives up on a page that has not opened yet. */
+    signal?: AbortSignal;
+}
+
+export interface LabPage {
+    /** Closes the page with its cookies and storage. Later calls change nothing. */
+    close(): Promise<void>;
+    /** Settles when the page is gone, also when its window was closed by hand. */
+    readonly closed: Promise<void>;
+}
+
+export interface WebKitLab {
+    /** The versions of WebKit, as Playwright names it, and of Playwright. */
+    readonly engine: { readonly webkit: string; readonly playwright: string };
+    /** Opens an address in a context of its own: no cookies or storage of another page or browser. */
+    openPage(options: LabPageOptions): Promise<LabPage>;
+    close(): Promise<void>;
+    readonly closed: Promise<void>;
+}
+
+const contextOptions = (
+    { viewport, screen, deviceScaleFactor, touch, userAgent }: DeviceProfile,
+    orientation: Orientation,
+): PlaywrightContextOptions => ({
+    viewport: viewport[orientation],
+    screen,
+    deviceScaleFactor,
+    hasTouch: touch,
+    isMobile: true,
+    userAgent,
+});
+
+/** Where the browser would be; undefined when there is none for this system. */
+const browserPath = ({ webkit }: Playwright): string | undefined => {
+    try {
+        return webkit.executablePath();
+    } catch {
+        // Its only reason: "Browser is not supported on current platform".
+        return undefined;
+    }
+};
+
+const checkBrowser = (playwright: Playwright): void => {
+    const file = browserPath(playwright);
+
+    if (!file) {
+        throw new Error(`Playwright ${playwright.version} has no WebKit for this system`);
+    }
+    if (!isFile(file)) {
+        throw new Error(
+            `WebKit for Playwright ${playwright.version} is not downloaded. In the project folder run \`npx playwright install webkit\``,
+        );
+    }
+};
+
+/** What to do about a browser that did not start. The whole message is in the log. */
+const launchError = (error: unknown): Error => {
+    const message = errorMessage(error);
+
+    labLog.debug(`launch failed: ${message}`);
+    if (message.includes('missing dependencies')) {
+        return new Error(
+            'WebKit did not start: system libraries are missing. Run `npx playwright install-deps webkit` (it asks for administrator rights)',
+            { cause: error },
+        );
+    }
+    if (message.includes('XServer')) {
+        return new Error(
+            'WebKit did not start: this computer has no display to show its window on',
+            { cause: error },
+        );
+    }
+
+    return new Error(`WebKit did not start: ${summaryOf(error)}`, { cause: error });
+};
+
+export interface WebKitLabOptions {
+    playwright: Playwright;
+    /** Without a window. Default: false. */
+    headless?: boolean;
+}
+
+/** Starts WebKit. Rejects with what to run when its browser is not there or does not start. */
+export const startWebKitLab = async ({
+    playwright,
+    headless = false,
+}: WebKitLabOptions): Promise<WebKitLab> => {
+    checkBrowser(playwright);
+
+    const browser: PlaywrightBrowser = await playwright.webkit
+        .launch({
+            headless,
+            timeout: LAUNCH_TIMEOUT_MS,
+            // The command has its own way to stop. Playwright still ends the browser with the process.
+            handleSIGINT: false,
+            handleSIGTERM: false,
+        })
+        .catch((error: unknown) => {
+            throw launchError(error);
+        });
+    const lab = createScope((error) => labLog.warn(`release failed: ${errorMessage(error)}`));
+
+    lab.own(() => browser.close());
+    browser.on('disconnected', () => void lab.close(new Error('the browser ended')));
+
+    return {
+        engine: { webkit: browser.version(), playwright: playwright.version },
+        openPage: async ({ url, profile, orientation = 'portrait', signal = lab.signal }) => {
+            const scope = lab.child();
+
+            try {
+                const context = await browser.newContext(contextOptions(profile, orientation));
+
+                scope.own(() => context.close());
+
+                const page = await context.newPage();
+
+                page.on('close', () => void scope.close(new Error('its window was closed')));
+                await untilAborted(
+                    page.goto(url, { timeout: OPEN_TIMEOUT_MS, waitUntil: 'commit' }),
+                    AbortSignal.any([signal, scope.signal]),
+                );
+            } catch (error) {
+                await scope.close();
+                throw new Error(`${url} did not open: ${summaryOf(error)}`, { cause: error });
+            }
+
+            return { close: scope.close, closed: scope.closed };
+        },
+        close: lab.close,
+        closed: lab.closed,
+    };
+};

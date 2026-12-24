@@ -2,7 +2,7 @@
 // an iPhone, and what a report has to say about it. It finds layout and WebKit problems without a
 // phone. It is not an iPhone, and not the WKWebView of an app.
 //
-// Internal: no command uses the profiles yet, and nothing here depends on what runs the browser.
+// Internal: `emulate` uses the profiles, and nothing here depends on what runs the browser.
 
 import type { Fidelity, Platform, Runtime } from './device.ts';
 

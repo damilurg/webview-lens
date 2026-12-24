@@ -119,6 +119,33 @@ npx webview-lens vitals / --platform ios
 
 With several devices at once, run one `webview-lens` per device: see the README.
 
+### Without an iPhone: the page in WebKit
+
+For a first look at a page there is `emulate`, on macOS, Windows and Linux. It opens a window with the WebKit that
+[Playwright](https://playwright.dev) brings. Playwright is not installed with webview-lens, and nothing else needs
+it. Once, in the project folder:
+
+```bash
+npm install --save-dev playwright     # 1.50 or a newer 1.x
+npx playwright install webkit         # downloads the browser
+```
+
+```bash
+npx webview-lens emulate ios http://localhost:5173
+npx webview-lens emulate ios http://localhost:5173 --device iphone-17-pro-max
+```
+
+The page gets the size, pixels, touch and user agent of the iPhone: `iphone-16e`, `iphone-16`, `iphone-16-pro` (the
+default), `iphone-17` or `iphone-17-pro-max`. Each start is without the cookies and storage of your browsers. The
+window closed or Ctrl+C ends the command.
+
+**This is not an iPhone and not the iOS Simulator.** The size and the user agent are those of Mobile Safari, not of a
+WKWebView in an app. There is no app, no native bridge, no iOS keyboard, no safe areas, and WebKit built for a
+computer has other bugs than the one in iOS. A layout that is broken here is worth fixing; one that looks right here
+still has to be checked on a phone. DevTools, `--logs`, `vitals` and `keyboard` do not work with this window.
+
+Covered by tests with a stand-in for Playwright; not yet run with a real WebKit.
+
 ## 5. Environment variables
 
 | Variable                           | What it sets                                                   | Default                                |
@@ -128,7 +155,7 @@ With several devices at once, run one `webview-lens` per device: see the README.
 | `ANDROID_SERIAL`                   | which Android phone, when several are connected (`--serial`)   | the only one                           |
 | `DEVTOOLS_PORT`                    | local port forwarded to the WebView DevTools socket (`--port`) | `9223`                                 |
 | `DEVTOOLS_LINK_PORT`               | fixed DevTools address (`--link-port`)                         | `3300`                                 |
-| `LOCAL_URL`                        | local dev server for `dev`                                     | `http://localhost:3000`                |
+| `LOCAL_URL`                        | local dev server for `dev` and `emulate`                       | `http://localhost:3000`                |
 | `IWDP`, `IOS_WEBKIT_DEBUG_PROXY`   | path to `ios_webkit_debug_proxy`                               | PATH, Homebrew, Scoop                  |
 | `DEVTOOLS_FRONTEND_ORIGIN`         | mirror of the Chrome DevTools frontend (corporate networks)    | `chrome-devtools-frontend.appspot.com` |
 | `WEBVIEW_LENS_DEVTOOLS_REVISION`   | DevTools frontend revision for iOS                             | a verified revision                    |

@@ -13,13 +13,13 @@ src/
   cli/                   context.ts (flags + config, validated once), runtime.ts (cleanup, loops),
                          ask.ts (a hidden answer), approve.ts + ios-proxy.ts (is this your phone?),
                          providers.ts (what each provider is made of), commands/ (dev, devtools, vitals, devices,
-                         pair, keyboard, mcp, doctor/cert/init)
+                         pair, keyboard, emulate, mcp, doctor/cert/init)
   core/                  no platform, no CLI: what the rest is run by
     session.ts           the states of a session with a page, as a table; createSession runs the steps
     device.ts            what is said about a phone: which one, how it is reached, its capabilities;
                          UnsupportedError for what a provider cannot do
     device-profile.ts    iPhones for a browser on this computer: versioned numbers, and a report that says
-                         what is simulated; no command uses it yet
+                         what is simulated; `emulate` uses it
     scope.ts             who closes what: sockets, timers, processes and ports, released together
   node/                  the Node library (`webview-lens`)
     adb.ts device.ts     Android: adb, socket discovery, port forwards, waiting for a page
@@ -40,7 +40,8 @@ src/
     drivers/             DeviceDriver strategy: android.ts, ios/ (usbmux, iwdp, webkit-targets,
                          wip-cdp-bridge, devtools-bridge, mitm-proxy, certs), registry.ts;
                          ports.ts: what a command needs from a platform, in four small parts;
-                         android-provider.ts and ios/provider.ts have them, made of the drivers
+                         android-provider.ts and ios/provider.ts have them, made of the drivers;
+                         playwright/: a page in the WebKit of Playwright, which is not a phone
   rum/                   index.ts browser RUM client, context.ts its pure part, server.ts +
                          aggregator.ts Fetch API handlers (Edge-safe)
   viewport/              browser keyboard/viewport helpers (Edge-safe)
@@ -91,6 +92,9 @@ Tests of the browser modules live in `test/web/`. The package is built in two pa
    to that output, and its own diagnostics through `createLogger(scope)`: silent by default,
    `--verbose` / `--log-file` to see it. The page's console belongs to DevTools and `--logs`.
 8. **Zero runtime dependencies** (enforced by a test). Dev tooling only: TypeScript, Prettier.
+   Playwright is an optional peer dependency (ADR-05): only `drivers/playwright/load.ts` looks for it, at the moment
+   `emulate` runs, and no module imports it or its types (enforced by a test). The peer range is `*`, because npm
+   refuses to install webview-lens next to a version outside the range; the supported versions are checked at run time.
 9. **Decode, don't cast** (enforced by a test that walks the TypeScript AST of `src`). Data from
    outside (protocol frames, page scripts, JSON files, CLI flags) arrives as `unknown` and goes through
    a decoder (`src/shared/decode.ts`, `src/node/protocol.ts`) that returns the value or `undefined`.
@@ -139,6 +143,8 @@ assumptions. New protocol code starts from a capture on a device (`--log-file` h
   to `src/cli/providers.ts`; `test/providers.test.ts` runs the contract of all providers
   (`test/helpers/provider-contract.ts`) on it. What it cannot do is `false` in its capabilities and rejects with
   `UnsupportedError`. The ports are internal: the public contract is `DeviceDriver` and `InspectorSession`.
+- **What is not a phone** (WebKit of Playwright) is no `DeviceProvider`: `devices`, `vitals` and the others must never
+  take it in place of a phone that is not there. It has its own factory (`startWebKitLab`) and its own command.
 - **A device profile:** numbers copied from a source that is named next to them, never from memory; the source's
   part goes to `test/fixtures/`. A version that is in `DEVICE_PROFILES` does not change: new numbers are the next
   version, added next to it.

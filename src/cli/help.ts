@@ -10,6 +10,7 @@ Usage
   webview-lens devtools [options]          DevTools of the WebView page at a fixed localhost URL
   webview-lens vitals [paths…] [options]   lab Web Vitals from the phone, Markdown report
   webview-lens keyboard [options]          live keyboard / viewport numbers of the WebView page
+  webview-lens emulate ios [url]           the page in WebKit from Playwright (optional): not an iPhone
   webview-lens cert [options]              serve local Root CA profile (.mobileconfig) for iOS setup
   webview-lens doctor                      what blocks the connection to the phone
   webview-lens mcp [options]               MCP server for coding agents, over stdin and stdout
@@ -68,6 +69,17 @@ keyboard
   --frames          every frame of the keyboard animation (default: changes and settled states)
   One line per change: keyboard height, how much of the page it covers, visible height, the
   focused field and whether it is hidden, --wl-* values when webview-lens/viewport is used.
+
+emulate ios
+  url               page to open (default: "local" of the config, env LOCAL_URL, http://localhost:3000)
+  --device <name>   whose size, pixels, touch and user agent the page gets (iphone-16-pro); others:
+                    iphone-16e, iphone-16, iphone-17, iphone-17-pro-max
+  Opens a window with the WebKit that Playwright brings, for looking at a page without a phone. It is
+  not an iPhone and not the iOS Simulator: no app, no native bridge, no iOS keyboard, and WebKit
+  itself differs. Each start is without the cookies and storage of your browsers.
+  Playwright is not installed with webview-lens. Once, in the project folder:
+    npm install --save-dev playwright
+    npx playwright install webkit
 
 mcp
   --allow-js        let the agent run its own JavaScript on the page (tool run_js; off by default).

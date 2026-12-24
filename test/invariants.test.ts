@@ -299,6 +299,26 @@ describe('Repository architectural invariants', () => {
         assert.equal(Object.keys(pkg.dependencies ?? {}).length, 0);
     });
 
+    it('Playwright is optional: any version may be there or none, and no module imports it', () => {
+        const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as {
+            peerDependencies?: Record<string, string>;
+            peerDependenciesMeta?: Record<string, { optional?: boolean }>;
+            optionalDependencies?: Record<string, string>;
+        };
+
+        // `*`: npm refuses to install next to an older one otherwise (ERESOLVE), also for people who
+        // never run `emulate`. The command checks the version itself.
+        assert.deepEqual(pkg.peerDependencies, { playwright: '*' });
+        assert.deepEqual(pkg.peerDependenciesMeta, { playwright: { optional: true } });
+        assert.equal(pkg.optionalDependencies, undefined);
+
+        const importing = listTsFiles(path.join(ROOT, 'src')).filter((file) =>
+            /(?:from|import)\s*\(?\s*['"]@?playwright/.test(fs.readFileSync(file, 'utf8')),
+        );
+
+        assert.deepEqual(importing, []);
+    });
+
     it('enforces early-return style: no `else` statements in executable code under src/', () => {
         const violations: string[] = [];
 

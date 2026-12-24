@@ -24,6 +24,7 @@ Use it when someone asks how to:
 - `doctor --json`, `vitals --json` and `devices --json`: one JSON document on stdout (`schemaVersion`, `command`, `ok`, …), progress on stderr. Read `ok`: `doctor` exits 0 when a check fails, `vitals` exits 1 on a budget violation.
 - `npx webview-lens doctor`: what blocks the connection (adb, USB debugging, screen lock, usbmuxd, ios_webkit_debug_proxy).
 - `npx webview-lens keyboard [--overlay] [--frames]`: live keyboard / viewport numbers of the WebView page (keyboard height, page covered, focused field hidden or behind a fixed bar, --wl-* values); --overlay draws them on the phone.
+- `npx webview-lens emulate ios [url] [--device iphone-16-pro]`: opens the page in a window of Playwright's WebKit with the size, pixels, touch and user agent of an iPhone, without cookies of other browsers. Not an iPhone and not the iOS Simulator: no app, native bridge, iOS keyboard or safe areas. Playwright 1.50+ is optional and installed separately (`npm install --save-dev playwright`, `npx playwright install webkit`).
 - `npx webview-lens init`: creates `webview-lens.config.json`, detects next, nuxt, sveltekit, angular, vite, webpack.
 
 ## Libraries

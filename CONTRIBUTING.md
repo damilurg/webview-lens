@@ -35,6 +35,13 @@ Protocol and device behaviour is verified on real phones before release. Capture
 (`--log-file run.jsonl`), turn it into a test, then fix. Say in the pull request which device and OS
 version you checked.
 
+The WebKit of `emulate` is checked with a stand-in, so CI needs no browser. The same tests on the real one:
+
+```bash
+npm install --no-save playwright && npx playwright install webkit
+WEBVIEW_LENS_REAL_WEBKIT=1 node --test test/webkit-lab.test.ts
+```
+
 ## Debugging webview-lens itself
 
 ```bash

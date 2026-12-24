@@ -2,6 +2,8 @@
 
 import { createAndroidProvider } from '../node/drivers/android-provider.ts';
 import { createIosProvider } from '../node/drivers/ios/provider.ts';
+import { startWebKitLab } from '../node/drivers/playwright/lab.ts';
+import { loadPlaywright } from '../node/drivers/playwright/load.ts';
 import type { DeviceProvider } from '../node/drivers/ports.ts';
 import type { DeviceDriver } from '../node/drivers/types.ts';
 import { startAskingProxy } from './ios-proxy.ts';
@@ -14,3 +16,6 @@ export const iosProvider = (driver?: DeviceDriver) =>
 /** The provider around the driver that --platform or the connected phone has chosen. */
 export const providerOf = (driver: DeviceDriver): DeviceProvider =>
     driver.platform === 'ios' ? iosProvider(driver) : androidProvider({ driver });
+
+/** WebKit without a phone, for `emulate` alone. Playwright is looked for only when this is called. */
+export const startLab = () => startWebKitLab({ playwright: loadPlaywright() });

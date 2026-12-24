@@ -121,6 +121,33 @@ npx webview-lens vitals / --platform ios
 
 С несколькими устройствами сразу запускайте по процессу webview-lens на устройство: см. README.
 
+### Без iPhone: страница в WebKit
+
+Для первого взгляда на страницу есть `emulate`, на macOS, Windows и Linux. Он открывает окно с WebKit, который
+поставляет [Playwright](https://playwright.dev). Вместе с webview-lens Playwright не ставится, и больше ни одной
+команде он не нужен. Один раз, в папке проекта:
+
+```bash
+npm install --save-dev playwright     # 1.50 или новее, 1.x
+npx playwright install webkit         # скачивает браузер
+```
+
+```bash
+npx webview-lens emulate ios http://localhost:5173
+npx webview-lens emulate ios http://localhost:5173 --device iphone-17-pro-max
+```
+
+Страница получает размер, плотность пикселей, касания и user agent iPhone: `iphone-16e`, `iphone-16`,
+`iphone-16-pro` (по умолчанию), `iphone-17` или `iphone-17-pro-max`. Каждый запуск начинается без cookie и
+хранилища ваших браузеров. Команда завершается, когда вы закрыли окно или нажали Ctrl+C.
+
+**Это не iPhone и не iOS Simulator.** Размер и user agent взяты от Mobile Safari, а не от WKWebView в приложении.
+Здесь нет приложения, нативного моста, клавиатуры iOS и safe area, а у WebKit, собранного для компьютера, свои баги,
+не те, что в iOS. Если вёрстка сломана здесь, её стоит чинить; если здесь всё хорошо, это ещё надо проверить на
+телефоне. DevTools, `--logs`, `vitals` и `keyboard` с этим окном не работают.
+
+Проверено тестами с заменителем Playwright; с настоящим WebKit ещё не запускалось.
+
 ## 5. Переменные окружения
 
 | Переменная                         | Что задаёт                                                  | По умолчанию                           |
@@ -130,7 +157,7 @@ npx webview-lens vitals / --platform ios
 | `ANDROID_SERIAL`                   | какой Android-телефон, если их несколько (`--serial`)       | единственный                           |
 | `DEVTOOLS_PORT`                    | локальный порт к DevTools-сокету WebView (`--port`)         | `9223`                                 |
 | `DEVTOOLS_LINK_PORT`               | постоянный адрес DevTools (`--link-port`)                   | `3300`                                 |
-| `LOCAL_URL`                        | локальный dev-сервер для `dev`                              | `http://localhost:3000`                |
+| `LOCAL_URL`                        | локальный dev-сервер для `dev` и `emulate`                  | `http://localhost:3000`                |
 | `IWDP`, `IOS_WEBKIT_DEBUG_PROXY`   | путь к `ios_webkit_debug_proxy`                             | PATH, Homebrew, Scoop                  |
 | `DEVTOOLS_FRONTEND_ORIGIN`         | зеркало фронтенда Chrome DevTools (корпоративные сети)      | `chrome-devtools-frontend.appspot.com` |
 | `WEBVIEW_LENS_DEVTOOLS_REVISION`   | ревизия фронтенда DevTools для iOS                          | проверенная ревизия                    |

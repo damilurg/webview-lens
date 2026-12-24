@@ -109,6 +109,14 @@
         "verify": "npm run format:check && npm run check && npm run examples:check && npm test",
         "prepack": "npm run build"
     },
+    "peerDependencies": {
+        "playwright": "*"
+    },
+    "peerDependenciesMeta": {
+        "playwright": {
+            "optional": true
+        }
+    },
     "devDependencies": {
         "@types/node": "22.20.6",
         "prettier": "3.9.10",

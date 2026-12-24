@@ -6,6 +6,7 @@ import { cert, doctor, init } from './cli/commands/setup.ts';
 import { dev } from './cli/commands/dev.ts';
 import { devices } from './cli/commands/devices.ts';
 import { devtools } from './cli/commands/devtools.ts';
+import { emulate } from './cli/commands/emulate.ts';
 import { keyboard } from './cli/commands/keyboard.ts';
 import { mcp } from './cli/commands/mcp.ts';
 import { pair } from './cli/commands/pair.ts';
@@ -35,6 +36,7 @@ const COMMANDS: Readonly<Record<string, (ctx: CliContext) => Promise<void>>> = {
     devtools,
     vitals,
     keyboard,
+    emulate,
     cert,
     doctor,
     mcp,
