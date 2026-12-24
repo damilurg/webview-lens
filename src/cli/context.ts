@@ -68,6 +68,12 @@ export const parseCliArgs = (argv: string[] = process.argv.slice(2)) =>
             scenario: { type: 'string' },
             button: { type: 'string' },
             'keyboard-height': { type: 'string' },
+            element: { type: 'string' },
+            baseline: { type: 'string' },
+            'update-baseline': { type: 'boolean' },
+            'max-diff': { type: 'string' },
+            name: { type: 'string' },
+            artifacts: { type: 'string' },
             // Not a config key: the person decides this where they start the server.
             'allow-js': { type: 'boolean', default: false },
             overlay: { type: 'boolean', default: false },
@@ -158,6 +164,20 @@ const choiceFlags = (values: CliValues) => ({
     ),
 });
 
+/** For `audit` alone; src/cli/commands/audit.ts says which of its checks takes which. */
+const AUDIT_FLAGS = [
+    'mode',
+    'scenario',
+    'button',
+    'keyboard-height',
+    'element',
+    'baseline',
+    'update-baseline',
+    'max-diff',
+    'name',
+    'artifacts',
+] as const;
+
 const checkFlags = (values: CliValues, command: string): void => {
     const runs = Number(values.runs);
     const interact = Number(values.interact);
@@ -169,7 +189,7 @@ const checkFlags = (values: CliValues, command: string): void => {
     if (values.device !== undefined && command !== 'emulate' && command !== 'audit') {
         throw new Error('--device works with: emulate, audit');
     }
-    for (const flag of ['mode', 'scenario', 'button', 'keyboard-height'] as const) {
+    for (const flag of AUDIT_FLAGS) {
         if (values[flag] !== undefined && command !== 'audit') {
             throw new Error(`--${flag} works with: audit`);
         }

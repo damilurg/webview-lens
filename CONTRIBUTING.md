@@ -35,11 +35,11 @@ Protocol and device behaviour is verified on real phones before release. Capture
 (`--log-file run.jsonl`), turn it into a test, then fix. Say in the pull request which device and OS
 version you checked.
 
-The WebKit of `emulate` and `audit keyboard` is checked with a stand-in, so CI needs no browser. The same tests on the real one:
+The WebKit of `emulate` and `audit` is checked with a stand-in, so CI needs no browser. The same tests on the real one:
 
 ```bash
 npm install --no-save --save-dev playwright && npx playwright install webkit
-WEBVIEW_LENS_REAL_WEBKIT=1 node --test test/webkit-lab.test.ts test/webkit-origin.test.ts test/webkit-keyboard.test.ts
+WEBVIEW_LENS_REAL_WEBKIT=1 node --test test/webkit-lab.test.ts test/webkit-origin.test.ts test/webkit-keyboard.test.ts test/webkit-screen.test.ts
 ```
 
 `--no-save` keeps `package.json` as it is. `--save-dev` is needed next to it: Playwright is an optional peer here, and

@@ -14,7 +14,8 @@ src/
                          ask.ts (a hidden answer), approve.ts + ios-proxy.ts (is this your phone?),
                          providers.ts (what each provider is made of), commands/ (dev, devtools, vitals, devices,
                          pair, keyboard, emulate, audit, mcp, doctor/cert/init);
-                         lab-page.ts (which page emulate and audit open)
+                         lab-page.ts (which page emulate and audit open), audit-lab.ts (that page without a
+                         window), audit-report.ts (JSON, JUnit XML and files for CI), audit-screen.ts
   core/                  no platform, no CLI: what the rest is run by
     session.ts           the states of a session with a page, as a table; createSession runs the steps
     device.ts            what is said about a phone: which one, how it is reached, its capabilities;
@@ -22,6 +23,7 @@ src/
     device-profile.ts    iPhones for a browser on this computer: versioned numbers, and a report that says
                          what is simulated; `emulate` uses it
     keyboard-audit.ts    what a keyboard covers, told from numbers, and whether they are simulated or real
+    picture.ts           what differs between two pictures, told from pixels; check-report.ts writes JUnit XML
     scope.ts             who closes what: sockets, timers, processes and ports, released together
   node/                  the Node library (`webview-lens`)
     adb.ts device.ts     Android: adb, socket discovery, port forwards, waiting for a page
@@ -38,6 +40,8 @@ src/
     mcp.ts redact.ts     MCP protocol for coding agents; secrets cut from what reaches them
     keyboard-audit.ts    `audit keyboard`: opens a simulated keyboard at each field, or waits for a real one;
                          keyboard-audit-page.ts is the page side
+    screen-audit.ts      `audit screen`: waits until the page is like the kept picture or has stopped changing;
+                         lab-picture.ts covers what was typed, png.ts reads and writes PNG
     dom-snapshot.ts      read_dom: the page side lists nodes, this side cuts secrets and prints
     run-js.ts            run_js: wraps the agent's code so that the page answers with JSON
     screenshot.ts        screenshot: the picture by platform; covers what the user typed meanwhile

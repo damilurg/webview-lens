@@ -8,7 +8,7 @@ import { resolvePreset } from '../node/presets.ts';
 import { waitForServer } from '../node/server-process.ts';
 import { isHttpUrl } from '../shared/utils.ts';
 import type { CliContext } from './context.ts';
-import { requestLog, terminal } from './output.ts';
+import { terminal } from './output.ts';
 import { basePathOptions } from './runtime.ts';
 
 export const DEFAULT_DEVICE = 'iphone-16-pro';
@@ -46,7 +46,7 @@ const openDirectly = (url: string): Opening => {
 const openAtOrigin = (
     remote: string,
     given: string | undefined,
-    { cfg }: Pick<CliContext, 'cfg'>,
+    { cfg, progress }: Pick<CliContext, 'cfg' | 'progress'>,
 ): Opening => {
     const isOfStand = given !== undefined && new URL(given).origin === remote;
     const localUrl = given === undefined || isOfStand ? configuredAddress({ cfg }) : given;
@@ -75,7 +75,7 @@ const openAtOrigin = (
             hmrPorts: cfg.hmrPorts ?? [],
             quietPrefixes: cfg.quiet ?? resolvePreset(cfg.preset ?? 'auto').quietPrefixes,
             forwardedHeaders: Boolean(cfg.forwarded),
-            logger: requestLog,
+            logger: { request: progress, error: terminal.error },
         },
     };
 };
@@ -92,22 +92,22 @@ export const openingOf = (address: string | undefined, ctx: CliContext): Opening
 /** Waits for the local server, or starts it with `--cmd`, and says who answers for the stand. */
 export const waitForLocal = async (
     { server, origin }: Opening,
-    { cfg }: Pick<CliContext, 'cfg'>,
+    { cfg, progress }: Pick<CliContext, 'cfg' | 'progress'>,
     scope: Pick<Scope, 'own'>,
 ): Promise<void> => {
     if (server) {
         await waitForServer(server, {
             ...(cfg.cmd ? { command: cfg.cmd } : {}),
-            log: terminal.line,
+            log: progress,
             onStart: ({ stop }) => scope.own(stop),
         });
     }
     if (origin) {
-        terminal.line(
+        progress(
             `${origin.remote} is answered by ${origin.local} in this window; the stand is not asked`,
         );
         if (cfg.bypass) {
-            terminal.line('--bypass is not used here: those paths are asked locally too');
+            progress('--bypass is not used here: those paths are asked locally too');
         }
     }
 };

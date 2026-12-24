@@ -1,4 +1,4 @@
-// `--json`: what doctor, vitals and devices found, as one JSON document for scripts, CI and coding agents.
+// `--json`: what doctor, vitals, devices and audit found, as one JSON document for scripts, CI and coding agents.
 // Pure: a report in, a plain object out. The shape is public: adding a field is fine, renaming or
 // removing one needs a new schemaVersion.
 
@@ -11,7 +11,7 @@ export { withoutSecrets };
 
 export const JSON_SCHEMA_VERSION = 1;
 
-export const JSON_COMMANDS: readonly string[] = ['doctor', 'vitals', 'devices'];
+export const JSON_COMMANDS: readonly string[] = ['doctor', 'vitals', 'devices', 'audit'];
 
 export interface DoctorJson {
     schemaVersion: number;

@@ -125,7 +125,7 @@ npx webview-lens vitals / --platform ios
 
 Для первого взгляда на страницу есть `emulate`, на macOS, Windows и Linux. Он открывает окно с WebKit, который
 поставляет [Playwright](https://playwright.dev). Вместе с webview-lens Playwright не ставится, и кроме `emulate` он
-нужен только команде `audit keyboard`. Один раз, в папке проекта:
+нужен только команде `audit`. Один раз, в папке проекта:
 
 ```bash
 npm install --save-dev playwright     # 1.50 или новее, 1.x

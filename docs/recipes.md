@@ -171,6 +171,74 @@ Tap a field on the phone. The report is about that field, and nothing on the pag
 Covered by tests with a stand-in for Playwright, whose layout knows simple boxes only, and with a fake page for the
 phone. Not yet run with a real WebKit or on a phone.
 
+### In CI: reports and pictures
+
+Both audits run without a window, and need no phone (`--mode native` does):
+
+```bash
+npx webview-lens audit keyboard http://localhost:4173/checkout --cmd "npm run preview" --artifacts lab
+npx webview-lens audit screen http://localhost:4173/checkout --cmd "npm run preview" --artifacts lab
+```
+
+| Exit code | Meaning                                                                                                     |
+| --------- | ----------------------------------------------------------------------------------------------------------- |
+| `0`       | Every check passed                                                                                          |
+| `1`       | A check failed, or nothing could be checked: no Playwright, no page, no kept picture. The report says which |
+| `130`     | It was stopped: there is no report                                                                          |
+
+With `--artifacts lab` each audit gets a folder there, such as `lab/keyboard-overlay-checkout-iphone-16-pro`:
+
+- `report.json`: the result with the device profile, the system, the versions of WebKit and Playwright and, for the
+  keyboard, what is simulated. `ok` says whether it passed; `error` says why nothing was checked. `--json` prints the
+  same document on stdout, with progress on stderr.
+- `junit.xml`: a test for each check. A `!` of the keyboard is no failure there, only a text.
+- Pictures of what failed: each field with its keyboard open, the part under the keyboard greyed out, or the page before,
+  after and what differs in red.
+
+The name comes from the path of the page. Pages that differ only in the query need `--name`.
+
+**`audit screen` compares the page with a picture that you keep** in the repository, in `webview-lens-baseline`:
+
+```bash
+npx webview-lens audit screen http://localhost:4173/checkout --update-baseline   # look at it, then commit it
+npx webview-lens audit screen http://localhost:4173/checkout --element "#total"  # one part of the page
+```
+
+- Fonts and versions of WebKit draw differently, so each device, system and version has a picture of its own, and the
+  file is named after them. A Mac cannot make the picture for a Linux job. Without one the job fails and leaves it in its
+  artifacts under the right name: look at it and copy it into the folder. Pin the version of Playwright, and take new
+  pictures when it changes.
+- Two Linux systems with other fonts share a name. Use the same image for every run.
+- It is a pixel for each CSS px, of what is in the window. Animations stand still. `--max-diff 0.5` lets half a percent of
+  the pixels differ; the default is none.
+- A page that never stops changing, or that answers with an error, is not compared and does not pass. Take a part of it
+  with `--element`.
+- The same look here is not the same look on an iPhone.
+
+**Whoever can open the artifacts of a job sees the page.** What was typed is shown as dots and frames are left blank; names,
+balances and codes on the page are in the picture. Use a test account. Page addresses in the reports have no query.
+
+A job for GitLab CI, as an example; it was not run. The image has to be of the Playwright version in your `package-lock.json`:
+
+```yaml
+webkit-lab:
+    image: mcr.microsoft.com/playwright:v1.66.1-noble
+    script:
+        - npm ci
+        - npm run build
+        - npx webview-lens audit screen http://localhost:4173/checkout --cmd "npm run preview" --artifacts lab
+    artifacts:
+        when: always
+        paths: [lab]
+        reports:
+            junit: lab/*/junit.xml
+```
+
+Not there yet: a slow or lost network, filling in a form or signing in before the check, and performance budgets in this WebKit
+(`vitals --budget` measures on a phone). The names of the flags and the fields of the report may still change before 1.0.
+
+Covered by tests with a stand-in for Playwright. Not yet run with a real WebKit.
+
 ## iOS zooms in when an input gets focus
 
 Safari and WKWebView zoom into fields whose font is smaller than 16px. Keep inputs at 16px or more

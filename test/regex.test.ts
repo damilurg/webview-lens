@@ -39,6 +39,12 @@ const no = (input: string): Case => ({ input, match: false });
 
 // Keys: `<file under src/> <regex literal exactly as in the source>`.
 const REGISTRY: Readonly<Record<string, Entry>> = {
+    [String.raw`cli/audit-report.ts /[^\p{L}\p{N}]+/gu`]: {
+        purpose: 'what cannot stand in the name of a report: all but letters and digits',
+        positive: [yes('a/b', { count: 1 }), yes('../x y', { count: 2 })],
+        negative: [no('cart2'), no('заказы')],
+        edge: [no(''), yes('🙂', { count: 1 }), yes('a--b', { count: 1 }), yes('\u0000')],
+    },
     [String.raw`node/adb.ts /\r?\n/`]: {
         purpose: 'splits adb output into lines (LF or CRLF)',
         positive: [yes('a\nb'), yes('a\r\nb')],

@@ -4,12 +4,14 @@
 
 import type { DeviceProfile, Orientation } from '../core/device-profile.ts';
 import {
+    type Check,
     judgeField,
     type KeyboardAudit,
     type KeyboardMode,
     type KeyboardScenario,
     keyboardSignals,
 } from '../core/keyboard-audit.ts';
+import { shadeBelow } from '../core/picture.ts';
 import { errorMessage, sleep, withTimeout } from '../shared/utils.ts';
 import type { LabPage } from './drivers/playwright/lab.ts';
 import type { InspectorSession } from './drivers/types.ts';
@@ -21,7 +23,9 @@ import {
     decodePageReading,
     type PageReading,
 } from './keyboard-audit-page.ts';
+import { takeLabPicture } from './lab-picture.ts';
 import { createLogger } from './logger.ts';
+import { decodePng, encodePng } from './png.ts';
 
 const auditLog = createLogger('keyboard-audit');
 
@@ -51,7 +55,7 @@ const SETTLE = { atLeastMs: 700, everyMs: 100, atMostMs: 3000 } as const;
 
 export interface AuditKeyboardOptions {
     /** Opened with `keyboardAuditScripts`. */
-    page: Pick<LabPage, 'evaluate' | 'resize' | 'closed'>;
+    page: Pick<LabPage, 'evaluate' | 'resize' | 'closed' | 'picture'>;
     /** The page is upright and has the profile's size. */
     profile: Pick<DeviceProfile, 'viewport'>;
     mode: Exclude<KeyboardMode, 'native'>;
@@ -65,11 +69,27 @@ export interface AuditKeyboardOptions {
     appearMs?: number;
     /** How long at least the page gets to answer the keyboard. */
     settleMs?: number;
+    /** Takes a picture of each field with a failed check, while the keyboard is open. Default: false. */
+    pictures?: boolean;
     log?: (line: string) => void;
     signal?: AbortSignal;
 }
 
+/** The page as a failed check found it, with the part under the keyboard greyed out. */
+export interface KeyboardPicture {
+    /** Of `fields` of the audit. */
+    readonly index: number;
+    readonly orientation: Orientation;
+    readonly png: Buffer;
+}
+
+export interface LabKeyboardAudit extends KeyboardAudit {
+    readonly pictures: readonly KeyboardPicture[];
+}
+
 class PageReplaced extends Error {}
+
+const isFailed = ({ status }: Check): boolean => status === 'fail';
 
 type Evaluate = (expression: string) => Promise<unknown>;
 
@@ -162,9 +182,10 @@ const auditOnce = async ({
     height = KEYBOARD_HEIGHTS.portrait,
     appearMs = 15_000,
     settleMs = SETTLE.atLeastMs,
+    pictures: withPictures = false,
     log,
     signal,
-}: AuditKeyboardOptions): Promise<KeyboardAudit> => {
+}: AuditKeyboardOptions): Promise<LabKeyboardAudit> => {
     const keyboard = { portrait: height, landscape: KEYBOARD_HEIGHTS.landscape };
     /** The page as it is with a keyboard of `px`; 0: closed. */
     const show = async (orientation: Orientation, px: number) => {
@@ -193,6 +214,27 @@ const auditOnce = async ({
         return reading;
     };
 
+    const pictures: KeyboardPicture[] = [];
+    /** The report stands without its picture, so a page that gives none is no error. */
+    const take = async (index: number, orientation: Orientation): Promise<void> => {
+        try {
+            const png = await takeLabPicture({ page });
+
+            if (!png) throw new Error('the page changed meanwhile');
+
+            // Nothing on the page shows the simulated keyboard. With `resize` the picture ends where it is.
+            const visible = viewport[orientation].height - keyboard[orientation];
+
+            pictures.push({
+                index,
+                orientation,
+                png: encodePng(shadeBelow(decodePng(png), visible)),
+            });
+        } catch (error) {
+            log?.(`No picture of field ${index + 1} in ${orientation}: ${errorMessage(error)}`);
+        }
+    };
+
     log?.(`Checking ${Math.min(found.length, MAX_FIELDS)} of ${found.length} fields…`);
 
     for (const [index, field] of found.slice(0, MAX_FIELDS).entries()) {
@@ -209,14 +251,22 @@ const auditOnce = async ({
 
         const open = await look();
 
+        if (withPictures && judgeField({ open }).some(isFailed)) await take(index, 'portrait');
         await show('landscape', keyboard.landscape);
 
         const turned = await look();
+        const checks = judgeField({ open, turned });
 
+        if (
+            withPictures &&
+            checks.some((check) => check.name === 'orientation' && isFailed(check))
+        ) {
+            await take(index, 'landscape');
+        }
         await show('portrait', 0);
         await page.evaluate(AUDIT_CALLS.leave);
         await settled(page.evaluate, { settleMs, signal });
-        fields.push({ field, checks: judgeField({ open, turned }) });
+        fields.push({ field, checks });
     }
 
     return {
@@ -225,6 +275,7 @@ const auditOnce = async ({
         keyboard,
         fields,
         skipped: Math.max(0, found.length - MAX_FIELDS),
+        pictures,
     };
 };
 
@@ -232,7 +283,7 @@ const auditOnce = async ({
  * Checks every field of a page of the WebKit lab with a simulated keyboard, upright and turned.
  * Rejects when there is nothing to check: that is never a pass.
  */
-export const auditKeyboard = async (options: AuditKeyboardOptions): Promise<KeyboardAudit> => {
+export const auditKeyboard = async (options: AuditKeyboardOptions): Promise<LabKeyboardAudit> => {
     const { page, signal } = options;
     let started = 0;
     let isGone = false;

@@ -122,8 +122,8 @@ With several devices at once, run one `webview-lens` per device: see the README.
 ### Without an iPhone: the page in WebKit
 
 For a first look at a page there is `emulate`, on macOS, Windows and Linux. It opens a window with the WebKit that
-[Playwright](https://playwright.dev) brings. Playwright is not installed with webview-lens, and only `audit
-keyboard` needs it as well. Once, in the project folder:
+[Playwright](https://playwright.dev) brings. Playwright is not installed with webview-lens, and only `audit`
+needs it as well. Once, in the project folder:
 
 ```bash
 npm install --save-dev playwright     # 1.50 or a newer 1.x

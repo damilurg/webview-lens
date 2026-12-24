@@ -20,6 +20,8 @@ export interface FakePlaywrightOptions {
     closeWindowAfterMs?: number;
     /** The browser ends by itself this long after the page has opened. */
     crashAfterMs?: number;
+    /** The error of every picture of a page. */
+    screenshotError?: string;
     /** The code of the package, when it is not the stand-in's. */
     code?: string;
 }

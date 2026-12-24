@@ -1,7 +1,7 @@
 // The document of the stand-in's page, for the keyboard audit: a tree of elements and a layout that
 // knows blocks one below the other. Understood is what is written in `style="…"`: height, position
-// (fixed and sticky with top or bottom), padding-bottom, overflow-y, display and visibility, in px and with
-// var(--name, fallback). Everything else is as wide as the page, and an element without a height is as
+// (fixed and sticky with top or bottom), padding-bottom, overflow-y, display, visibility and, for a
+// picture, background (#rrggbb) and opacity 0, in px and with var(--name, fallback). Everything else is as wide as the page, and an element without a height is as
 // high as what is in it. Stylesheets are not read, text has no size. What a real browser does beyond that
 // (fonts, margins, flex) is checked by the same tests on a real WebKit.
 'use strict';
@@ -75,12 +75,20 @@ exports.createDom = (sandbox, { size, screen }) => {
 
                 if (at > 0) this.declared[part.slice(0, at).trim()] = part.slice(at + 1).trim();
             }
+            this.priorities = {};
+            const own = {
+                setProperty: (key, value, priority = '') => {
+                    this.declared[key] = value;
+                    this.priorities[key] = priority;
+                },
+                getPropertyValue: (key) => this.declared[key] ?? '',
+                getPropertyPriority: (key) => this.priorities[key] ?? '',
+            };
+
             this.style = new Proxy(this.declared, {
-                get: (all, name) =>
-                    name === 'setProperty'
-                        ? (key, value) => void (all[key] = value)
-                        : (all[name] ?? ''),
+                get: (all, name) => own[name] ?? all[name] ?? '',
             });
+            this.value = attributes.value ?? '';
         }
         get tagName() {
             return this.localName.toUpperCase();
@@ -343,6 +351,7 @@ exports.createDom = (sandbox, { size, screen }) => {
         body: () => html?.querySelector('body') ?? null,
         // An element that is taken off the page has the focus no more, and no event says so.
         activeElement: () => (active?.isConnected ? active : document.body),
+        visibilityState: () => 'visible',
         compatMode: () => 'CSS1Compat',
         readyState: () => 'complete',
     });
@@ -354,6 +363,9 @@ exports.createDom = (sandbox, { size, screen }) => {
         HTMLElement: Element,
         Event,
         clearTimeout,
+        // It must not keep the test's process once the page is gone.
+        setInterval: (run, ms) => void setInterval(run, ms).unref(),
+        requestAnimationFrame: (run) => setImmediate(run),
         scrollTo,
         scrollBy: (x, y) => scrollTo(0, html.scrollTop + (typeof x === 'object' ? x.top : y)),
         getComputedStyle: (el) => ({
@@ -369,7 +381,34 @@ exports.createDom = (sandbox, { size, screen }) => {
         querySelectorAll: (selector) => html?.querySelectorAll(selector) ?? [],
     });
 
+    /**
+     * What is on the screen, as bands of one color from side to side, the later over the earlier. A field
+     * shows its text as a band of 10 px in a color of its own; dots tell only how long the text is.
+     */
+    const bands = () => {
+        const drawn = [];
+
+        for (const [el, { top, height }] of rects()) {
+            if (css(el, 'visibility') === 'hidden' || css(el, 'opacity') === '0') continue;
+            if (css(el, 'background')) drawn.push({ top, height, color: css(el, 'background') });
+            if (el.localName !== 'input' || el.value === '') continue;
+
+            const isDots = css(el, '-webkit-text-security') === 'disc';
+            const seen = isDots ? '*'.repeat(el.value.length) : el.value;
+            const sum = [...seen].reduce((all, char) => (all * 31 + char.codePointAt(0)) % 4096, 7);
+
+            drawn.push({
+                top: top + 5,
+                height: 10,
+                color: '#0' + sum.toString(16).padStart(5, '0'),
+            });
+        }
+
+        return drawn;
+    };
+
     return {
+        bands,
         parse: (text) => {
             const markup = text
                 .replaceAll(/<!doctype[^>]*>/gi, '')

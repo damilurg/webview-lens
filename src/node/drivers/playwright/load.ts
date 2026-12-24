@@ -19,14 +19,40 @@ export interface PlaywrightFrame {
     parentFrame(): unknown;
 }
 
+/** What a picture of a page is taken with. Always PNG. */
+export interface PlaywrightPictureOptions {
+    type: 'png';
+    /** `css`: one pixel of the picture for each CSS px, whatever the page's DPR is. */
+    scale: 'css';
+    /** Those that end are at their end, the others at their start. */
+    animations: 'disabled';
+    caret: 'hide';
+    timeout: number;
+}
+
 export interface PlaywrightPage {
-    goto(url: string, options: { timeout: number; waitUntil: 'commit' }): Promise<unknown>;
+    /** `null`: the address differs from the one before in its fragment only. */
+    goto(
+        url: string,
+        options: { timeout: number; waitUntil: 'commit' },
+    ): Promise<{ status(): number } | null>;
     reload(options: { timeout: number; waitUntil: 'commit' }): Promise<unknown>;
     url(): string;
     /** The value of an expression, by value. */
     evaluate(expression: string): Promise<unknown>;
     /** Of the page. Playwright takes it for the size of the screen as well. */
     setViewportSize(size: Size): Promise<void>;
+    /** Rejects when the time is up. */
+    waitForLoadState(state: 'networkidle', options: { timeout: number }): Promise<void>;
+    /** The part of the page that is in the window. */
+    screenshot(options: PlaywrightPictureOptions): Promise<Buffer>;
+    locator(selector: string): {
+        /** The first one on the page; without it more than one is an error. */
+        first(): {
+            /** Of the whole element, scrolled to first. */
+            screenshot(options: PlaywrightPictureOptions): Promise<Buffer>;
+        };
+    };
     on(event: 'close', listener: () => void): unknown;
     on(event: 'framenavigated', listener: (frame: PlaywrightFrame) => void): unknown;
 }
@@ -148,7 +174,14 @@ export const summaryOf = (error: unknown): string =>
     errorMessage(error)
         .split('\n')
         .map((line) =>
-            ['browserType.launch:', 'page.goto:', 'page.evaluate:', '║']
+            [
+                'browserType.launch:',
+                'page.goto:',
+                'page.evaluate:',
+                'page.screenshot:',
+                'locator.screenshot:',
+                '║',
+            ]
                 .reduce((text, noise) => text.replaceAll(noise, ''), line)
                 .trim(),
         )

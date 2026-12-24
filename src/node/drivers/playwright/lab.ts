@@ -4,7 +4,7 @@
 
 import type { DeviceProfile, Orientation, Size } from '../../../core/device-profile.ts';
 import { createScope, untilAborted } from '../../../core/scope.ts';
-import { errorMessage, isHttpUrl } from '../../../shared/utils.ts';
+import { bestEffort, errorMessage, isHttpUrl } from '../../../shared/utils.ts';
 import { isFile } from '../../fs-utils.ts';
 import { createLogger } from '../../logger.ts';
 import {
@@ -12,6 +12,7 @@ import {
     type PlaywrightBrowser,
     type PlaywrightContextOptions,
     type PlaywrightPage,
+    type PlaywrightPictureOptions,
     summaryOf,
 } from './load.ts';
 import { type LabOriginOptions, serveOrigin } from './origin.ts';
@@ -21,6 +22,7 @@ const labLog = createLogger('webkit-lab');
 const LAUNCH_TIMEOUT_MS = 30_000;
 /** Until the answer begins: a local server may compile the page first. */
 const OPEN_TIMEOUT_MS = 120_000;
+const PICTURE_TIMEOUT_MS = 15_000;
 
 export interface LabPageOptions {
     url: string;
@@ -43,6 +45,18 @@ export interface LabPage {
     evaluate(expression: string): Promise<unknown>;
     /** Lays the page out again in another size, as a turned phone or a smaller WebView does. */
     resize(size: Size): Promise<void>;
+    /** The status that the server answered the address with. */
+    readonly status: number | undefined;
+    /**
+     * Settles when the page has asked for nothing for half a second, or after `timeoutMs`: one that asks
+     * again and again is never quiet, and that is no error.
+     */
+    quiet(timeoutMs: number): Promise<void>;
+    /**
+     * A PNG with a pixel for each CSS px: of what is in the window, or of the first element that a CSS
+     * selector finds. Whatever the page shows is in it: src/node/lab-picture.ts covers what was typed.
+     */
+    picture(options?: { element?: string }): Promise<Buffer>;
     /** Closes the page with its cookies and storage. Later calls change nothing. */
     close(): Promise<void>;
     /** Settles when the page is gone, also when its window was closed by hand. */
@@ -81,6 +95,18 @@ const contextOptions = (
     isMobile: true,
     userAgent,
 });
+
+const PICTURE: PlaywrightPictureOptions = {
+    type: 'png',
+    scale: 'css',
+    animations: 'disabled',
+    caret: 'hide',
+    timeout: PICTURE_TIMEOUT_MS,
+};
+
+/** `css=`: without it Playwright takes `text=…` and `//…` as well, which the page itself does not know. */
+const cssLocator = (page: PlaywrightPage, selector: string) =>
+    page.locator(`css=${selector}`).first();
 
 /** Tells when the page itself, not a frame in it, is at another origin than before. */
 const watchOrigin = (
@@ -188,6 +214,7 @@ export const startWebKitLab = async ({
         }) => {
             const scope = lab.child();
             let opened: PlaywrightPage;
+            let status: number | undefined;
 
             try {
                 const context = await browser.newContext({
@@ -206,10 +233,13 @@ export const startWebKitLab = async ({
                 opened = page;
                 page.on('close', () => void scope.close(new Error('its window was closed')));
                 if (onOrigin) watchOrigin(page, new URL(url).origin, onOrigin);
-                await untilAborted(
+
+                const answer = await untilAborted(
                     page.goto(url, { timeout: OPEN_TIMEOUT_MS, waitUntil: 'commit' }),
                     AbortSignal.any([signal, scope.signal]),
                 );
+
+                status = answer?.status();
             } catch (error) {
                 await scope.close();
                 throw new Error(`${url} did not open: ${summaryOf(error)}`, { cause: error });
@@ -218,6 +248,21 @@ export const startWebKitLab = async ({
             return {
                 evaluate: (expression) => opened.evaluate(expression),
                 resize: (size) => opened.setViewportSize(size),
+                status,
+                // Its only other reason to fail is a page that has closed: the next call says so.
+                quiet: (timeoutMs) =>
+                    bestEffort(opened.waitForLoadState('networkidle', { timeout: timeoutMs })),
+                picture: async ({ element } = {}) => {
+                    const from = element === undefined ? opened : cssLocator(opened, element);
+
+                    try {
+                        return await from.screenshot(PICTURE);
+                    } catch (error) {
+                        throw new Error(`No picture of the page: ${summaryOf(error)}`, {
+                            cause: error,
+                        });
+                    }
+                },
                 close: scope.close,
                 closed: scope.closed,
             };

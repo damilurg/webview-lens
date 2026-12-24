@@ -15,6 +15,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
+const zlib = require('node:zlib');
 const { createDom } = require('./small-dom.cjs');
 const { version } = require('./package.json');
 const options = require('./options.json');
@@ -65,6 +66,59 @@ const nativeCookie = (header, url) => {
     };
 };
 
+/** As a browser does, with the filters of PNG in turn, so that a reader needs all of them. */
+const pngOf = (width, height, colorAt) => {
+    const line = (y) => {
+        const bytes = Buffer.alloc(width * 4);
+
+        for (let x = 0; x < width; x += 1) bytes.writeUInt32BE(colorAt(x, y), x * 4);
+
+        return bytes;
+    };
+    const filtered = [];
+    let above = Buffer.alloc(width * 4);
+
+    for (let y = 0; y < height; y += 1) {
+        const row = line(y);
+        const filter = y % 5;
+        const out = Buffer.alloc(row.length + 1);
+
+        out[0] = filter;
+        for (let i = 0; i < row.length; i += 1) {
+            const [a, b, c] = [row[i - 4] ?? 0, above[i], above[i - 4] ?? 0];
+            const p = a + b - c;
+            const [pa, pb, pc] = [Math.abs(p - a), Math.abs(p - b), Math.abs(p - c)];
+            const nearest = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+
+            out[i + 1] = row[i] - [0, a, b, Math.floor((a + b) / 2), nearest][filter];
+        }
+        filtered.push(out);
+        above = row;
+    }
+
+    const chunk = (type, body) => {
+        const named = Buffer.concat([Buffer.from(type), body]);
+        const [length, sum] = [Buffer.alloc(4), Buffer.alloc(4)];
+
+        length.writeUInt32BE(body.length);
+        sum.writeUInt32BE(zlib.crc32(named));
+
+        return Buffer.concat([length, named, sum]);
+    };
+    const header = Buffer.alloc(13);
+
+    header.writeUInt32BE(width, 0);
+    header.writeUInt32BE(height, 4);
+    header.set([8, 6, 0, 0, 0], 8);
+
+    return Buffer.concat([
+        Buffer.from('89504e470d0a1a0a', 'hex'),
+        chunk('IHDR', header),
+        chunk('IDAT', zlib.deflateSync(Buffer.concat(filtered))),
+        chunk('IEND', Buffer.alloc(0)),
+    ]);
+};
+
 class Page extends EventEmitter {
     constructor(context) {
         super();
@@ -83,7 +137,61 @@ class Page extends EventEmitter {
         if (this.closed)
             throw new Error('page.evaluate: Target page, context or browser has been closed');
 
-        return structuredClone(vm.runInContext(expression, this.sandbox));
+        return structuredClone(await vm.runInContext(expression, this.sandbox));
+    }
+
+    async waitForLoadState(state, { timeout }) {
+        record('waitForLoadState', { state, timeout });
+    }
+
+    /** With `scale: 'css'` a pixel for each CSS px. */
+    async screenshot({ scale, ...details }) {
+        record('screenshot', { scale, ...details });
+        if (this.closed)
+            throw new Error('page.screenshot: Target page, context or browser has been closed');
+        if (options.screenshotError) throw new Error('page.screenshot: ' + options.screenshotError);
+        if (scale !== 'css') throw new Error('stand-in: only css');
+
+        return this.draw(0, this.size.height);
+    }
+
+    locator(selector) {
+        const [, css] = /^css=(.*)$/s.exec(selector) ?? [];
+
+        if (css === undefined) throw new Error('stand-in: only css=');
+
+        return {
+            first: () => ({
+                screenshot: async ({ timeout, ...details }) => {
+                    record('locator.screenshot', { selector, timeout, ...details });
+
+                    const el = this.sandbox.document.querySelector(css);
+
+                    el?.scrollIntoView();
+
+                    const { top, height } = el?.getBoundingClientRect() ?? { top: 0, height: 0 };
+
+                    if (height === 0)
+                        throw new Error('locator.screenshot: Timeout ' + timeout + 'ms exceeded.');
+
+                    return this.draw(top, height);
+                },
+            }),
+        };
+    }
+
+    /** The rows from `from` on. */
+    draw(from, height) {
+        const rows = new Array(height).fill(0xffffffff);
+
+        for (const { top, height: high, color } of this.dom.bands()) {
+            const rgba = (Number.parseInt(color.slice(1), 16) * 256 + 255) >>> 0;
+
+            for (let y = Math.max(0, top - from); y < Math.min(height, top + high - from); y += 1)
+                rows[y] = rgba;
+        }
+
+        return pngOf(this.size.width, height, (_, y) => rows[y]);
     }
 
     /** page.js setViewportSize: the screen becomes as large, and wider than high means turned. */
@@ -112,6 +220,10 @@ class Page extends EventEmitter {
         }
         if (options.crashAfterMs !== undefined)
             setTimeout(() => this.context.browser.end(), options.crashAfterMs);
+
+        const { status } = this;
+
+        return { status: () => status };
     }
 
     async reload(details) {
@@ -228,6 +340,7 @@ class Page extends EventEmitter {
         const fragment = url.includes('#') ? url.slice(url.indexOf('#')) : '';
 
         this.href = answer.url + (answer.url.includes('#') ? '' : fragment);
+        this.status = answer.status;
         this.emit('framenavigated', this.frame);
         record('document', { url: this.href, status: answer.status });
         this.run(answer.body);

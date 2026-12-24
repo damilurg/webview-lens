@@ -12,6 +12,7 @@ Usage
   webview-lens keyboard [options]          live keyboard / viewport numbers of the WebView page
   webview-lens emulate ios [url]           the page in WebKit from Playwright (optional): not an iPhone
   webview-lens audit keyboard [url]        what a keyboard would cover on the page, without a phone
+  webview-lens audit screen [url]          whether the page still looks as in a kept picture
   webview-lens cert [options]              serve local Root CA profile (.mobileconfig) for iOS setup
   webview-lens doctor                      what blocks the connection to the phone
   webview-lens mcp [options]               MCP server for coding agents, over stdin and stdout
@@ -25,7 +26,7 @@ Common options
   --app <package>   pin WebView discovery to a specific Android package name
   --match <text>    attach to the page whose URL contains text (default: any https page)
   --logs            stream console logs, uncaught exceptions and 4xx/5xx network errors to terminal
-  --json            doctor, vitals, devices: the result as one JSON document on stdout, progress on stderr
+  --json            doctor, vitals, devices, audit: the result as one JSON document on stdout, progress on stderr
   --verbose         what webview-lens itself does (adb, forwards, sockets, proxy), on stderr (env WEBVIEW_LENS_DEBUG=1)
   --log-file <f>    the same as JSON Lines appended to a file, for bug reports (env WEBVIEW_LENS_LOG_FILE)
   -v, --version     the installed version
@@ -96,6 +97,21 @@ audit keyboard
   Opens a keyboard at each field and checks the field, fixed and sticky bars, the button, the end of
   the page and a turn to landscape. Exits 1 when something stays covered. overlay and resize need
   Playwright, as emulate does, and are no real iOS keyboard: the report says what is simulated.
+
+audit screen
+  url               page to picture; --device, --remote and --cmd as in audit keyboard
+  --element <css>   only this part of the page (default: what is in the window)
+  --baseline <dir>  folder of the kept pictures, for your repository (webview-lens-baseline)
+  --update-baseline  keep the page as it looks now. Look at the picture before you commit it
+  --max-diff <n>    percent of the pixels that may differ (0)
+  Each device, system and version of WebKit has a picture of its own: they draw differently. Exits 1
+  when the page looks different or there is no picture yet. It is not the look on an iPhone.
+
+audit, both, in CI
+  No window is opened. Exits 1 as well when nothing could be checked, 130 when it was stopped
+  --artifacts <dir>  a folder for each audit in it, with report.json, junit.xml and, when a check
+                    failed, pictures. What was typed is shown as dots; all else on the page is seen
+  --name <name>     of the page in the report and of its picture (default: from the path)
 
 mcp
   --allow-js        let the agent run its own JavaScript on the page (tool run_js; off by default).
