@@ -12,5 +12,10 @@
         "sourceMap": true
     },
     "include": ["src"],
-    "exclude": ["src/rum/index.ts", "src/viewport/index.ts"]
+    "exclude": [
+        "src/rum/index.ts",
+        "src/rum/beacon.ts",
+        "src/rum/delivery.ts",
+        "src/viewport/index.ts"
+    ]
 }

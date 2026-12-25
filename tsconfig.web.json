@@ -10,6 +10,9 @@
     },
     "include": [
         "src/rum/index.ts",
+        "src/rum/batch.ts",
+        "src/rum/beacon.ts",
+        "src/rum/delivery.ts",
         "src/rum/context.ts",
         "src/rum/envelope.ts",
         "src/rum/scrub.ts",

@@ -148,6 +148,70 @@ It cannot recognise a person's name or an address in plain words (`Bridge: Anna 
 
 Covered by tests, with bodies recorded from version 0.4.2; not checked on a phone.
 
+## Delivery: a queue, batches and one sampling decision
+
+Without it each event leaves on its own, once: what is reported while the network is gone is lost, and nobody knows how much. `createDelivery` is an optional queue between the reporters and the network. Create it once and give it to all of them:
+
+```js
+import { createDelivery, createErrorReporter, createVitalsReporter } from 'webview-lens/rum';
+
+const { transport } = createDelivery({ sampleRate: 0.1 }); // one page load in ten reports
+
+const report = createVitalsReporter({ transport, envelope });
+const reportError = createErrorReporter({ transport, envelope });
+```
+
+And on the server, **first**, `batch: true` on the handlers:
+
+```ts
+const rum = createRumAggregator();
+const batches = { batch: true, onDropped: (lost) => rum.recordDropped(lost) };
+
+export const vitals = createVitalsHandler({ ...batches, onMetric: (m) => rum.recordVital(m) });
+export const clientLog = createClientLogHandler({ ...batches, onLog: (e) => rum.recordError(e) });
+```
+
+### What it does
+
+- **Sampling:** decided once for a page load and for everything that uses this delivery, errors too, so a page reports all or nothing. Leave the reporters' own `sampleRate` at 1. To get all errors from a sample of metrics, give the error reporter no `transport` or a delivery of its own.
+- **Batches:** an event waits for others for 5 s, then they go in one request for each endpoint, one request at a time.
+- **A server or a network that is down:** the same batch again after 5 s, 10 s, 20 s and so on, up to 5 minutes, half of each pause random. After eight attempts the batch is given up; attempts while the browser says it is offline do not count. `online` starts at once.
+- **A full queue:** the oldest event gives way to the new one.
+- **The page is hidden or closed:** what waits goes to `sendBeacon` at once, and so does what is reported after that (CLS and INP are). Offline it stays in the queue instead, for a page that comes back.
+- **Nothing is stored** in the browser: with the page its queue is gone, and the next page load decides about sampling anew.
+- **The app does not notice:** no error of the queue reaches it.
+
+| Option          | Default | Meaning                                                      |
+| --------------- | ------- | ------------------------------------------------------------ |
+| `sampleRate`    | 1       | Share of page loads that report                              |
+| `maxQueue`      | 100     | Events that may wait for one endpoint                        |
+| `maxBatch`      | 20      | Events in one batch                                          |
+| `maxBatchBytes` | 16 KiB  | Size of one batch, at most 60 KiB; a bigger event is dropped |
+| `flushInterval` | 5000    | How long an event waits for others, ms                       |
+
+`flush()` gives everything to the browser now: call it when a native app is about to close the WebView, which may close it without any event in the page. `stop()` does the same and ends the queue. `isSampled` says whether this page load reports.
+
+### Delivered or not
+
+`stats()` counts events and does not call them delivered when nobody knows:
+
+- `delivered`: the server answered 2xx.
+- `unconfirmed`: given to `sendBeacon`. The browser took them; whether they arrived it never says.
+- `waiting`: in the queue or on the way.
+- `dropped`: `overflow` (the queue was full), `oversize` (bigger than a batch), `refused` (the server said no), `undelivered` (no answer after the last attempt).
+
+What was dropped is told to the server with the next batch: `onDropped` gets the counts, `recordDropped` puts them into `snapshot().dropped` and `webview_lens_events_dropped_total{reason,env,environment}`. Beacons that were lost and pages that never came back are not in it: nobody is left to count them.
+
+### On the server
+
+- `batch: true` takes up to 50 events and 64 KiB in one request; `batch: { maxEvents, maxBytes }` changes that. Each event is checked as a single one, with the same `maxBytes`. A broken one goes to `onReject`, the others are taken, and the answer is `204`.
+- An event that arrives twice, because an answer was lost, runs the callback once. The handler remembers the last 10 000 events in its own memory. With several instances, or serverless, make `eventId` unique in your storage: that needs an [envelope](#envelope-versioned-events-without-personal-data).
+- A callback that throws gives `500`, and the page sends the batch again; events the callback has already taken are not repeated.
+- A server without `batch`, version 0.4.2 too, refuses the first batch with `400` or `413`. The page then sends the events one by one, once each, as without a queue. Until the first answer a closing page sends them one by one as well.
+- On another origin the page can read the answer only with [`allowOrigin`](ssr.md) on the handler. Without it every request looks like a failed one.
+
+About 1.7 KB gzipped, only for a page that uses it. Covered by tests with a stand-in for the page, and by hand with the code of 0.4.2; not checked in a real browser or on a phone.
+
 ## Note on iOS WKWebView Metrics
 
 Safari/WKWebView supports `TTFB`, `FCP`, Navigation/Resource Timing, custom timings (`createTimingReporter`), and global error capture (`captureGlobalErrors`), while `CLS` is never emitted (WebKit has no layout-shift entries) and `LCP` and `INP` need a recent iOS (LCP and Event Timing are exposed on iOS 26.6; older versions report neither). Always segment dashboards by `context.env` (`android-webview` vs `ios-wkwebview`).

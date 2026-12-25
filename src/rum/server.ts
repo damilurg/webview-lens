@@ -23,6 +23,7 @@ import { isRecord } from '../shared/utils.ts';
 export {
     createMetricsHandler,
     createRumAggregator,
+    type DroppedCounter,
     type ErrorCounter,
     escapePromLabel,
     type MetricsHandlerOptions,
@@ -34,6 +35,7 @@ export {
     type UnsupportedCounter,
     type VitalSummary,
 } from './aggregator.ts';
+import { batchOf, type DroppedCounts, type RumBatch } from './batch.ts';
 import { sanitizePath, type TimingPayload, type VitalPayload } from './context.ts';
 import {
     cleanContext,
@@ -45,6 +47,7 @@ import {
 } from './envelope.ts';
 import { scrubText } from './scrub.ts';
 
+export type { DroppedCounts, DropReason } from './batch.ts';
 export { RUM_SCHEMA, type RumEnvelope, type RumEnvironment, type RumFidelity } from './envelope.ts';
 
 /** A vital as the handler hands it to `onMetric`: the shape the browser reporter sends. */
@@ -263,21 +266,131 @@ const withHeaders = (response: Response, headers: Record<string, string>): Respo
     return response;
 };
 
+export interface BatchLimits {
+    /** Default 64 KiB. */
+    maxBytes?: number;
+    /** Default 50. */
+    maxEvents?: number;
+}
+
+/** Events the queue of a page gave up, and where: the numbers of a stand are not those of production. */
+export interface DroppedEvents extends Partial<Pick<RumEnvelope, 'environment' | 'runtime'>> {
+    counts: DroppedCounts;
+}
+
+export interface BatchOptions {
+    /**
+     * Also takes batches of `createDelivery`, up to these limits; each event is checked as a single
+     * one and reaches the callback once, also when the page sends it again. Default false.
+     */
+    batch?: boolean | BatchLimits;
+    /** With `batch`: what a page gave up before this batch. Give it to `recordDropped`. */
+    onDropped?: (dropped: DroppedEvents, request: Request) => void | Promise<void>;
+}
+
+const batchLimitsOf = (batch: boolean | BatchLimits): Required<BatchLimits> | undefined => {
+    if (batch === false) return undefined;
+
+    const { maxBytes = 64 * 1024, maxEvents = 50 } = batch === true ? {} : batch;
+
+    return { maxBytes, maxEvents };
+};
+
+/** Events a handler remembers. One sent again comes within minutes. */
+const MAX_REMEMBERED = 10_000;
+
+/**
+ * Runs the work of a key once. A second call waits for the first and shares its result; work that
+ * failed is forgotten, so it can be done again.
+ */
+const createOnce = (): ((key: string, work: () => void | Promise<void>) => Promise<void>) => {
+    const done = new Map<string, Promise<void>>();
+
+    return (key, work) => {
+        const known = done.get(key);
+
+        if (known) return known;
+
+        const result = (async () => work())();
+
+        done.set(key, result);
+        result.catch(() => done.delete(key));
+        for (const oldest of done.keys()) {
+            if (done.size <= MAX_REMEMBERED) break;
+            done.delete(oldest);
+        }
+
+        return result;
+    };
+};
+
+const envelopeOf = (event: unknown): RumEnvelope | undefined =>
+    isRecord(event) ? (parseEnvelope(event) ?? undefined) : undefined;
+
+const byteLength = (text: string): number => new TextEncoder().encode(text).length;
+
 interface JsonPostHandlerConfig<T> {
     maxBytes: number;
     parse: (body: unknown, request: Request) => T | null;
     onValid: (payload: T, request: Request) => void | Promise<void>;
     onReject?: ((reason: RejectReason, request: Request) => void) | undefined;
     allowOrigin?: AllowOrigin | undefined;
+    batch: boolean | BatchLimits;
+    onDropped?: BatchOptions['onDropped'];
 }
 
 /**
  * Shared Fetch API POST pipeline: CORS preflight for allowed origins, method guard (405+Allow),
  * streaming cap (413), JSON parse & validate (400), callback, 204.
  */
-const createJsonPostHandler =
-    <T>({ maxBytes, parse, onValid, onReject, allowOrigin }: JsonPostHandlerConfig<T>) =>
-    async (request: Request): Promise<Response> => {
+const createJsonPostHandler = <T>({
+    maxBytes,
+    parse,
+    onValid,
+    onReject,
+    allowOrigin,
+    batch,
+    onDropped,
+}: JsonPostHandlerConfig<T>) => {
+    const limits = batchLimitsOf(batch);
+    const once = createOnce();
+
+    /** One after another, so that a callback that fails (500) leaves the rest for the next attempt. */
+    const takeBatch = async (
+        { batchId, dropped, events }: RumBatch,
+        request: Request,
+    ): Promise<void> => {
+        for (const [index, event] of events.entries()) {
+            const isTooLarge = byteLength(JSON.stringify(event)) > maxBytes;
+            const payload = isTooLarge ? null : parse(event, request);
+
+            if (payload === null) {
+                onReject?.(isTooLarge ? 'too-large' : 'invalid', request);
+                continue;
+            }
+            await once(envelopeOf(event)?.eventId ?? `${batchId}:${index}`, () =>
+                onValid(payload, request),
+            );
+        }
+
+        if (!onDropped || Object.keys(dropped).length === 0) return;
+
+        // A page has one environment and one container, so any of its events tells them.
+        const { environment, runtime } = envelopeOf(events[0]) ?? {};
+
+        await once(batchId, () =>
+            onDropped(
+                {
+                    counts: dropped,
+                    ...(environment ? { environment } : {}),
+                    ...(runtime ? { runtime } : {}),
+                },
+                request,
+            ),
+        );
+    };
+
+    return async (request: Request): Promise<Response> => {
         const cors = corsHeaders(allowOrigin, request.headers.get('origin'));
         const reject = (reason: RejectReason) => {
             onReject?.(reason, request);
@@ -295,20 +408,39 @@ const createJsonPostHandler =
         }
         if (request.method !== 'POST') return reject('method');
 
-        const text = await readLimitedText(request, maxBytes).catch(() => null);
+        const text = await readLimitedText(
+            request,
+            Math.max(maxBytes, limits?.maxBytes ?? 0),
+        ).catch(() => null);
 
         if (text === null) return reject('too-large');
 
-        const payload = parse(parseJson(text), request);
+        const body = parseJson(text);
+        const received = limits && batchOf(body);
+
+        if (limits && received) {
+            if (received.events.length > limits.maxEvents) return reject('too-large');
+            await takeBatch(received, request);
+
+            return withHeaders(empty(204), cors);
+        }
+        if (limits && byteLength(text) > maxBytes) return reject('too-large');
+
+        const payload = parse(body, request);
 
         if (payload === null) return reject('invalid');
 
-        await onValid(payload, request);
+        const eventId = limits && envelopeOf(body)?.eventId;
+
+        await (eventId
+            ? once(eventId, () => onValid(payload, request))
+            : onValid(payload, request));
 
         return withHeaders(empty(204), cors);
     };
+};
 
-export interface VitalsHandlerOptions extends ParseOptions {
+export interface VitalsHandlerOptions extends ParseOptions, BatchOptions {
     /** Cross-origin pages allowed to post here (SSG on another host). Default: same-origin only. */
     allowOrigin?: AllowOrigin;
     onMetric: (metric: VitalMetric, request: Request) => void | Promise<void>;
@@ -327,6 +459,8 @@ export const createVitalsHandler = ({
     onReject,
     allowOrigin,
     scrubLegacy = false,
+    batch = false,
+    onDropped,
     maxBytes = 2 * 1024,
 }: VitalsHandlerOptions) =>
     createJsonPostHandler({
@@ -335,9 +469,11 @@ export const createVitalsHandler = ({
         onValid: onMetric,
         onReject,
         allowOrigin,
+        batch,
+        onDropped,
     });
 
-export interface TimingsHandlerOptions extends ParseOptions {
+export interface TimingsHandlerOptions extends ParseOptions, BatchOptions {
     /** Cross-origin pages allowed to post here (SSG on another host). Default: same-origin only. */
     allowOrigin?: AllowOrigin;
     onTiming: (timing: TimingMetric, request: Request) => void | Promise<void>;
@@ -352,6 +488,8 @@ export const createTimingsHandler = ({
     onReject,
     allowOrigin,
     scrubLegacy = false,
+    batch = false,
+    onDropped,
     maxBytes = 2 * 1024,
 }: TimingsHandlerOptions) =>
     createJsonPostHandler({
@@ -360,6 +498,8 @@ export const createTimingsHandler = ({
         onValid: onTiming,
         onReject,
         allowOrigin,
+        batch,
+        onDropped,
     });
 
 /** The address of a page as it may be stored: no query, fragment or credentials, a template of the path. */
@@ -397,7 +537,7 @@ export interface ClientLogEntry {
     referer: string | null;
 }
 
-export interface ClientLogHandlerOptions extends ParseOptions {
+export interface ClientLogHandlerOptions extends ParseOptions, BatchOptions {
     /** Cross-origin pages allowed to post here (SSG on another host). Default: same-origin only. */
     allowOrigin?: AllowOrigin;
     onLog: (entry: ClientLogEntry, request: Request) => void | Promise<void>;
@@ -416,6 +556,8 @@ export const createClientLogHandler = ({
     onReject,
     allowOrigin,
     scrubLegacy = false,
+    batch = false,
+    onDropped,
     maxBytes = 16 * 1024,
     maxFields = 20,
     maxValueLength = 1000,
@@ -429,6 +571,8 @@ export const createClientLogHandler = ({
         maxBytes,
         onReject,
         allowOrigin,
+        batch,
+        onDropped,
         onValid: onLog,
         parse: (body, request) => {
             if (!isRecord(body) || Object.keys(body).length > maxFields) return null;

@@ -71,7 +71,7 @@ export const COLLECTED: readonly RumEnvironment[] = ['production', 'lab', 'synth
 
 const RELEASE_PATTERN = /^[\w.+-]{1,64}$/;
 
-const EVENT_ID_PATTERN = /^[0-9a-f]{32}$/;
+const RANDOM_ID_PATTERN = /^[0-9a-f]{32}$/;
 
 const MAX_RELEASE_LENGTH = 64;
 
@@ -79,8 +79,8 @@ const environmentOf = oneOf(ENVIRONMENTS);
 const runtimeOf = oneOf(RUNTIMES);
 const fidelityOf = oneOf(FIDELITIES);
 
-/** `crypto.randomUUID` needs iOS 15.4 and HTTPS; random bytes are everywhere. */
-const createEventId = (): string => {
+/** 32 random hex digits. `crypto.randomUUID` needs iOS 15.4 and HTTPS; random bytes are everywhere. */
+export const createRandomId = (): string => {
     const bytes = new Uint8Array(16);
 
     // Node 18 has no global `crypto`; there the page is only rendered and nothing is sent.
@@ -88,6 +88,10 @@ const createEventId = (): string => {
 
     return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 };
+
+/** Whether it looks like an id of `createRandomId`. */
+export const isRandomId = (value: unknown): value is string =>
+    typeof value === 'string' && RANDOM_ID_PATTERN.test(value);
 
 /** The envelope of a new event. */
 export const createEnvelope = (
@@ -100,7 +104,7 @@ export const createEnvelope = (
 
     return {
         schema: RUM_SCHEMA,
-        eventId: createEventId(),
+        eventId: createRandomId(),
         environment,
         runtime,
         ...(version ? { release: version } : {}),
@@ -119,7 +123,7 @@ export const parseEnvelope = (input: Record<string, unknown>): RumEnvelope | und
     const container = runtimeOf(runtime);
     const kind = fidelityOf(fidelity);
 
-    if (typeof eventId !== 'string' || !EVENT_ID_PATTERN.test(eventId)) return null;
+    if (!isRandomId(eventId)) return null;
     if (place === undefined || container === undefined) return null;
     if (fidelity !== undefined && kind === undefined) return null;
     if (release !== undefined && (typeof release !== 'string' || !RELEASE_PATTERN.test(release))) {

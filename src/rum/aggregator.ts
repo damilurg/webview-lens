@@ -2,8 +2,9 @@
 
 import type { MetricName } from '../shared/thresholds.ts';
 import { isRecord } from '../shared/utils.ts';
+import { DROP_REASONS, type DropReason } from './batch.ts';
 import { parseEnvelope, type RumEnvironment } from './envelope.ts';
-import type { ClientLogEntry, TimingMetric, VitalMetric } from './server.ts';
+import type { ClientLogEntry, DroppedEvents, TimingMetric, VitalMetric } from './server.ts';
 
 export interface RumAggregatorOptions {
     /** Maximum samples retained per (name, path, env, environment) series for quantile estimation. Default: 1000. */
@@ -47,18 +48,28 @@ export interface UnsupportedCounter extends Omit<SeriesPlace, 'path'> {
     count: number;
 }
 
+/** Events that pages gave up before the server got them: what is missing from the other numbers. */
+export interface DroppedCounter extends Omit<SeriesPlace, 'path'> {
+    reason: DropReason;
+    count: number;
+}
+
 export interface RumSnapshot {
     vitals: VitalSummary[];
     timings: TimingSummary[];
     errors: ErrorCounter[];
     /** Only when an event with an envelope named one. */
     unsupported?: UnsupportedCounter[];
+    /** Only when a queue of a page (`createDelivery`) told that it gave up events. */
+    dropped?: DroppedCounter[];
 }
 
 export interface RumAggregator {
     recordVital(metric: VitalMetric): void;
     recordTiming(timing: TimingMetric): void;
     recordError(entry: Pick<ClientLogEntry, 'fields'>): void;
+    /** For `onDropped` of the handlers. */
+    recordDropped(dropped: DroppedEvents): void;
     snapshot(): RumSnapshot;
     reset(): void;
 }
@@ -161,8 +172,10 @@ export const createRumAggregator = ({
     const timings = new Map<string, SeriesBuffer<SeriesPlace & { name: string }>>();
     const errors = new Map<string, ErrorCounter>();
     const unsupported = new Map<string, UnsupportedCounter>();
+    const dropped = new Map<string, DroppedCounter>();
 
-    const countOne = <C extends { count: number }>(
+    /** Adds the count of a new counter to the one with the same key. */
+    const addCount = <C extends { count: number }>(
         counters: Map<string, C>,
         key: string,
         create: () => C,
@@ -170,7 +183,7 @@ export const createRumAggregator = ({
         const existing = counters.get(key);
 
         if (existing) {
-            existing.count += 1;
+            existing.count += create().count;
 
             return;
         }
@@ -182,7 +195,7 @@ export const createRumAggregator = ({
         const { path: _path, ...browser } = place;
 
         for (const name of metric.unsupported ?? []) {
-            countOne(unsupported, seriesKeyOf(browser, name), () => ({
+            addCount(unsupported, seriesKeyOf(browser, name), () => ({
                 name,
                 ...browser,
                 count: 1,
@@ -217,7 +230,18 @@ export const createRumAggregator = ({
     const recordError = (entry: Pick<ClientLogEntry, 'fields'>): void => {
         const place = extractErrorPlace(entry.fields);
 
-        countOne(errors, seriesKeyOf(place), () => ({ ...place, count: 1 }));
+        addCount(errors, seriesKeyOf(place), () => ({ ...place, count: 1 }));
+    };
+
+    const recordDropped = ({ counts, runtime, environment }: DroppedEvents): void => {
+        const place = { env: runtime ?? 'unknown', ...(environment ? { environment } : {}) };
+
+        for (const reason of DROP_REASONS) {
+            const count = counts[reason] ?? 0;
+
+            if (count === 0) continue;
+            addCount(dropped, seriesKeyOf(place, reason), () => ({ reason, ...place, count }));
+        }
     };
 
     const snapshot = (): RumSnapshot => ({
@@ -236,6 +260,7 @@ export const createRumAggregator = ({
         ...(unsupported.size > 0
             ? { unsupported: [...unsupported.values()].map((u) => ({ ...u })) }
             : {}),
+        ...(dropped.size > 0 ? { dropped: [...dropped.values()].map((d) => ({ ...d })) } : {}),
     });
 
     const reset = (): void => {
@@ -243,9 +268,10 @@ export const createRumAggregator = ({
         timings.clear();
         errors.clear();
         unsupported.clear();
+        dropped.clear();
     };
 
-    return { recordVital, recordTiming, recordError, snapshot, reset };
+    return { recordVital, recordTiming, recordError, recordDropped, snapshot, reset };
 };
 
 /** Escapes a Prometheus label value per the exposition text format spec. */
@@ -349,6 +375,18 @@ export const toPrometheusText = (snapshot: RumSnapshot, prefix = 'webview_lens')
         }
     }
 
+    if (snapshot.dropped && snapshot.dropped.length > 0) {
+        lines.push(
+            `# HELP ${prefix}_events_dropped_total Events that pages gave up before they were received`,
+        );
+        lines.push(`# TYPE ${prefix}_events_dropped_total counter`);
+        for (const d of snapshot.dropped) {
+            lines.push(
+                `${prefix}_events_dropped_total${formatLabels({ reason: d.reason, env: d.env, ...environmentLabel(d) })} ${d.count}`,
+            );
+        }
+    }
+
     if (lines.length === 0) return '';
 
     return `${lines.join('\n')}\n`;
@@ -360,7 +398,10 @@ export interface MetricsHandlerOptions {
 
 /** Fetch API handler for `GET /metrics` exposing aggregated RUM stats to Prometheus. */
 export const createMetricsHandler =
-    (aggregator: RumAggregator, { prefix = 'webview_lens' }: MetricsHandlerOptions = {}) =>
+    (
+        aggregator: Pick<RumAggregator, 'snapshot'>,
+        { prefix = 'webview_lens' }: MetricsHandlerOptions = {},
+    ) =>
     async (request: Request): Promise<Response> => {
         if (request.method !== 'GET') {
             return new Response(null, { status: 405, headers: { allow: 'GET' } });

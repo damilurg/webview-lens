@@ -5,6 +5,7 @@
 // Delivery uses sendBeacon, which survives the WebView being closed: CLS and INP are final only then.
 
 import { isMetricName, isRating, rate, TIMING_NAME_PATTERN } from '../shared/thresholds.ts';
+import { beaconTransport, type Transport } from './beacon.ts';
 import {
     type ContextInput,
     detectWebViewEnv,
@@ -51,56 +52,20 @@ export {
     type RumEnvironment,
     type RumFidelity,
 } from './envelope.ts';
-
-/** Sends a JSON body to an endpoint without waiting for the answer. */
-export type Transport = (endpoint: string, body: string) => void;
-
-/** True during SSR / SSG prerender (Node, Deno, Bun, Edge workers): no document to report from. */
-export const isServerRuntime = (): boolean =>
-    typeof window === 'undefined' || typeof document === 'undefined';
-
-/**
- * Whether `endpoint` is on another origin than the page (an SSG site on a CDN posting to an API
- * host). Relative endpoints are same-origin.
- */
-export const isCrossOriginEndpoint = (
-    endpoint: string,
-    pageHref: string = typeof location === 'undefined' ? '' : location.href,
-): boolean => {
-    if (!pageHref) return false;
-    try {
-        return new URL(endpoint, pageHref).origin !== new URL(pageHref).origin;
-    } catch {
-        return false;
-    }
-};
-
-/**
- * sendBeacon, or `fetch` with keepalive where the beacon is unavailable or refused. A no-op on the
- * server, so reporters can be created in code shared by SSR and the browser.
- *
- * Same-origin bodies go as `application/json`. Cross-origin ones go as `text/plain`, a CORS-safelisted
- * type that needs no preflight; the handlers parse the body whatever its Content-Type.
- */
-export const beaconTransport: Transport = (endpoint, body) => {
-    if (isServerRuntime()) return;
-
-    const type = isCrossOriginEndpoint(endpoint) ? 'text/plain;charset=UTF-8' : 'application/json';
-    const isQueued =
-        typeof navigator !== 'undefined' &&
-        typeof navigator.sendBeacon === 'function' &&
-        navigator.sendBeacon(endpoint, new Blob([body], { type }));
-
-    if (isQueued) return;
-
-    fetch(endpoint, {
-        method: 'POST',
-        body,
-        keepalive: true,
-        headers: { 'content-type': type },
-        // Fire-and-forget telemetry: a lost beacon must never surface as an app error.
-    }).catch(() => undefined);
-};
+export {
+    beaconTransport,
+    isCrossOriginEndpoint,
+    isServerRuntime,
+    type Transport,
+} from './beacon.ts';
+// Re-exported and not used here, so that a bundler leaves it out of a page without a queue.
+export {
+    createDelivery,
+    type Delivery,
+    type DeliveryOptions,
+    type DeliveryStats,
+} from './delivery.ts';
+export type { DroppedCounts, DropReason } from './batch.ts';
 
 const currentPath = (): string => (typeof location === 'undefined' ? '/' : location.pathname);
 

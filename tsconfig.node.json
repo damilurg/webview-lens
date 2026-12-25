@@ -12,6 +12,8 @@
     "include": ["src", "test", "examples", "scripts"],
     "exclude": [
         "src/rum/index.ts",
+        "src/rum/beacon.ts",
+        "src/rum/delivery.ts",
         "src/viewport/index.ts",
         "test/web",
         "examples/recipes/keyboard.ts",
