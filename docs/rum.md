@@ -175,7 +175,7 @@ export const clientLog = createClientLogHandler({ ...batches, onLog: (e) => rum.
 
 - **Sampling:** decided once for a page load and for everything that uses this delivery, errors too, so a page reports all or nothing. Leave the reporters' own `sampleRate` at 1. To get all errors from a sample of metrics, give the error reporter no `transport` or a delivery of its own.
 - **Batches:** an event waits for others for 5 s, then they go in one request for each endpoint, one request at a time.
-- **A server or a network that is down:** the same batch again after 5 s, 10 s, 20 s and so on, up to 5 minutes, half of each pause random. After eight attempts the batch is given up; attempts while the browser says it is offline do not count. `online` starts at once.
+- **A server or a network that is down:** the same batch again after 5 s, 10 s, 20 s and so on, up to 5 minutes, half of each pause random. After eight attempts the batch is given up; attempts while the browser says it is offline do not count. `online` starts at once. When the server asks for a time (`Retry-After` in seconds, an hour at most), the pause comes on top of it, and `online` does not cut it short.
 - **A full queue:** the oldest event gives way to the new one.
 - **The page is hidden or closed:** what waits goes to `sendBeacon` at once, and so does what is reported after that (CLS and INP are). Offline it stays in the queue instead, for a page that comes back.
 - **Nothing is stored** in the browser: with the page its queue is gone, and the next page load decides about sampling anew.
@@ -209,8 +209,76 @@ What was dropped is told to the server with the next batch: `onDropped` gets the
 - A callback that throws gives `500`, and the page sends the batch again; events the callback has already taken are not repeated.
 - A server without `batch`, version 0.4.2 too, refuses the first batch with `400` or `413`. The page then sends the events one by one, once each, as without a queue. Until the first answer a closing page sends them one by one as well.
 - On another origin the page can read the answer only with [`allowOrigin`](ssr.md) on the handler. Without it every request looks like a failed one.
+- Limits on who may post and how often: [Ingestion](#ingestion-what-the-server-turns-away).
 
-About 1.7 KB gzipped, only for a page that uses it. Covered by tests with a stand-in for the page, and by hand with the code of 0.4.2; not checked in a real browser or on a phone.
+About 1.8 KB gzipped, only for a page that uses it. Covered by tests with a stand-in for the page, and by hand with the code of 0.4.2; not checked in a real browser or on a phone.
+
+## Ingestion: what the server turns away
+
+The endpoints are public: anyone can post to them. The handlers always check the method (`405`), the size (`413`) and every field (`400`). The options below are for the rest. Each is off by default and works on its own, on `createVitalsHandler`, `createTimingsHandler` and `createClientLogHandler`:
+
+```ts
+import { createRateLimiter, createVitalsHandler } from 'webview-lens/rum/server';
+
+const guard = {
+    onlyFrom: ['https://shop.example.com'],
+    // The header your proxy sets. One limiter for all handlers is one limit.
+    rateLimit: createRateLimiter({ max: 600, key: (request) => request.headers.get('x-real-ip') }),
+    timeout: 5000,
+    onRefused: (reason) => refusals.inc({ reason }),
+};
+
+export const POST = createVitalsHandler({
+    ...guard,
+    recalculateRating: true,
+    onMetric: (metric) => store(metric, { signal: AbortSignal.timeout(4000) }),
+});
+```
+
+| Option              | Answer                   | `onRefused`    | What it does                                                                                                     |
+| ------------------- | ------------------------ | -------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `onlyFrom`          | `403`                    | `origin`       | Takes events only from pages of these origins: one, a list, a predicate, or `*` for any that names itself        |
+| `rateLimit`         | `429` with `Retry-After` | `rate-limit`   | Limits requests of one sender                                                                                    |
+| `authorize`         | `403`                    | `unauthorized` | Your own check of the request: anything but `true` is a no                                                       |
+| `timeout`           | `503`                    | `timeout`      | Milliseconds one request may wait for your callbacks in all, a whole batch, `authorize` and `rateLimit` included |
+| `recalculateRating` |                          |                | Vitals only: the rating comes from the value and the web.dev thresholds, not from the body                       |
+
+The first three are asked in this order, before the body is read. A request that is turned away reaches no `onMetric`, `onTiming`, `onLog` or `onDropped`, and its events are not remembered as received. After a `503` the callback may already be at work; [see below](#a-slow-storage). `onReject` still gets the broken bodies.
+
+### Whose pages
+
+`onlyFrom` is not CORS. [`allowOrigin`](ssr.md#ssg-rum-without-your-own-server) says which other site may **read the answer**; a browser sends a beacon without asking, so it keeps nobody from posting. `onlyFrom` says whose events are **stored**. List your own origin too: the handler does not know it behind a proxy. A page on another origin needs both.
+
+A request without `Origin` is refused. Pages opened from `file://` send the word `null`: add `'null'` to the list if your app has such pages, and know that a sandboxed frame on any site sends it too.
+
+It stops other sites, not scripts: `curl` writes any `Origin` it likes.
+
+### How often
+
+`createRateLimiter({ max, windowMs, key, maxKeys })`: a sender may make `max` requests at once, and what was used comes back evenly over `windowMs` (a minute by default). Broken bodies count, a batch counts as one request.
+
+- **Who is a sender** is up to `key`. Without it everyone shares one limit. Behind a proxy take the header that the proxy itself sets; a client can write `X-Forwarded-For` as it likes. Without a proxy, `toNodeHandler(handler, { addressHeader: 'x-client-address' })` puts the address of the connection under that name and replaces what the client sent.
+- **Start high.** Phones of one mobile operator often share an address. Look at `onRefused` before you lower the number.
+- **It lives in the memory of one process** and remembers 10 000 senders. With several instances, or serverless, give your own function over a shared storage: `rateLimit: async (request) => secondsToWait`, 0 lets the request through.
+
+`createDelivery` waits as long as `Retry-After` asks (an hour at most) and then a pause of its own, and sends the same batch again. Reporters without the queue send an event once, so with `429` it is lost.
+
+### Whether to let in
+
+`authorize: (request) => boolean | Promise<boolean>` looks at a session cookie or anything else in the request, but must not read the body. `sendBeacon` cannot set headers, so a token in `Authorization` never comes with it; cookies of the same origin do. An error in it is an error of the handler, `500` from `toNodeHandler`, and nothing is stored.
+
+### A slow storage
+
+Without `timeout` a request waits as long as the callback does. With it the page gets `503`, but the callback **is not stopped**: JavaScript cannot do that. Give the storage a shorter limit of its own, as in the example.
+
+- With `batch: true` a page with a queue sends the batch again. Events already stored are not repeated, and one still on its way is waited for, not started a second time.
+- The queue of the page waits 15 s for an answer, so keep `timeout` below that.
+
+### Not covered
+
+These options do not make numbers true: whoever may post can post plausible values. Nothing here limits how many different paths a stranger can send; the aggregator keeps to `maxSeries`. For real floods use the limits of your proxy or CDN: they answer before Node.js does.
+
+Covered by tests: 8000 random and broken bodies, and 3000 requests over 50 connections to a local HTTP server. Not checked under production load, in a real browser or on a phone.
 
 ## Note on iOS WKWebView Metrics
 

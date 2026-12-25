@@ -321,7 +321,8 @@ describe('startWebKitLab: what stops it', () => {
         }));
 
     it('the window closed by hand ends the page, not the browser', () =>
-        withFake({ closeWindowAfterMs: 10 }, async (fake, load) => {
+        // Long enough for the page to open first, on a busy computer too.
+        withFake({ closeWindowAfterMs: 500 }, async (fake, load) => {
             const stand = await startStand();
             const lab = await startWebKitLab({ playwright: load() });
 

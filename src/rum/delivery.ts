@@ -50,14 +50,21 @@ export interface Delivery {
     stop: () => void;
 }
 
+/** What the queue reads of an answer. */
+export interface Answer {
+    status: number;
+    /** From `Retry-After`, when the server gave a number. */
+    retryAfterMs?: number;
+}
+
 /** What the queue needs of a page; tests put their own in its place. */
 export interface DeliveryPage {
     isHidden: () => boolean;
     isOffline: () => boolean;
     /** Whether the browser took the body. */
     beacon: (endpoint: string, body: string) => boolean;
-    /** The status of the answer; rejects when there is none. */
-    post: (endpoint: string, body: string) => Promise<number>;
+    /** Rejects when there is no answer. */
+    post: (endpoint: string, body: string) => Promise<Answer>;
     /** Returns a function that stops it. */
     listen: (handlers: { onLeave: () => void; onOnline: () => void }) => () => void;
 }
@@ -82,6 +89,16 @@ const MAX_ATTEMPTS = 8;
 
 /** In place of a status when there was no answer. */
 const NO_ANSWER = 0;
+
+/** A page does not wait longer than that for a server that asks for more. */
+const LONGEST_HOLD_MS = 60 * 60_000;
+
+/** `Retry-After: 30`. A date is left out: the clock of a phone may be wrong. */
+const holdOf = ({ headers }: Response): Pick<Answer, 'retryAfterMs'> => {
+    const seconds = headers.get('retry-after') ?? '';
+
+    return /^\d+$/.test(seconds) ? { retryAfterMs: Number(seconds) * 1000 } : {};
+};
 
 /** Half of the pause is random, so that pages do not come back all at once to a server that was down. */
 const pauseAfter = (failures: number): number =>
@@ -124,6 +141,8 @@ interface Lane {
     isSending: boolean;
     /** In a row. While there are any, nothing goes before the pause is over. */
     failures: number;
+    /** The server asked not to come before (`Retry-After`). */
+    heldUntil: number;
     /** Not told to the server yet. */
     dropped: DroppedCounts;
     timer: ReturnType<typeof setTimeout> | undefined;
@@ -136,9 +155,13 @@ const createLane = (endpoint: string): Lane => ({
     pending: undefined,
     isSending: false,
     failures: 0,
+    heldUntil: 0,
     dropped: {},
     timer: undefined,
 });
+
+const holdLeft = ({ heldUntil }: Lane): number =>
+    Math.min(LONGEST_HOLD_MS, Math.max(0, heldUntil - Date.now()));
 
 const clearTimer = (lane: Lane): void => {
     clearTimeout(lane.timer);
@@ -170,9 +193,9 @@ const createBrowserPage = (): DeliveryPage => {
             const timer = setTimeout(() => abort.abort(), ANSWER_TIMEOUT_MS);
 
             try {
-                const { status } = await postKeepalive(endpoint, body, { signal: abort.signal });
+                const answer = await postKeepalive(endpoint, body, { signal: abort.signal });
 
-                return status;
+                return { status: answer.status, ...holdOf(answer) };
             } finally {
                 clearTimeout(timer);
             }
@@ -266,7 +289,7 @@ export const createDeliveryIn = (
         };
     };
 
-    const settle = (lane: Lane, batch: Batch, status: number): void => {
+    const settle = (lane: Lane, batch: Batch, { status, retryAfterMs = 0 }: Answer): void => {
         const { events, dropped, isSingle } = batch;
 
         if (status >= 200 && status < 300) {
@@ -293,6 +316,7 @@ export const createDeliveryIn = (
         }
 
         lane.failures += 1;
+        lane.heldUntil = Date.now() + retryAfterMs;
         if (!page.isOffline()) batch.attempts += 1;
         // A server without batches does not notice that it gets an event for the second time.
         if (!isSingle && batch.attempts < MAX_ATTEMPTS) {
@@ -314,11 +338,13 @@ export const createDeliveryIn = (
         lane.pending = batch;
         lane.isSending = true;
 
-        const status = await page.post(lane.endpoint, batch.body).catch(() => NO_ANSWER);
+        const answer = await page
+            .post(lane.endpoint, batch.body)
+            .catch((): Answer => ({ status: NO_ANSWER }));
 
         lane.isSending = false;
         lane.pending = undefined;
-        settle(lane, batch, status);
+        settle(lane, batch, answer);
         proceed(lane);
     };
 
@@ -334,7 +360,8 @@ export const createDeliveryIn = (
         if (lane.timer !== undefined) return;
         lane.timer = setTimeout(
             () => void sendNext(lane),
-            lane.failures > 0 ? pauseAfter(lane.failures) : flushInterval,
+            // The pause comes on top of what the server asked for: it told all pages the same.
+            lane.failures > 0 ? pauseAfter(lane.failures) + holdLeft(lane) : flushInterval,
         );
     };
 
@@ -395,7 +422,10 @@ export const createDeliveryIn = (
 
     const stopListening = page.listen({
         onLeave: flush,
-        onOnline: () => lanes.forEach((lane) => void sendNext(lane)),
+        onOnline: () =>
+            lanes.forEach((lane) => {
+                if (holdLeft(lane) === 0) void sendNext(lane);
+            }),
     });
 
     return {

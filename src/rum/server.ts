@@ -14,6 +14,7 @@ import {
     METRIC_NAMES,
     type MetricName,
     PATH_PATTERN,
+    rate,
     TIMING_NAME_PATTERN,
 } from '../shared/thresholds.ts';
 import { redactSecrets } from '../node/redact.ts';
@@ -45,10 +46,28 @@ import {
     type RumEnvelope,
     toRouteTemplate,
 } from './envelope.ts';
+import {
+    type AllowOrigin,
+    createBudget,
+    findRefusal,
+    type GuardOptions,
+    isOriginAllowed,
+    type Refusal,
+    type RefusedReason,
+    type WithinBudget,
+} from './guard.ts';
 import { scrubText } from './scrub.ts';
 
 export type { DroppedCounts, DropReason } from './batch.ts';
 export { RUM_SCHEMA, type RumEnvelope, type RumEnvironment, type RumFidelity } from './envelope.ts';
+export {
+    type AllowOrigin,
+    createRateLimiter,
+    type GuardOptions,
+    type RateLimiter,
+    type RateLimiterOptions,
+    type RefusedReason,
+} from './guard.ts';
 
 /** A vital as the handler hands it to `onMetric`: the shape the browser reporter sends. */
 export type VitalMetric = VitalPayload;
@@ -130,6 +149,14 @@ export interface ParseOptions {
     scrubLegacy?: boolean;
 }
 
+export interface VitalParseOptions extends ParseOptions {
+    /**
+     * Rates the value here, by the thresholds of web.dev, and does not trust the rating in the body.
+     * Default false: the rating of the page is kept.
+     */
+    recalculateRating?: boolean;
+}
+
 /** The rules of the page once more, and those that need a newer engine: anyone can post here. */
 const scrubOnServer = (text: string): string => redactSecrets(scrubText(text));
 
@@ -179,7 +206,10 @@ const parseUnsupported = (
 };
 
 /** A metric from `createVitalsReporter`, or null for anything else. */
-export const parseVital = (input: unknown, options: ParseOptions = {}): VitalMetric | null => {
+export const parseVital = (
+    input: unknown,
+    { recalculateRating = false, ...options }: VitalParseOptions = {},
+): VitalMetric | null => {
     if (!isRecord(input)) return null;
 
     const { name, value, rating, navigationType } = input;
@@ -206,7 +236,7 @@ export const parseVital = (input: unknown, options: ParseOptions = {}): VitalMet
     return {
         name,
         value,
-        rating,
+        rating: recalculateRating ? rate(name, value) : rating,
         ...page,
         ...(navigation !== undefined ? { navigationType: navigation } : {}),
         ...(unsupported ? { unsupported } : {}),
@@ -235,21 +265,27 @@ const empty = (status: number, headers?: Record<string, string>) =>
 const rejectResponse = (reason: RejectReason, allow = 'POST') =>
     reason === 'method' ? empty(STATUS[reason], { allow }) : empty(STATUS[reason]);
 
-const STATUS: Record<RejectReason, number> = { method: 405, 'too-large': 413, invalid: 400 };
-
-/**
- * Origins allowed to post from another site (an SSG page on a CDN reporting to an API host):
- * an exact origin, a list, or a predicate. Default: none, same-origin only.
- */
-export type AllowOrigin = string | readonly string[] | ((origin: string) => boolean);
-
-const isOriginAllowed = (allowOrigin: AllowOrigin | undefined, origin: string | null): boolean => {
-    if (!allowOrigin || !origin) return false;
-    if (typeof allowOrigin === 'function') return allowOrigin(origin);
-    if (typeof allowOrigin === 'string') return allowOrigin === '*' || allowOrigin === origin;
-
-    return allowOrigin.includes(origin);
+const STATUS: Record<RejectReason | RefusedReason, number> = {
+    method: 405,
+    'too-large': 413,
+    invalid: 400,
+    origin: 403,
+    'rate-limit': 429,
+    unauthorized: 403,
+    timeout: 503,
 };
+
+/** A page of another origin sees `Retry-After` only when it is exposed. */
+const refuseResponse = ({ reason, retryAfter }: Refusal): Response =>
+    empty(
+        STATUS[reason],
+        retryAfter !== undefined && Number.isFinite(retryAfter)
+            ? {
+                  'retry-after': String(retryAfter),
+                  'access-control-expose-headers': 'retry-after',
+              }
+            : undefined,
+    );
 
 /** CORS response headers for an allowed cross-origin request; empty for anything else. */
 export const corsHeaders = (
@@ -329,6 +365,15 @@ const envelopeOf = (event: unknown): RumEnvelope | undefined =>
 
 const byteLength = (text: string): number => new TextEncoder().encode(text).length;
 
+/** The size of an event of a batch. Lists in lists by the thousand can be read but not written again. */
+const eventSize = (event: unknown): number => {
+    try {
+        return byteLength(JSON.stringify(event));
+    } catch {
+        return Infinity;
+    }
+};
+
 interface JsonPostHandlerConfig<T> {
     maxBytes: number;
     parse: (body: unknown, request: Request) => T | null;
@@ -337,11 +382,13 @@ interface JsonPostHandlerConfig<T> {
     allowOrigin?: AllowOrigin | undefined;
     batch: boolean | BatchLimits;
     onDropped?: BatchOptions['onDropped'];
+    guard: GuardOptions;
 }
 
 /**
- * Shared Fetch API POST pipeline: CORS preflight for allowed origins, method guard (405+Allow),
- * streaming cap (413), JSON parse & validate (400), callback, 204.
+ * Shared Fetch API POST pipeline: CORS preflight for allowed origins, method guard (405+Allow), the
+ * guard of the owner (403, 429), streaming cap (413), JSON parse & validate (400), callback (503 when it
+ * is late), 204. Whatever is turned away has reached no callback and is not remembered.
  */
 const createJsonPostHandler = <T>({
     maxBytes,
@@ -351,43 +398,57 @@ const createJsonPostHandler = <T>({
     allowOrigin,
     batch,
     onDropped,
+    guard,
 }: JsonPostHandlerConfig<T>) => {
     const limits = batchLimitsOf(batch);
     const once = createOnce();
 
-    /** One after another, so that a callback that fails (500) leaves the rest for the next attempt. */
+    /**
+     * One after another, so that a callback that fails (500) or is late (503) leaves the rest for the
+     * next attempt. False: the time was over first.
+     */
     const takeBatch = async (
         { batchId, dropped, events }: RumBatch,
         request: Request,
-    ): Promise<void> => {
+        within: WithinBudget,
+    ): Promise<boolean> => {
         for (const [index, event] of events.entries()) {
-            const isTooLarge = byteLength(JSON.stringify(event)) > maxBytes;
+            const isTooLarge = eventSize(event) > maxBytes;
             const payload = isTooLarge ? null : parse(event, request);
 
             if (payload === null) {
                 onReject?.(isTooLarge ? 'too-large' : 'invalid', request);
                 continue;
             }
-            await once(envelopeOf(event)?.eventId ?? `${batchId}:${index}`, () =>
-                onValid(payload, request),
+
+            const taken = await within(
+                once(envelopeOf(event)?.eventId ?? `${batchId}:${index}`, () =>
+                    onValid(payload, request),
+                ),
             );
+
+            if (taken.timedOut) return false;
         }
 
-        if (!onDropped || Object.keys(dropped).length === 0) return;
+        if (!onDropped || Object.keys(dropped).length === 0) return true;
 
         // A page has one environment and one container, so any of its events tells them.
         const { environment, runtime } = envelopeOf(events[0]) ?? {};
 
-        await once(batchId, () =>
-            onDropped(
-                {
-                    counts: dropped,
-                    ...(environment ? { environment } : {}),
-                    ...(runtime ? { runtime } : {}),
-                },
-                request,
+        const told = await within(
+            once(batchId, () =>
+                onDropped(
+                    {
+                        counts: dropped,
+                        ...(environment ? { environment } : {}),
+                        ...(runtime ? { runtime } : {}),
+                    },
+                    request,
+                ),
             ),
         );
+
+        return !told.timedOut;
     };
 
     return async (request: Request): Promise<Response> => {
@@ -396,6 +457,11 @@ const createJsonPostHandler = <T>({
             onReject?.(reason, request);
 
             return withHeaders(rejectResponse(reason, 'POST'), cors);
+        };
+        const refuse = (refusal: Refusal) => {
+            guard.onRefused?.(refusal.reason, request);
+
+            return withHeaders(refuseResponse(refusal), cors);
         };
 
         if (request.method === 'OPTIONS' && Object.keys(cors).length > 0) {
@@ -407,6 +473,11 @@ const createJsonPostHandler = <T>({
             });
         }
         if (request.method !== 'POST') return reject('method');
+
+        const within = createBudget(guard.timeout);
+        const refusal = await findRefusal(request, guard, within);
+
+        if (refusal) return refuse(refusal);
 
         const text = await readLimitedText(
             request,
@@ -420,9 +491,10 @@ const createJsonPostHandler = <T>({
 
         if (limits && received) {
             if (received.events.length > limits.maxEvents) return reject('too-large');
-            await takeBatch(received, request);
 
-            return withHeaders(empty(204), cors);
+            const isTaken = await takeBatch(received, request, within);
+
+            return isTaken ? withHeaders(empty(204), cors) : refuse({ reason: 'timeout' });
         }
         if (limits && byteLength(text) > maxBytes) return reject('too-large');
 
@@ -431,17 +503,18 @@ const createJsonPostHandler = <T>({
         if (payload === null) return reject('invalid');
 
         const eventId = limits && envelopeOf(body)?.eventId;
+        const store = async () => onValid(payload, request);
+        const taken = await within(eventId ? once(eventId, store) : store());
 
-        await (eventId
-            ? once(eventId, () => onValid(payload, request))
-            : onValid(payload, request));
-
-        return withHeaders(empty(204), cors);
+        return taken.timedOut ? refuse({ reason: 'timeout' }) : withHeaders(empty(204), cors);
     };
 };
 
-export interface VitalsHandlerOptions extends ParseOptions, BatchOptions {
-    /** Cross-origin pages allowed to post here (SSG on another host). Default: same-origin only. */
+export interface VitalsHandlerOptions extends VitalParseOptions, BatchOptions, GuardOptions {
+    /**
+     * Pages of other origins that may read the answer (CORS; SSG on another host). Default: none. It keeps
+     * nobody from posting: that is `onlyFrom`.
+     */
     allowOrigin?: AllowOrigin;
     onMetric: (metric: VitalMetric, request: Request) => void | Promise<void>;
     onReject?: (reason: RejectReason, request: Request) => void;
@@ -459,22 +532,28 @@ export const createVitalsHandler = ({
     onReject,
     allowOrigin,
     scrubLegacy = false,
+    recalculateRating = false,
     batch = false,
     onDropped,
     maxBytes = 2 * 1024,
+    ...guard
 }: VitalsHandlerOptions) =>
     createJsonPostHandler({
         maxBytes,
-        parse: (body) => parseVital(body, { scrubLegacy }),
+        parse: (body) => parseVital(body, { scrubLegacy, recalculateRating }),
         onValid: onMetric,
         onReject,
         allowOrigin,
         batch,
         onDropped,
+        guard,
     });
 
-export interface TimingsHandlerOptions extends ParseOptions, BatchOptions {
-    /** Cross-origin pages allowed to post here (SSG on another host). Default: same-origin only. */
+export interface TimingsHandlerOptions extends ParseOptions, BatchOptions, GuardOptions {
+    /**
+     * Pages of other origins that may read the answer (CORS; SSG on another host). Default: none. It keeps
+     * nobody from posting: that is `onlyFrom`.
+     */
     allowOrigin?: AllowOrigin;
     onTiming: (timing: TimingMetric, request: Request) => void | Promise<void>;
     onReject?: (reason: RejectReason, request: Request) => void;
@@ -491,6 +570,7 @@ export const createTimingsHandler = ({
     batch = false,
     onDropped,
     maxBytes = 2 * 1024,
+    ...guard
 }: TimingsHandlerOptions) =>
     createJsonPostHandler({
         maxBytes,
@@ -500,6 +580,7 @@ export const createTimingsHandler = ({
         allowOrigin,
         batch,
         onDropped,
+        guard,
     });
 
 /** The address of a page as it may be stored: no query, fragment or credentials, a template of the path. */
@@ -537,8 +618,11 @@ export interface ClientLogEntry {
     referer: string | null;
 }
 
-export interface ClientLogHandlerOptions extends ParseOptions, BatchOptions {
-    /** Cross-origin pages allowed to post here (SSG on another host). Default: same-origin only. */
+export interface ClientLogHandlerOptions extends ParseOptions, BatchOptions, GuardOptions {
+    /**
+     * Pages of other origins that may read the answer (CORS; SSG on another host). Default: none. It keeps
+     * nobody from posting: that is `onlyFrom`.
+     */
     allowOrigin?: AllowOrigin;
     onLog: (entry: ClientLogEntry, request: Request) => void | Promise<void>;
     onReject?: (reason: RejectReason, request: Request) => void;
@@ -561,6 +645,7 @@ export const createClientLogHandler = ({
     maxBytes = 16 * 1024,
     maxFields = 20,
     maxValueLength = 1000,
+    ...guard
 }: ClientLogHandlerOptions) => {
     const truncate = (value: unknown): unknown =>
         typeof value === 'string' && value.length > maxValueLength
@@ -573,6 +658,7 @@ export const createClientLogHandler = ({
         allowOrigin,
         batch,
         onDropped,
+        guard,
         onValid: onLog,
         parse: (body, request) => {
             if (!isRecord(body) || Object.keys(body).length > maxFields) return null;
@@ -604,6 +690,7 @@ export interface NodeIncomingMessage extends AsyncIterable<Uint8Array | string> 
     method?: string | undefined;
     url?: string | undefined;
     headers: Record<string, string | string[] | undefined>;
+    socket?: { remoteAddress?: string | undefined } | undefined;
 }
 
 /** Structural subset of Node's `http.ServerResponse`. */
@@ -613,17 +700,29 @@ export interface NodeServerResponse {
     end(chunk?: Uint8Array | string): unknown;
 }
 
+export interface NodeHandlerOptions {
+    /**
+     * Name of a header to put the address of the connection into, for the `key` of a rate limiter; what
+     * the client sent under this name is replaced. Behind a proxy that address is the proxy's: leave
+     * this out and read the header that the proxy sets.
+     */
+    addressHeader?: string;
+}
+
 /**
  * Adapts a Fetch API handler (`createVitalsHandler` / `createClientLogHandler`) to `node:http`,
  * Express, Connect, or NestJS without any runtime dependencies.
  */
 export const toNodeHandler =
-    (handler: (request: Request) => Promise<Response>) =>
+    (
+        handler: (request: Request) => Promise<Response>,
+        { addressHeader }: NodeHandlerOptions = {},
+    ) =>
     async (req: NodeIncomingMessage, res: NodeServerResponse): Promise<void> => {
         let response: Response;
 
         try {
-            response = await handler(toFetchRequest(req));
+            response = await handler(toFetchRequest(req, addressHeader));
         } catch {
             // A throwing callback or a malformed Host header must not become an unhandled
             // rejection that takes down a bare node:http server.
@@ -645,7 +744,7 @@ export const toNodeHandler =
         res.end(new Uint8Array(await response.arrayBuffer()));
     };
 
-const toFetchRequest = (req: NodeIncomingMessage): Request => {
+const toFetchRequest = (req: NodeIncomingMessage, addressHeader?: string): Request => {
     const method = req.method ?? 'GET';
     const rawHost = req.headers.host;
     const host = (Array.isArray(rawHost) ? rawHost[0] : rawHost) ?? 'localhost';
@@ -660,6 +759,7 @@ const toFetchRequest = (req: NodeIncomingMessage): Request => {
         }
         for (const item of value) headers.append(name, item);
     }
+    if (addressHeader !== undefined) headers.set(addressHeader, req.socket?.remoteAddress ?? '');
 
     const init: RequestInit & { duplex?: 'half' } = { method, headers };
 

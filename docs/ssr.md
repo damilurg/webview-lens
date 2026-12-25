@@ -274,7 +274,8 @@ export const POST = createVitalsHandler({
 Cross-origin beacons are sent as `text/plain`, a CORS-safelisted type, so the browser sends them
 without a preflight; the handlers parse the body whatever its Content-Type. `allowOrigin` adds
 `Access-Control-Allow-Origin` and answers an `OPTIONS` preflight for clients that send JSON through a
-custom `transport`. Use route templates (`path: () => '/blog/[slug]'`) so thousands of prerendered
+custom `transport`. It says who may read the answer and keeps no other site from posting: that is
+[`onlyFrom`](rum.md#whose-pages). Use route templates (`path: () => '/blog/[slug]'`) so thousands of prerendered
 pages stay a handful of series.
 
 ### Cache headers on prerendered HTML

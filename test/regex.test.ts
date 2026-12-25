@@ -712,6 +712,12 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
         negative: [no('userId')],
         edge: [no('')],
     },
+    [String.raw`rum/delivery.ts /^\d+$/`]: {
+        purpose: 'seconds in `Retry-After`, not a date',
+        positive: [yes('0'), yes('120')],
+        negative: [no('Fri, 25 Dec 2026 10:00:00 GMT'), no('')],
+        edge: [no('-5'), no('1.5'), no(' 5'), no('5s')],
+    },
     [String.raw`rum/scrub.ts /\{\s*(?:\\*["'{[]|[\w$]+\s*:)|\[\s*(?:\\*["'{[]|(?:-?\d[\d.]*|true|false|null)\s*,)/g`]:
         {
             purpose:

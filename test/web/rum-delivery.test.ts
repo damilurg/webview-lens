@@ -6,7 +6,11 @@ import fs from 'node:fs';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 
 import { DROP_REASONS } from '../../src/rum/batch.ts';
-import { createDeliveryIn, type DeliveryPage } from '../../src/rum/delivery.ts';
+import {
+    type Answer as PageAnswer,
+    createDeliveryIn,
+    type DeliveryPage,
+} from '../../src/rum/delivery.ts';
 import {
     createDelivery,
     createErrorReporter,
@@ -19,6 +23,7 @@ import {
     type BatchOptions,
     type ClientLogEntry,
     createClientLogHandler,
+    createRateLimiter,
     createRumAggregator,
     createTimingsHandler,
     createVitalsHandler,
@@ -109,7 +114,7 @@ interface Hit {
     body: string;
 }
 
-type Answer = (hit: Hit) => number | Promise<number>;
+type Answer = (hit: Hit) => number | PageAnswer | Promise<number | PageAnswer>;
 
 /** A page whose network, screen and closing the test decides. */
 const createPage = (answer: Answer) => {
@@ -129,7 +134,9 @@ const createPage = (answer: Answer) => {
             posts.push({ endpoint, body });
             if (state.isOffline) throw new TypeError('Failed to fetch');
 
-            return state.answer({ endpoint, body });
+            const answer = await state.answer({ endpoint, body });
+
+            return typeof answer === 'number' ? { status: answer } : answer;
         },
         listen: (given) => {
             handlers = given;
@@ -498,6 +505,90 @@ describe('RUM delivery: a server that is down', () => {
     });
 });
 
+describe('RUM delivery: a server that says when to come back', () => {
+    const busy = (seconds: number) => () => ({ status: 429, retryAfterMs: seconds * 1000 });
+
+    it('waits that long, and its own pause on top, so that pages do not come back together', async () => {
+        for (const random of [0, 1]) {
+            mock.method(Math, 'random', () => random);
+
+            const { posts, state, delivery } = start(busy(120));
+
+            delivery.transport(TIMINGS, '{}');
+            await pass(5000);
+            assert.equal(posts.length, 1);
+            state.answer = () => 204;
+            await pass(120_000);
+            assert.equal(posts.length, 1);
+            await pass(random === 0 ? 2500 : 5000);
+            assert.equal(posts.length, 2);
+            assert.equal(delivery.stats().delivered, 1);
+            mock.restoreAll();
+        }
+    });
+
+    it('`online` does not cut it short; without such an answer it does', async () => {
+        const { report, posts, state, goOnline } = start(busy(120));
+
+        report('a');
+        await pass(5000);
+        goOnline();
+        await settle();
+        assert.equal(posts.length, 1);
+
+        state.answer = () => 503;
+        await pass(125_000);
+        assert.equal(posts.length, 2);
+        goOnline();
+        await settle();
+        assert.equal(posts.length, 3);
+    });
+
+    it('with the limiter of the handlers: a page over the limit gets all its events in, each once', async () => {
+        mock.timers.reset();
+        mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_798_000_000_000 });
+
+        const stored: string[] = [];
+        const statuses: number[] = [];
+        const handler = createTimingsHandler({
+            batch: true,
+            rateLimit: createRateLimiter({ max: 2, windowMs: MINUTE }),
+            onTiming: ({ name }) => void stored.push(name),
+        });
+        const { report, delivery } = start(async ({ endpoint, body }) => {
+            const answer = await handler(
+                new Request(`https://a.example.test${endpoint}`, { method: 'POST', body }),
+            );
+            const seconds = Number(answer.headers.get('retry-after') ?? 0);
+
+            statuses.push(answer.status);
+
+            return { status: answer.status, retryAfterMs: seconds * 1000 };
+        });
+        const names = Array.from({ length: 60 }, (_, index) => `t${index}`);
+
+        // Five minutes of a busy page.
+        for (const name of names) {
+            report(name);
+            await pass(5000);
+        }
+        for (let i = 0; i < 5; i += 1) await pass(MINUTE);
+
+        assert.deepEqual(stored, names);
+        assert.ok(statuses.includes(429));
+        assert.equal(delivery.stats().delivered, names.length);
+    });
+
+    it('is given up after the same eight attempts, and events are counted', async () => {
+        const { report, posts, delivery } = start(busy(1));
+
+        report('a');
+        for (let i = 0; i < 20; i += 1) await pass(6 * MINUTE);
+        assert.equal(posts.length, 8);
+        assert.equal(delivery.stats().dropped.undelivered, 1);
+    });
+});
+
 describe('RUM delivery: an event sent twice is stored once', () => {
     const loseFirstAnswer = (server: ReturnType<typeof createServer>): Answer => {
         let isLost = false;
@@ -791,7 +882,7 @@ describe('RUM delivery: no network', () => {
         const { transport } = createDeliveryIn({
             ...web.page,
             isOffline: () => true,
-            post: (endpoint, body) => server.post(endpoint, body),
+            post: async (endpoint, body) => ({ status: await server.post(endpoint, body) }),
         });
         const report = createTimingReporter({ transport, envelope });
 
@@ -1168,6 +1259,34 @@ describe('createDelivery in a browser', () => {
         await pass(5000);
         assert.equal(browser.fetched.length, 2);
         delivery.stop();
+    });
+
+    it('reads `Retry-After` in seconds, an hour at most; not a date and not nonsense', async () => {
+        for (const [value, seconds] of [
+            ['60', 60],
+            ['999999999999999999999', 3600],
+            ['Fri, 25 Dec 2026 10:00:00 GMT', 0],
+            ['-5', 0],
+            ['', 0],
+        ] as const) {
+            const { fetched, network } = browser;
+
+            fetched.length = 0;
+            network.answer = () =>
+                Promise.resolve(
+                    new Response(null, { status: 429, headers: { 'retry-after': value } }),
+                );
+
+            const delivery = createDelivery();
+
+            createTimingReporter({ transport: delivery.transport, envelope })('a', 1);
+            await pass(5000);
+            if (seconds > 0) await pass(seconds * 1000);
+            assert.equal(fetched.length, 1, value);
+            await pass(5000);
+            assert.equal(fetched.length, 2, value);
+            delivery.stop();
+        }
     });
 
     it('back online: what waits goes at once', async () => {

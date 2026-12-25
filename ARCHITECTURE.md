@@ -59,7 +59,8 @@ src/
                          aggregator.ts Fetch API handlers (Edge-safe); envelope.ts the versioned fields of an
                          event, scrub.ts what is cut from its texts, both run in the page and on the server;
                          delivery.ts the queue of the page (states and pauses; the page itself is a parameter),
-                         batch.ts what it sends, beacon.ts sendBeacon and fetch
+                         batch.ts what it sends, beacon.ts sendBeacon and fetch;
+                         guard.ts what a handler asks before it reads a body (origin, rate, the app's check)
   viewport/              browser keyboard/viewport helpers (Edge-safe)
   shared/                code both sides use: decoders, thresholds, utils (Edge-safe)
 ```
@@ -171,5 +172,8 @@ assumptions. New protocol code starts from a capture on a device (`--log-file` h
 - **To the queue of RUM** (`rum/delivery.ts`): `rum/index.ts` re-exports it and never imports it, so a page without it
   does not pay for it (enforced by a test). A batch does not change between attempts, because the server knows it by
   its id; a header an older server would misread is a new `webview-lens/batch-N`.
+- **To what the handlers of RUM turn away** (`rum/guard.ts`): off by default, asked before the body is read, and a request that
+  is turned away reaches no callback and no memory of events. A new reason goes to `onRefused`: `RejectReason` of `onReject`
+  is public, and an app may list all its values.
 - **A browser module:** a folder under `src/`, an entry in `package.json` `exports`, the Edge-safe
   invariant extended to it.
