@@ -213,10 +213,12 @@ const devAndroid = async (ctx: CliContext, driver: DeviceDriver, settings: DevSe
     releaseForwardsOnExit();
     terminal.line(`Preset: ${settings.presetName} (ws: ${settings.wsPrefixes.join(', ')})`);
 
+    // Until then DevTools could open one phone and go over to another (see devtools.ts).
+    let isPhoneKnown = false;
     const link = startDevtoolsLink({
         port: ctx.linkPort,
         devtoolsPort: port,
-        isTarget,
+        isTarget: (page) => isPhoneKnown && isTarget(page),
         log: terminal.error,
     });
     let override: OverrideSession | undefined;
@@ -241,6 +243,8 @@ const devAndroid = async (ctx: CliContext, driver: DeviceDriver, settings: DevSe
                 },
             });
             const kept: Phone = (await phones.keep?.(port, signal)) ?? phone;
+
+            isPhoneKnown = true;
 
             return { page: { page, phone: kept }, device: kept.id };
         },

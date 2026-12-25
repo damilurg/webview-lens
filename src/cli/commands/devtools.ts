@@ -62,10 +62,13 @@ const devtoolsAndroid = async (ctx: CliContext, driver: DeviceDriver) => {
     logAdbPath();
     releaseForwardsOnExit();
 
+    // The port leads to a phone a moment before it is known which one: DevTools opened then could
+    // go over to another phone.
+    let isPhoneKnown = false;
     const link = startDevtoolsLink({
         port: ctx.linkPort,
         devtoolsPort: port,
-        isTarget,
+        isTarget: (page) => isPhoneKnown && isTarget(page),
         log: terminal.error,
     });
 
@@ -80,6 +83,9 @@ const devtoolsAndroid = async (ctx: CliContext, driver: DeviceDriver) => {
             matches: isTarget,
             onScreen: false,
         }),
+        onTarget: () => {
+            isPhoneKnown = true;
+        },
         attach: async (page, { signal, own }) => {
             const cdp = await openCdp(page.debuggerUrl, { signal });
 

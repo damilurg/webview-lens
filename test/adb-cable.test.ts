@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it } from 'node:test';
 
 import { createCableLink, type CableLinkOptions, type CablePhone } from '../src/node/adb-cable.ts';
-import { forwardSteps, releaseForwards } from '../src/node/adb.ts';
+import { AdbNotFoundError, forwardSteps, releaseForwards } from '../src/node/adb.ts';
 import { adbFor, runStepsAsync, syncAdb } from '../src/node/adb-async.ts';
 import { sleep, withTimeout } from '../src/shared/utils.ts';
 import { addressOf, createFakeAdb, createFakePhone } from './helpers/fake-adb.ts';
@@ -176,6 +176,53 @@ describe('dev without --transport: which phone', () => {
         adb.plug(FIRST);
         assert.equal((await link.keep(PORT, NEVER)).id, undefined);
         assert.equal((await link.connect(NEVER)).serial, undefined);
+    });
+
+    it('adb that fails while it is asked whose page it is: asked again, never left unknown', async () => {
+        const adb = createFakeAdb({ phones: [FIRST, SECOND] });
+        const lines: string[] = [];
+        let failures = 0;
+        const link = createCableLink({
+            adb: syncAdb((args) => {
+                if (failures === 0) return adb.run(args);
+                failures -= 1;
+                throw new Error('error: protocol fault (no status)');
+            }),
+            log: (line) => lines.push(line),
+            intervalMs: 1,
+        });
+
+        adb.plug(FIRST);
+        await forwardTo(await link.connect(NEVER));
+        failures = 3;
+        assert.equal((await soon(link.keep(PORT, NEVER))).id, 'FIRST0001');
+        assert.deepEqual(lines, [
+            '… Which phone is the page on? adb does not respond: error: protocol fault (no status)',
+        ]);
+
+        const stop = new AbortController();
+        const other = createCableLink({
+            adb: syncAdb(() => {
+                throw new Error('error: closed');
+            }),
+            log: () => undefined,
+            intervalMs: 1,
+        });
+        const waiting = other.keep(PORT, stop.signal);
+
+        await sleep(5);
+        stop.abort(new Error('stopped'));
+        await assert.rejects(soon(waiting), /stopped/);
+    });
+
+    it('no adb at all: the page came to the port some other way, and there is nothing to wait for', async () => {
+        const link = createCableLink({
+            adb: syncAdb(() => {
+                throw new AdbNotFoundError([]);
+            }),
+        });
+
+        assert.equal((await soon(link.keep(PORT, NEVER))).id, undefined);
     });
 
     it('waiting ends when the command is stopped', async () => {

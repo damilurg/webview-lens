@@ -14,7 +14,7 @@ import {
     encodeWsFrame,
 } from '../../src/node/ws-server.ts';
 import { sleep } from '../../src/shared/utils.ts';
-import { type createFakeAdb, HANGS } from './fake-adb.ts';
+import { type AdbAnswer, HANGS } from './fake-adb.ts';
 
 const CLI_PATH = path.resolve(import.meta.dirname, '../../src/cli.ts');
 
@@ -66,7 +66,12 @@ export const createFakeWebView = (port: number, served: string[]) => {
         description: JSON.stringify({ attached: true }),
     };
     const server = http.createServer((request, response) => {
-        response.end(request.url === '/json/list' ? JSON.stringify([page]) : '{}');
+        const answers: Record<string, unknown> = {
+            '/json/list': [page],
+            '/json/version': { 'WebKit-Version': '537.36 (@0123abcd)' },
+        };
+
+        response.end(JSON.stringify(answers[request.url ?? ''] ?? {}));
     });
 
     server.on('connection', (socket) => {
@@ -116,7 +121,7 @@ export const createFakeWebView = (port: number, served: string[]) => {
 
 /** The CLI with an Android phone in its own process, with `adb` in the place of adb. */
 export const runCli = async (
-    adb: Pick<ReturnType<typeof createFakeAdb>, 'answer'>,
+    adb: { answer: (argv: string[]) => AdbAnswer | Promise<AdbAnswer> },
     args: string[],
     { opening = () => undefined }: { opening?: () => Promise<unknown> | undefined } = {},
 ) => {
@@ -126,9 +131,9 @@ export const runCli = async (
         const chunks: Buffer[] = [];
 
         request.on('data', (chunk: Buffer) => chunks.push(chunk));
-        request.on('end', () => {
+        request.on('end', async () => {
             try {
-                const output = adb.answer(JSON.parse(Buffer.concat(chunks).toString()));
+                const output = await adb.answer(JSON.parse(Buffer.concat(chunks).toString()));
 
                 if (output === HANGS) return;
                 // The forwarded port is open by the time adb ends.
@@ -156,10 +161,10 @@ export const runCli = async (
         child,
         dir,
         output: () => output,
-        until: async (what: string, isDone: () => boolean) => {
+        until: async (what: string, isDone: () => boolean | Promise<boolean>) => {
             const deadline = Date.now() + 20_000;
 
-            while (!isDone()) {
+            while (!(await isDone())) {
                 if (Date.now() > deadline)
                     throw new Error(`No ${what} in 20 s. Output:\n${output}`);
                 await sleep(20);

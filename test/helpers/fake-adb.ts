@@ -27,6 +27,8 @@ export interface FakeForward {
 /** The call never ends: the caller's timeout has to stop it. */
 export const HANGS = Symbol('hangs');
 
+export type AdbAnswer = string | typeof HANGS;
+
 export const createFakePhone = (phone: Partial<FakeWifiPhone> = {}): FakeWifiPhone => ({
     id: 'R5CR30ABCDE',
     ip: '192.168.1.86',
@@ -112,7 +114,7 @@ export const createFakeAdb = ({
     };
 
     /** One adb call: its output, an error for a code other than 0, or HANGS. */
-    const answer = (argv: string[]): string | typeof HANGS => {
+    const answer = (argv: string[]): AdbAnswer => {
         calls.push(argv.join(' '));
 
         const [serial, args] = argv[0] === '-s' ? [argv[1] ?? '', argv.slice(2)] : ['', argv];

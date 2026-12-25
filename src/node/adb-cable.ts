@@ -3,7 +3,7 @@
 // that one stays: another phone plugged in later never gets the local page or the stand's cookies.
 
 import { pause } from '../core/scope.ts';
-import { describeDevices, parseDevices, transportOf } from './adb.ts';
+import { AdbNotFoundError, describeDevices, parseDevices, transportOf } from './adb.ts';
 import { type Adb, processAdb } from './adb-async.ts';
 import { type KnownPhone, phoneBehind, phoneId, waitingForPhone } from './adb-identity.ts';
 import { describeAdbError } from './device.ts';
@@ -24,7 +24,10 @@ export interface CablePhone {
 export interface CableLink {
     /** The phone; after the first page the same one, as soon as adb lists it again. */
     connect(signal: AbortSignal): Promise<CablePhone>;
-    /** Remembers the phone behind the forwarded `port` as the one to stay with. */
+    /**
+     * Remembers the phone behind the forwarded `port` as the one to stay with. Waits while adb does
+     * not say which one it is: a command that went on without knowing would take any phone later.
+     */
     keep(port: string | number, signal: AbortSignal): Promise<CablePhone>;
 }
 
@@ -137,15 +140,26 @@ export const createCableLink = ({
         keep: async (port, signal) => {
             if (known) return watched(known);
             if (given) return unwatched();
-            try {
-                known = await phoneBehind(port, adb, signal);
 
-                // Not behind a forward of adb: nothing tells which phone the page is on.
-                return known ? watched(known) : unwatched();
-            } catch {
-                signal.throwIfAborted();
+            let lastHint = '';
 
-                return unwatched();
+            for (;;) {
+                try {
+                    known = await phoneBehind(port, adb, signal);
+
+                    // Not behind a forward of adb: nothing tells which phone the page is on.
+                    return known ? watched(known) : unwatched();
+                } catch (error) {
+                    signal.throwIfAborted();
+                    // Without adb there is no forward of adb either.
+                    if (error instanceof AdbNotFoundError) return unwatched();
+
+                    const hint = describeAdbError(error);
+
+                    if (hint !== lastHint) log(`… Which phone is the page on? ${hint}`);
+                    lastHint = hint;
+                }
+                await pause(intervalMs, signal);
             }
         },
     };
