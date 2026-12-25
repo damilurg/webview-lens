@@ -81,7 +81,7 @@ Vite, Next.js, Nuxt, SvelteKit, Angular, Webpack или любой HTTP-серв
 | Node.js для CLI                  | **22.4**                                                                                           | Проверяется в CI на **22, 24 и 26** (Linux, macOS, Windows). Node 20 не поддерживается: нет глобального `WebSocket`, EOL.                                                  |
 | Node.js для разработки проекта   | **22.18**                                                                                          | Тесты запускают `.ts` напрямую; `.nvmrc` указывает 26.                                                                                                                     |
 | `webview-lens/rum` (на странице) | **Chrome / Android WebView 80**, **Safari / iOS 13.4**                                             | Синтаксис ES2020; сборщик может транспилировать ниже.                                                                                                                      |
-| `webview-lens/rum/server`        | любая среда с Fetch API                                                                            | Node 18+, Edge, Bun, Deno, Cloudflare Workers.                                                                                                                             |
+| `webview-lens/rum/server`        | любая среда с Fetch API                                                                            | Node 18.17+, Edge, Bun, Deno, Cloudflare Workers.                                                                                                                          |
 | `adb`                            | Android platform-tools с `adb reverse`                                                             | Ищется автоматически в `ADB`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, Android SDK, `PATH` и `~/Downloads`.                                                                     |
 | Android                          | **5.0** (API 21)                                                                                   | `adb reverse` (для `--hmr-port`) требует 5.0; старый `ps` в Android 5–7 поддерживается.                                                                                    |
 | Android System WebView / Chrome  | `devtools`: любой отлаживаемый WebView · `dev`: **80** · `vitals`: **77** (LCP, CLS), **96** (INP) | CDP `Fetch` (74+) и внедряемый мост WebSocket (80+). На Android 7+ WebView обновляется через Google Play.                                                                  |
@@ -190,17 +190,24 @@ import {
 } from 'webview-lens/rum';
 import { onCLS, onFCP, onINP, onLCP, onTTFB } from 'web-vitals';
 
-const context = () => ({ env: detectWebViewEnv(), release: '1.4.0' });
+// Versioned events without personal data; `preview` and `development` send nothing.
+const envelope = { environment: 'production', release: '1.4.0' };
+const context = () => ({ env: detectWebViewEnv() });
 const report = createVitalsReporter({
     endpoint: '/api/vitals',
     path: () => '/event/:id', // supports both :param and [param]
     sampleRate: 1, // lower it in production, e.g. 0.5
     context,
+    envelope,
 });
 [onCLS, onINP, onLCP, onFCP, onTTFB].forEach((on) => on(report));
 
-export const reportTiming = createTimingReporter({ endpoint: '/api/timings', context });
-captureGlobalErrors(createErrorReporter({ endpoint: '/api/client-log', context }));
+export const reportTiming = createTimingReporter({
+    endpoint: '/api/timings',
+    context,
+    envelope,
+});
+captureGlobalErrors(createErrorReporter({ endpoint: '/api/client-log', context, envelope }));
 ```
 
 <!-- /example -->

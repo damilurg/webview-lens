@@ -7,12 +7,25 @@
 import { isMetricName, isRating, rate, TIMING_NAME_PATTERN } from '../shared/thresholds.ts';
 import {
     type ContextInput,
+    detectWebViewEnv,
     type MetricLike,
+    missingMetrics,
     sanitizeContext,
     sanitizePath,
     type TimingPayload,
     type VitalPayload,
 } from './context.ts';
+import {
+    cleanContext,
+    cleanErrorFields,
+    COLLECTED,
+    createEnvelope,
+    type EnvelopeOptions,
+    navigationTypeOf,
+    type RumEnvelope,
+    toRouteTemplate,
+} from './envelope.ts';
+import { scrubText } from './scrub.ts';
 
 export {
     METRIC_NAMES,
@@ -31,6 +44,13 @@ export {
     type VitalPayload,
     type WebViewEnv,
 } from './context.ts';
+export {
+    type EnvelopeOptions,
+    RUM_SCHEMA,
+    type RumEnvelope,
+    type RumEnvironment,
+    type RumFidelity,
+} from './envelope.ts';
 
 /** Sends a JSON body to an endpoint without waiting for the answer. */
 export type Transport = (endpoint: string, body: string) => void;
@@ -82,20 +102,61 @@ export const beaconTransport: Transport = (endpoint, body) => {
     }).catch(() => undefined);
 };
 
-const currentPath = (): string =>
-    typeof location === 'undefined' ? '/' : sanitizePath(location.pathname);
+const currentPath = (): string => (typeof location === 'undefined' ? '/' : location.pathname);
 
-const buildEnvelope = (
+/** What a reporter knows of the page around its events. */
+interface PageContext {
+    /** Whether anything is sent from here: a stand and a developer's computer are left out by default. */
+    isCollected: boolean;
+    /** Whether events have an envelope, and with it only the fields of its schema. */
+    isClean: boolean;
+    /** The common part of one event. */
+    describePage: () => { path: string; context?: Record<string, string> } & Partial<RumEnvelope>;
+}
+
+const createPageContext = (
     path: () => string,
-    context?: () => ContextInput,
-): { path: string; context?: Record<string, string> } => {
-    const tags = sanitizeContext(context?.());
+    context: (() => ContextInput) | undefined,
+    envelope: EnvelopeOptions | undefined,
+): PageContext => {
+    if (!envelope) {
+        return {
+            isCollected: true,
+            isClean: false,
+            describePage: () => {
+                const tags = sanitizeContext(context?.());
+
+                return { path: sanitizePath(path()), ...(tags ? { context: tags } : {}) };
+            },
+        };
+    }
+
+    const { environment, runtime, collect = COLLECTED } = envelope;
 
     return {
-        path: sanitizePath(path()),
-        ...(tags ? { context: tags } : {}),
+        isCollected: collect.includes(environment),
+        isClean: true,
+        describePage: () => {
+            const tags = cleanContext(context?.());
+
+            return {
+                path: sanitizePath(toRouteTemplate(path())),
+                ...(tags ? { context: tags } : {}),
+                ...createEnvelope(envelope, runtime ?? detectWebViewEnv()),
+            };
+        },
     };
 };
+
+/** What this browser cannot measure, or nothing where it does not say. */
+const missingHere = () =>
+    typeof PerformanceObserver === 'undefined'
+        ? []
+        : missingMetrics(
+              PerformanceObserver.supportedEntryTypes,
+              typeof PerformanceEventTiming !== 'undefined' &&
+                  'interactionId' in PerformanceEventTiming.prototype,
+          );
 
 interface BaseReporterOptions {
     endpoint?: string;
@@ -106,6 +167,13 @@ interface BaseReporterOptions {
     path?: () => string;
     /** Optional context tags attached to every report (appVersion, env, release, etc.). */
     context?: () => ContextInput;
+    /**
+     * Adds a versioned envelope to every event: schema, event id, environment, runtime, release. Such
+     * events carry only the fields of the schema, with queries, tokens, e-mails, long numbers and
+     * objects cut out of texts, and values in the path replaced by `:id`; `preview` and `development`
+     * send nothing. Without it a reporter sends what it always did.
+     */
+    envelope?: EnvelopeOptions;
     transport?: Transport;
 }
 
@@ -127,25 +195,34 @@ export const createVitalsReporter = ({
     path = currentPath,
     sampleRate = 1,
     context,
+    envelope,
     debug = false,
     transport = beaconTransport,
 }: VitalsReporterOptions = {}): ((metric: MetricLike) => void) => {
-    const isSampled = Math.random() < sampleRate;
+    const { isCollected, isClean, describePage } = createPageContext(path, context, envelope);
+    const isSending = Math.random() < sampleRate && isCollected;
+    const missing = isClean ? missingHere() : [];
+    let isMissingTold = false;
 
     return (metric) => {
         // Next.js also reports its own metrics (Next.js-hydration and so on).
         if (!isMetricName(metric.name) || !Number.isFinite(metric.value) || metric.value < 0) {
             return;
         }
+        // Some sources give 0 for what the browser does not measure: that is not a good value.
+        if (metric.value === 0 && missing.includes(metric.name)) return;
 
         const payload: VitalPayload = {
             name: metric.name,
             value: metric.value,
             rating: isRating(metric.rating) ? metric.rating : rate(metric.name, metric.value),
-            ...buildEnvelope(path, context),
+            ...describePage(),
         };
+        const navigationType = isClean
+            ? navigationTypeOf(metric.navigationType)
+            : metric.navigationType?.slice(0, 40);
 
-        if (metric.navigationType) payload.navigationType = metric.navigationType.slice(0, 40);
+        if (navigationType) payload.navigationType = navigationType;
 
         if (debug) {
             console.info(
@@ -154,7 +231,13 @@ export const createVitalsReporter = ({
             );
         }
 
-        if (isSampled) transport(endpoint, JSON.stringify(payload));
+        if (!isSending) return;
+
+        const unsupported = isMissingTold ? [] : missing.filter((name) => name !== metric.name);
+
+        if (unsupported.length > 0) payload.unsupported = unsupported;
+        isMissingTold = true;
+        transport(endpoint, JSON.stringify(payload));
     };
 };
 
@@ -170,20 +253,23 @@ export const createTimingReporter = ({
     path = currentPath,
     sampleRate = 1,
     context,
+    envelope,
     transport = beaconTransport,
 }: TimingReporterOptions = {}): ((name: string, durationMs: number) => void) => {
-    const isSampled = Math.random() < sampleRate;
+    const { isCollected, isClean, describePage } = createPageContext(path, context, envelope);
+    const isSending = Math.random() < sampleRate && isCollected;
 
     return (name, durationMs) => {
         if (!TIMING_NAME_PATTERN.test(name) || !Number.isFinite(durationMs) || durationMs < 0) {
             return;
         }
-        if (!isSampled) return;
+        // The name of an operation, never a value of it: `pay_996700123456` is dropped.
+        if (!isSending || (isClean && scrubText(name) !== name)) return;
 
         const payload: TimingPayload = {
             name,
             duration: durationMs,
-            ...buildEnvelope(path, context),
+            ...describePage(),
         };
 
         transport(endpoint, JSON.stringify(payload));
@@ -197,29 +283,37 @@ export interface ErrorReporterOptions extends BaseReporterOptions {
     maxReports?: number;
 }
 
-/** Sends `{ message, ...fields }` to the client log endpoint; `createClientLogHandler` reads it. */
+/**
+ * Sends `{ message, ...fields }` to the client log endpoint; `createClientLogHandler` reads it. With an
+ * `envelope` only `source`, `message`, `stack`, `file`, `line` and `column` are sent, scrubbed.
+ */
 export const createErrorReporter = ({
     endpoint = '/api/client-log',
     path = currentPath,
     context,
+    envelope,
     maxReports = 10,
     transport = beaconTransport,
 }: ErrorReporterOptions = {}): ((report: Record<string, unknown>) => void) => {
+    const { isCollected, isClean, describePage } = createPageContext(path, context, envelope);
     let sent = 0;
     const seen = new Set<string>();
 
     return (report) => {
-        const key = `${String(report.source)}|${String(report.message)}`;
+        if (!isCollected || sent >= maxReports) return;
 
-        if (sent >= maxReports || seen.has(key)) return;
+        const fields = isClean ? cleanErrorFields(report) : report;
+        const key = `${String(fields.source)}|${String(fields.message)}`;
+
+        if (seen.has(key)) return;
         sent += 1;
         seen.add(key);
 
         transport(
             endpoint,
             JSON.stringify({
-                ...buildEnvelope(path, context),
-                ...report,
+                ...describePage(),
+                ...fields,
             }),
         );
     };

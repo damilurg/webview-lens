@@ -56,22 +56,25 @@ src/
                          origin.ts shows it at a stand's origin (`emulate --remote`), cookies.ts its cookies;
                          network.ts holds answers back (`--throttle`): WebKit has no slow network
   rum/                   index.ts browser RUM client, context.ts its pure part, server.ts +
-                         aggregator.ts Fetch API handlers (Edge-safe)
+                         aggregator.ts Fetch API handlers (Edge-safe); envelope.ts the versioned fields of an
+                         event, scrub.ts what is cut from its texts, both run in the page and on the server
   viewport/              browser keyboard/viewport helpers (Edge-safe)
   shared/                code both sides use: decoders, thresholds, utils (Edge-safe)
 ```
 
 `src/rum`, `src/viewport` and `src/shared` never import `node:*`: they run in browsers, Edge workers,
-Bun and Deno. `src/core` imports only itself and `src/shared`. A test enforces both.
+Bun and Deno. `src/core` imports only itself and `src/shared`. A test enforces both. `rum/server.ts` also takes the
+rules of `node/redact.ts`, which imports nothing of Node. They have lookbehind, which iOS before 16.4 cannot parse, so
+`rum/index.ts` and what it imports do without them (enforced by a test).
 
 Type checking is split by runtime, so each file sees only the globals it really has (`npm run check`
 is `tsc -b` over the projects listed in `tsconfig.json`):
 
-| Project                  | Files                                                                  | Globals      |
-| ------------------------ | ---------------------------------------------------------------------- | ------------ |
-| `tsconfig.node.json`     | everything in `src`, `test`, `examples`, `scripts` below               | Node, no DOM |
-| `tsconfig.web.json`      | `src/rum/index.ts`, `src/rum/context.ts`, `src/viewport`, `src/shared` | DOM, no Node |
-| `tsconfig.web-test.json` | `test/web`, `examples/recipes/keyboard.ts` and the modules they test   | DOM and Node |
+| Project                  | Files                                                                | Globals      |
+| ------------------------ | -------------------------------------------------------------------- | ------------ |
+| `tsconfig.node.json`     | everything in `src`, `test`, `examples`, `scripts` below             | Node, no DOM |
+| `tsconfig.web.json`      | `src/rum` without the server part, `src/viewport`, `src/shared`      | DOM, no Node |
+| `tsconfig.web-test.json` | `test/web`, `examples/recipes/keyboard.ts` and the modules they test | DOM and Node |
 
 So `document` in Node code, or `Buffer` / `process` in code that runs in the page, is a type error,
 and Node APIs keep their own signatures (Node's `WebSocket` takes `headers`, the DOM one does not).

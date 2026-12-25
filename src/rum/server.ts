@@ -11,10 +11,13 @@ import {
     MAX_CONTEXT_KEYS,
     MAX_CONTEXT_VALUE_LENGTH,
     MAX_PATH_LENGTH,
+    METRIC_NAMES,
+    type MetricName,
     PATH_PATTERN,
     TIMING_NAME_PATTERN,
 } from '../shared/thresholds.ts';
-import { parseJson } from '../shared/decode.ts';
+import { redactSecrets } from '../node/redact.ts';
+import { list, oneOf, parseJson } from '../shared/decode.ts';
 import { isRecord } from '../shared/utils.ts';
 
 export {
@@ -28,9 +31,21 @@ export {
     type RumSnapshot,
     type TimingSummary,
     toPrometheusText,
+    type UnsupportedCounter,
     type VitalSummary,
 } from './aggregator.ts';
-import type { TimingPayload, VitalPayload } from './context.ts';
+import { sanitizePath, type TimingPayload, type VitalPayload } from './context.ts';
+import {
+    cleanContext,
+    cleanErrorFields,
+    navigationTypeOf,
+    parseEnvelope,
+    type RumEnvelope,
+    toRouteTemplate,
+} from './envelope.ts';
+import { scrubText } from './scrub.ts';
+
+export { RUM_SCHEMA, type RumEnvelope, type RumEnvironment, type RumFidelity } from './envelope.ts';
 
 /** A vital as the handler hands it to `onMetric`: the shape the browser reporter sends. */
 export type VitalMetric = VitalPayload;
@@ -104,19 +119,74 @@ export const parseContext = (input: unknown): Record<string, string> | undefined
     return out;
 };
 
+export interface ParseOptions {
+    /**
+     * Also clean bodies without an envelope, from clients that do not send one. Default false: they
+     * are read as before.
+     */
+    scrubLegacy?: boolean;
+}
+
+/** The rules of the page once more, and those that need a newer engine: anyone can post here. */
+const scrubOnServer = (text: string): string => redactSecrets(scrubText(text));
+
+interface PageFields extends Partial<RumEnvelope> {
+    path: string;
+    context?: Record<string, string>;
+}
+
+/** The common part of a body, and whether it is held to the schema. null: broken. */
+const parsePage = (
+    input: Record<string, unknown>,
+    { scrubLegacy = false }: ParseOptions,
+): { page: PageFields; isClean: boolean } | null => {
+    const { path } = input;
+    const envelope = parseEnvelope(input);
+    const context = parseContext(input.context);
+
+    if (envelope === null || context === null || !isValidPath(path)) return null;
+
+    const isClean = envelope !== undefined || scrubLegacy;
+    const tags = isClean ? cleanContext(context, scrubOnServer) : context;
+
+    return {
+        isClean,
+        page: {
+            path: isClean ? sanitizePath(toRouteTemplate(path)) : path,
+            ...(tags ? { context: tags } : {}),
+            ...envelope,
+        },
+    };
+};
+
+const metricNameOf = oneOf(METRIC_NAMES);
+
+/** Web Vitals the browser cannot measure; null: not a list of them, or the measured one is in it. */
+const parseUnsupported = (
+    input: unknown,
+    measured: MetricName,
+): MetricName[] | undefined | null => {
+    if (input === undefined) return undefined;
+
+    const names = list(metricNameOf)(input);
+
+    if (names === undefined || names.includes(measured)) return null;
+
+    return METRIC_NAMES.filter((name) => names.includes(name));
+};
+
 /** A metric from `createVitalsReporter`, or null for anything else. */
-export const parseVital = (input: unknown): VitalMetric | null => {
+export const parseVital = (input: unknown, options: ParseOptions = {}): VitalMetric | null => {
     if (!isRecord(input)) return null;
 
-    const { name, value, rating, path, navigationType, context } = input;
+    const { name, value, rating, navigationType } = input;
 
     if (!isMetricName(name) || !isRating(rating)) return null;
     if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return null;
-    if (!isValidPath(path)) return null;
 
-    const parsedContext = parseContext(context);
+    const parsed = parsePage(input, options);
 
-    if (parsedContext === null) return null;
+    if (parsed === null) return null;
     if (
         navigationType !== undefined &&
         (typeof navigationType !== 'string' || navigationType.length > 40)
@@ -124,36 +194,36 @@ export const parseVital = (input: unknown): VitalMetric | null => {
         return null;
     }
 
+    const { page, isClean } = parsed;
+    const unsupported = page.schema ? parseUnsupported(input.unsupported, name) : undefined;
+    const navigation = isClean ? navigationTypeOf(navigationType) : navigationType;
+
+    if (unsupported === null) return null;
+
     return {
         name,
         value,
         rating,
-        path,
-        ...(navigationType !== undefined ? { navigationType } : {}),
-        ...(parsedContext ? { context: parsedContext } : {}),
+        ...page,
+        ...(navigation !== undefined ? { navigationType: navigation } : {}),
+        ...(unsupported ? { unsupported } : {}),
     };
 };
 
 /** A custom timing from `createTimingReporter`, or null for anything else. */
-export const parseTiming = (input: unknown): TimingMetric | null => {
+export const parseTiming = (input: unknown, options: ParseOptions = {}): TimingMetric | null => {
     if (!isRecord(input)) return null;
 
-    const { name, duration, path, context } = input;
+    const { name, duration } = input;
 
     if (typeof name !== 'string' || !TIMING_NAME_PATTERN.test(name)) return null;
     if (typeof duration !== 'number' || !Number.isFinite(duration) || duration < 0) return null;
-    if (!isValidPath(path)) return null;
 
-    const parsedContext = parseContext(context);
+    const parsed = parsePage(input, options);
 
-    if (parsedContext === null) return null;
+    if (parsed === null || (parsed.isClean && scrubOnServer(name) !== name)) return null;
 
-    return {
-        name,
-        duration,
-        path,
-        ...(parsedContext ? { context: parsedContext } : {}),
-    };
+    return { name, duration, ...parsed.page };
 };
 
 const empty = (status: number, headers?: Record<string, string>) =>
@@ -238,7 +308,7 @@ const createJsonPostHandler =
         return withHeaders(empty(204), cors);
     };
 
-export interface VitalsHandlerOptions {
+export interface VitalsHandlerOptions extends ParseOptions {
     /** Cross-origin pages allowed to post here (SSG on another host). Default: same-origin only. */
     allowOrigin?: AllowOrigin;
     onMetric: (metric: VitalMetric, request: Request) => void | Promise<void>;
@@ -256,17 +326,18 @@ export const createVitalsHandler = ({
     onMetric,
     onReject,
     allowOrigin,
+    scrubLegacy = false,
     maxBytes = 2 * 1024,
 }: VitalsHandlerOptions) =>
     createJsonPostHandler({
         maxBytes,
-        parse: parseVital,
+        parse: (body) => parseVital(body, { scrubLegacy }),
         onValid: onMetric,
         onReject,
         allowOrigin,
     });
 
-export interface TimingsHandlerOptions {
+export interface TimingsHandlerOptions extends ParseOptions {
     /** Cross-origin pages allowed to post here (SSG on another host). Default: same-origin only. */
     allowOrigin?: AllowOrigin;
     onTiming: (timing: TimingMetric, request: Request) => void | Promise<void>;
@@ -280,15 +351,44 @@ export const createTimingsHandler = ({
     onTiming,
     onReject,
     allowOrigin,
+    scrubLegacy = false,
     maxBytes = 2 * 1024,
 }: TimingsHandlerOptions) =>
     createJsonPostHandler({
         maxBytes,
-        parse: parseTiming,
+        parse: (body) => parseTiming(body, { scrubLegacy }),
         onValid: onTiming,
         onReject,
         allowOrigin,
     });
+
+/** The address of a page as it may be stored: no query, fragment or credentials, a template of the path. */
+const cleanAddress = (address: string): string => {
+    if (!URL.canParse(address)) return scrubOnServer(address);
+
+    const { protocol, host, pathname } = new URL(address);
+
+    return `${protocol}//${host}${toRouteTemplate(pathname)}`;
+};
+
+/** The fields of an error report that is held to the schema, as in the page; null: broken. */
+const parseErrorReport = (
+    body: Record<string, unknown>,
+    options: ParseOptions,
+): Record<string, unknown> | null => {
+    const { path } = body;
+    // Without an envelope it may come from other code than ours: what does not fit is left out.
+    const page =
+        parseEnvelope(body) === undefined
+            ? {
+                  path: sanitizePath(typeof path === 'string' ? toRouteTemplate(path) : '/'),
+                  context: parseContext(body.context) ?? undefined,
+              }
+            : {};
+    const parsed = parsePage({ ...body, ...page }, options);
+
+    return parsed && { ...parsed.page, ...cleanErrorFields(body, scrubOnServer) };
+};
 
 export interface ClientLogEntry {
     message: string;
@@ -297,7 +397,7 @@ export interface ClientLogEntry {
     referer: string | null;
 }
 
-export interface ClientLogHandlerOptions {
+export interface ClientLogHandlerOptions extends ParseOptions {
     /** Cross-origin pages allowed to post here (SSG on another host). Default: same-origin only. */
     allowOrigin?: AllowOrigin;
     onLog: (entry: ClientLogEntry, request: Request) => void | Promise<void>;
@@ -315,6 +415,7 @@ export const createClientLogHandler = ({
     onLog,
     onReject,
     allowOrigin,
+    scrubLegacy = false,
     maxBytes = 16 * 1024,
     maxFields = 20,
     maxValueLength = 1000,
@@ -332,15 +433,22 @@ export const createClientLogHandler = ({
         parse: (body, request) => {
             if (!isRecord(body) || Object.keys(body).length > maxFields) return null;
 
+            const isClean = scrubLegacy || parseEnvelope(body) !== undefined;
+            const report = isClean ? parseErrorReport(body, { scrubLegacy }) : body;
+
+            if (report === null) return null;
+
             const { message, ...rest } = Object.fromEntries(
-                Object.entries(body).map(([key, value]) => [key, truncate(value)]),
+                Object.entries(report).map(([key, value]) => [key, truncate(value)]),
             );
+            const clean = (header: string | null, scrub: (text: string) => string) =>
+                header !== null && isClean ? scrub(header) : header;
 
             return {
                 message: typeof message === 'string' ? message : 'browser error',
                 fields: rest,
-                userAgent: request.headers.get('user-agent'),
-                referer: request.headers.get('referer'),
+                userAgent: clean(request.headers.get('user-agent'), scrubOnServer),
+                referer: clean(request.headers.get('referer'), cleanAddress),
             };
         },
     });

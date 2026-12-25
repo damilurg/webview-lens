@@ -8,5 +8,12 @@
         "lib": ["ES2023", "DOM", "DOM.Iterable"],
         "types": []
     },
-    "include": ["src/rum/index.ts", "src/rum/context.ts", "src/viewport", "src/shared"]
+    "include": [
+        "src/rum/index.ts",
+        "src/rum/context.ts",
+        "src/rum/envelope.ts",
+        "src/rum/scrub.ts",
+        "src/viewport",
+        "src/shared"
+    ]
 }

@@ -2,11 +2,13 @@
 // No DOM and no Node APIs, so server code, tests and benchmarks can use it; the browser reporters in
 // index.ts build on it.
 
+import type { RumEnvelope } from './envelope.ts';
 import {
     CONTEXT_KEY_PATTERN,
     MAX_CONTEXT_KEYS,
     MAX_CONTEXT_VALUE_LENGTH,
     MAX_PATH_LENGTH,
+    METRIC_NAMES,
     type MetricName,
     type Rating,
 } from '../shared/thresholds.ts';
@@ -62,18 +64,23 @@ export const sanitizeContext = (
     return count > 0 ? out : undefined;
 };
 
-/** The body the reporter sends and `createVitalsHandler` accepts. */
-export interface VitalPayload {
+/** The body the reporter sends and `createVitalsHandler` accepts. With an envelope it has its fields too. */
+export interface VitalPayload extends Partial<RumEnvelope> {
     name: MetricName;
     value: number;
     rating: Rating;
     path: string;
     navigationType?: string;
     context?: Record<string, string>;
+    /**
+     * Web Vitals this browser cannot measure, in the first event of a page load with an envelope: no
+     * number for them is not a good number.
+     */
+    unsupported?: MetricName[];
 }
 
-/** The body `createTimingReporter` sends and `createTimingsHandler` accepts. */
-export interface TimingPayload {
+/** The body `createTimingReporter` sends and `createTimingsHandler` accepts, with or without an envelope. */
+export interface TimingPayload extends Partial<RumEnvelope> {
     name: string;
     duration: number;
     path: string;
@@ -90,3 +97,27 @@ export const sanitizePath = (pathname: string): string => {
 
     return safe.startsWith('/') ? safe : `/${safe}`.slice(0, MAX_PATH_LENGTH);
 };
+
+/** The entry type each Web Vital is measured from. */
+const ENTRY_TYPES: Readonly<Record<MetricName, string>> = {
+    LCP: 'largest-contentful-paint',
+    FCP: 'paint',
+    CLS: 'layout-shift',
+    INP: 'event',
+    TTFB: 'navigation',
+};
+
+/**
+ * Web Vitals a browser cannot measure, by the entry types it knows. `event` without interaction ids
+ * (Chrome before 96) gives no INP. Without the list nothing is claimed.
+ */
+export const missingMetrics = (
+    entryTypes: readonly string[] | undefined,
+    hasInteractionIds: boolean,
+): MetricName[] =>
+    entryTypes === undefined
+        ? []
+        : METRIC_NAMES.filter(
+              (name) =>
+                  !entryTypes.includes(ENTRY_TYPES[name]) || (name === 'INP' && !hasInteractionIds),
+          );

@@ -636,6 +636,242 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
         negative: [no('/event/:id/[slug]'), no('/a-b.c_d')],
         edge: [no(''), yes('/a%20b', { count: 1 })],
     },
+    [String.raw`rum/envelope.ts /^[\w.+-]{1,64}$/`]: {
+        purpose: 'the version of an app as an envelope may have it',
+        positive: [yes('1.4.0'), yes('2026.12.25+build-7_a')],
+        negative: [no('a b'), no('app@1.0'), no('')],
+        edge: [yes('r'.repeat(64)), no('r'.repeat(65)), no('1.0\n')],
+    },
+    [String.raw`rum/envelope.ts /^[0-9a-f]{32}$/`]: {
+        purpose: 'an event id: 32 random hex digits',
+        positive: [yes('0123456789abcdef0123456789abcdef')],
+        negative: [no('user-7'), no('')],
+        edge: [no('0123456789ABCDEF0123456789ABCDEF'), no('a'.repeat(31)), no('a'.repeat(33))],
+    },
+    [String.raw`rum/envelope.ts /[^\w.+-]/g`]: {
+        purpose: 'characters a release may not contain (replaced by _)',
+        positive: [yes('shop@2.0 beta', { count: 2 })],
+        negative: [no('1.4.0+b-1_a')],
+        edge: [no(''), yes('ü', { count: 1 })],
+    },
+    [String.raw`rum/envelope.ts /^(?::[\w-]{1,40}|\[{1,2}(?:\.{3})?[\w-]{1,40}\]{1,2})$/`]: {
+        purpose: 'a part of a route template, not a value',
+        positive: [yes(':id'), yes('[id]'), yes('[...slug]'), yes('[[...slug]]')],
+        negative: [no('a:id'), no(':a b'), no('id'), no('[id'), no('')],
+        edge: [no(':'), no('[]'), no('[id].json'), no(`:${'a'.repeat(41)}`)],
+    },
+    [String.raw`rum/envelope.ts /^[\w.~-]*$/`]: {
+        purpose: 'a part of a path without encoded or foreign characters',
+        positive: [yes('how-to-buy'), yes('v1.2~a_b')],
+        negative: [no('%40'), no('a@b'), no('анна'), no('a;b=1')],
+        edge: [yes(''), no('a b')],
+    },
+    [String.raw`rum/envelope.ts /\d/`]: {
+        purpose: 'whether a part of a path has a digit',
+        positive: [yes('v2')],
+        negative: [no('cart'), no('')],
+        edge: [no('٣')],
+    },
+    [String.raw`rum/envelope.ts /^\d+$|\d{5}/`]: {
+        purpose: 'a number in a path: alone, or long enough for an id inside a word',
+        positive: [yes('7'), yes('order-12345')],
+        negative: [no('step-2'), no('a1234'), no('')],
+        edge: [yes('12345a'), no('1234-5678a')],
+    },
+    [String.raw`rum/envelope.ts /[?#]/`]: {
+        purpose: 'cuts query and hash off a path before its parts are looked at',
+        positive: [yes('/a?b=1'), yes('/a#b')],
+        negative: [no('/event/:id'), no('')],
+        edge: [yes('?'), no('/a%3Fb')],
+    },
+    [String.raw`rum/envelope.ts /^(?:id|ip|iin|inn|ssn|dob|pin|otp|pan|sid|auth|name|login|user|customer|client|account|member)$|(?:user|customer|client|account|member|person|profile|visitor|device|session|advertising)(?:id|uid|uuid|name|login)$|(?:first|last|full|middle|sur)name|patronymic|mail|phone|msisdn|passport|birth|address|cardnum|token|secret|passw|pwd|cookie|authorization|credential|signature|csrf|xsrf|apikey|jwt/`]:
+        {
+            purpose:
+                'a tag that names the user or a secret; compared in lower case without separators',
+            positive: [
+                yes('userid'),
+                yes('email'),
+                yes('phonenumber'),
+                yes('customername'),
+                yes('accesstoken'),
+                yes('iin'),
+            ],
+            negative: [no('env'), no('appversion'), no('release'), no('usertype'), no('locale')],
+            edge: [
+                no('author'),
+                no('authmethod'),
+                no('grid'),
+                no('pinned'),
+                yes('username'),
+                no(''),
+            ],
+        },
+    [String.raw`rum/envelope.ts /[_.-]/g`]: {
+        purpose: 'separators in the name of a tag',
+        positive: [yes('user_id', { count: 1 }), yes('a.b-c_d', { count: 3 })],
+        negative: [no('userId')],
+        edge: [no('')],
+    },
+    [String.raw`rum/scrub.ts /\{\s*(?:\\*["'{[]|[\w$]+\s*:)|\[\s*(?:\\*["'{[]|(?:-?\d[\d.]*|true|false|null)\s*,)/g`]:
+        {
+            purpose:
+                'the start of an object or a list in a text: JSON, JSON in a string, printed by a page',
+            positive: [
+                yes('got {"a":1}', { count: 1 }),
+                yes(String.raw`{\"a\":1}`, { count: 1 }),
+                yes('{name: Ann}', { count: 1 }),
+                yes('["a"]', { count: 1 }),
+                yes('[1, 2]', { count: 1 }),
+            ],
+            negative: [no('items[0]'), no('at Object.f [as g] (x)'), no('{}'), no('[id]')],
+            edge: [
+                no('{ : }'),
+                no(''),
+                yes('{\n  "a"', { count: 1 }),
+                yes('[null,', { count: 1 }),
+                no('{id, name}'),
+            ],
+        },
+    [String.raw`rum/scrub.ts /"[\s\S]*"/`]: {
+        purpose:
+            'what a browser quotes of a text that is not JSON, from the first quote to the last',
+        positive: [yes('at "a" b "c"')],
+        negative: [no('no quotes'), no('one "')],
+        edge: [yes('""'), yes('"a\nb"'), no('')],
+    },
+    [String.raw`rum/scrub.ts /(\.(?:[cm]?[jt]sx?|vue|svelte))\?[^\s"'<>()?]*?(:\d{1,7}:\d{1,7})(?=[)\s]|$)/gi`]:
+        {
+            purpose: 'the query between a script and its line and column',
+            positive: [
+                yes('(/a.js?v=1:12:5)', { groups: ['.js', ':12:5'], count: 1 }),
+                yes('/App.tsx?t=17:1:2', { groups: ['.tsx', ':1:2'] }),
+            ],
+            negative: [no('/a.js:12:5'), no('/a.js?v=1'), no('/page?x=1:2:3')],
+            edge: [
+                yes('/A.JS?v=1:2:3'),
+                no('/a.xjs?v=1:2:3'),
+                no('/a.js?v=1:2'),
+                no('.js?a:12345678:1'),
+                no(''),
+            ],
+        },
+    [String.raw`rum/scrub.ts /([\w/.~%\]-])[?#](?=[^\s.?#"'<>)])(?:[^\s"'<>)]|[')](?=[\w&%=]))*/g`]:
+        {
+            purpose: 'a query or fragment after a path',
+            positive: [
+                yes('/pay?card=1 x', { groups: ['y'], count: 1 }),
+                yes('/in#code', { groups: ['n'] }),
+                yes('/in?f=fn(1)&t=S', { count: 1 }),
+            ],
+            negative: [no('Is this ok? Yes'), no('error #418'), no('a?.b')],
+            edge: [no('/in?'), no('(/in?)'), yes('%2Fin?a', { count: 1 }), no('')],
+        },
+    [String.raw`rum/scrub.ts /[?#][\w.~%[\]-]+=(?:[^\s"'<>)]|[')](?=[\w&%=]))*/g`]: {
+        purpose: 'a query or fragment on its own, with a value',
+        positive: [yes('go ?code=1', { count: 1 }), yes('#access_token=1&a=2', { count: 1 })],
+        negative: [no('#418'), no('? a=1')],
+        edge: [yes('?a='), no('?=1'), no('')],
+    },
+    [String.raw`rum/scrub.ts /%(?:25)*(?:3f|23)(?:[^\s"'<>)]|[')](?=[\w&%=]))*/gi`]: {
+        purpose: 'a percent-encoded query inside another address',
+        positive: [yes('%2Fin%3Fticket%3D1', { count: 1 }), yes('%253fa', { count: 1 })],
+        negative: [no('%2Fin'), no('100% 3f')],
+        edge: [yes('%3fa=1 b %3fc', { count: 2 }), yes('%3F'), yes('%23a'), no('')],
+    },
+    [String.raw`rum/scrub.ts /(\/\/)[^\s"'<>/]+@/g`]: {
+        purpose: 'a user and a password in an address',
+        positive: [
+            yes('https://u:p@h.test/a', { groups: ['//'], count: 1 }),
+            yes('//u:p@ss@h.test', { count: 1 }),
+        ],
+        negative: [no('https://h.test/a@b'), no('a@b.test')],
+        edge: [no('//@'), no('')],
+    },
+    [String.raw`rum/scrub.ts /(authorization|cookies?)["'\\]{0,4}\s{0,3}[:=][^\n]*/gi`]: {
+        purpose: 'an Authorization or Cookie header, to the end of the line',
+        positive: [
+            yes('Authorization: Basic S', { groups: ['Authorization'], count: 1 }),
+            yes('document.cookie = "a=1"', { groups: ['cookie'] }),
+        ],
+        negative: [no('cookie jar: x'), no('cookies are off'), no('authorization failed')],
+        edge: [yes('cookie:'), yes('cookie: a\nb', { count: 1 }), no('')],
+    },
+    [String.raw`rum/scrub.ts /\bbearer\s+[^\s"',;)]+/gi`]: {
+        purpose: 'a bearer token after its word',
+        positive: [yes('bearer a, bearer b', { count: 2 }), yes('Bearer abc.def', { count: 1 })],
+        negative: [no('bearer'), no('forbearer x')],
+        edge: [yes('BEARER  x'), no('bearer: x'), no('')],
+    },
+    [String.raw`rum/scrub.ts /(^|[^\w-])eyJ[\w-]{4,}[\w.-]*/g`]: {
+        purpose: 'a JWT, also one that was cut short',
+        positive: [
+            yes('t eyJhbGciOi.eyJzdWIi.c2ln', { groups: [' '], count: 1 }),
+            yes('eyJhbGciOi', { groups: [''] }),
+        ],
+        negative: [no('eyJ'), no('monkeyJohnny')],
+        edge: [yes('(eyJhbGc-_'), no('eyJabc'), no('')],
+    },
+    [String.raw`rum/scrub.ts /((?:token|secret|passw|passcode|passphrase|pwd|session|sessid|jwt|credential|signature|csrf|xsrf|(?:api|access|private)[_-]?key)[\w-]{0,40}["'\\\]]{0,4}\s{0,3}[:=]>?\s{0,3})(?!\[redacted\])(?:"[^"\n]*"?|'[^'\n]*'?|[^\s"'&;,)}\]]+)/gi`]:
+        {
+            purpose: 'a value under the name of a secret',
+            positive: [
+                yes('accessToken=abc&n=1', { groups: ['Token='], count: 1 }),
+                yes('password: "a b"', { groups: ['password: '] }),
+                yes("api_key => 'x'", { groups: ['api_key => '] }),
+            ],
+            negative: [no('api.key: x'), no('no token here'), no('session.ts:10:5'), no('token=')],
+            edge: [no('token=[redacted]'), yes('sessionStorage: full'), no('')],
+        },
+    [String.raw`rum/scrub.ts /((?:^|[^a-z])(?:pin|otp|cvv2?|cvc2?|csc|pan|sid|pass|auth|mfa|2fa)(?:[_ -]?code)?["'\\\]]{0,4}\s{0,3}[:=]>?\s{0,3})(?!\[redacted\])(?:"[^"\n]*"?|'[^'\n]*'?|[^\s"'&;,)}\]]+)/gi`]:
+        {
+            purpose: 'a value under a short name of a secret, a word of its own',
+            positive: [
+                yes('PIN=1'),
+                yes('pin: 1234', { groups: ['pin: '], count: 1 }),
+                yes('x-otp-code=5', { groups: ['-otp-code='] }),
+                yes('card[cvc]=123', { groups: ['[cvc]='] }),
+            ],
+            negative: [no('spin: 5'), no('spinner: 5'), no('mapping: 1'), no('author: x')],
+            edge: [no('pin: [redacted]'), no('pin code'), no('')],
+        },
+    [String.raw`rum/scrub.ts /[\p{L}\p{N}._%+-]{1,64}(?:@|%(?:25)*40)[\p{L}\p{N}.-]{1,253}\.\p{L}{2,24}/gu`]:
+        {
+            purpose: 'an e-mail, the @ percent-encoded or not',
+            positive: [
+                yes('to ann.k+1@mail.example.test.', { count: 1 }),
+                yes('анна@почта.рф'),
+                yes('ann%40a.test', { count: 1 }),
+                yes('ann%2540a.test'),
+            ],
+            negative: [no('react-dom@19.2.0'), no('@scope/pkg'), no('render@https://a.test')],
+            edge: [yes('+@a.test'), no('(@a.test'), no('a@b'), no('@a.test'), no('')],
+        },
+    [String.raw`rum/scrub.ts /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/gi`]: {
+        purpose: 'a UUID',
+        positive: [yes('a1b2c3d4-0000-4000-8000-00000000abcd', { count: 1 })],
+        negative: [no('zzzzzzzz-0000-4000-8000-00000000abcd'), no('page-1a2b3c4d5e6f7a8b'), no('')],
+        edge: [yes('A1B2C3D4-0000-4000-8000-00000000ABCD'), no('a1b2c3d4-0000-4000-8000')],
+    },
+    [String.raw`rum/scrub.ts /\+?\d(?:[ ()-]{0,2}\d){8,}/g`]: {
+        purpose: 'nine digits or more, in groups or not: a phone, a card, an account',
+        positive: [
+            yes('+996 (700) 12-34-56', { count: 1 }),
+            yes('4111 1111 1111 1111', { count: 1 }),
+            yes('0700123456'),
+        ],
+        negative: [no('30000 ms'), no('1:23456789'), no('19.2.0')],
+        edge: [no('12345678'), yes('123456789'), no('')],
+    },
+    [String.raw`rum/scrub.ts /(\/[\w.~%:[\]-]+)(?:\/\d+)+(?=[/\s"'),;:]|\.(?!\w)|$)/g`]: {
+        purpose: 'numbers in a path, the ids of a page',
+        positive: [
+            yes('/orders/9/2 x', { groups: ['/orders'], count: 1 }),
+            yes('https://a.test/u/5:1:2)', { groups: ['/u'] }),
+            yes('/u/5.', { groups: ['/u'] }),
+        ],
+        negative: [no('//5'), no('/a b/5'), no('Chrome/126'), no('/chunks/123.js'), no('1/2')],
+        edge: [no('/5'), yes('/a/5'), no('/a/5b'), no('')],
+    },
     [String.raw`shared/thresholds.ts /^\/[\w\-./[\]:]*$/`]: {
         purpose: 'a valid reported path on the server',
         positive: [yes('/'), yes('/event/:id/[slug]')],

@@ -81,7 +81,7 @@ SvelteKit, Angular, Webpack or any HTTP server.
 | Node.js for the CLI              | **22.4**                                                                                       | Tested in CI on **22, 24 and 26** (Linux, macOS, Windows). Node 20 is not supported: no global `WebSocket`, EOL.                                                                                                                                 |
 | Node.js for contributing         | **22.18**                                                                                      | Tests run `.ts` files natively; `.nvmrc` pins 26.                                                                                                                                                                                                |
 | `webview-lens/rum` (in the page) | **Chrome / Android WebView 80**, **Safari / iOS 13.4**                                         | ES2020 syntax; your bundler can transpile it lower.                                                                                                                                                                                              |
-| `webview-lens/rum/server`        | any Fetch API runtime                                                                          | Node 18+, Edge, Bun, Deno, Cloudflare Workers.                                                                                                                                                                                                   |
+| `webview-lens/rum/server`        | any Fetch API runtime                                                                          | Node 18.17+, Edge, Bun, Deno, Cloudflare Workers.                                                                                                                                                                                                |
 | Module format                    | **ES modules** (`import`)                                                                      | Types ship with the package (no `@types/webview-lens`). CommonJS `require()` works on Node 22.12+; TypeScript in a CommonJS project needs 5.8+ (TS1479 before). Details in [Getting started](docs/getting-started.md#es-modules-and-typescript). |
 | `adb`                            | Android platform-tools with `adb reverse`                                                      | Auto-detected from `ADB`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the Android SDK, `PATH` or `~/Downloads`.                                                                                                                                          |
 | Android                          | **5.0** (API 21)                                                                               | `adb reverse` (for `--hmr-port`) needs 5.0; the old `ps` of Android 5–7 is supported.                                                                                                                                                            |
@@ -191,17 +191,24 @@ import {
 } from 'webview-lens/rum';
 import { onCLS, onFCP, onINP, onLCP, onTTFB } from 'web-vitals';
 
-const context = () => ({ env: detectWebViewEnv(), release: '1.4.0' });
+// Versioned events without personal data; `preview` and `development` send nothing.
+const envelope = { environment: 'production', release: '1.4.0' };
+const context = () => ({ env: detectWebViewEnv() });
 const report = createVitalsReporter({
     endpoint: '/api/vitals',
     path: () => '/event/:id', // supports both :param and [param]
     sampleRate: 1, // lower it in production, e.g. 0.5
     context,
+    envelope,
 });
 [onCLS, onINP, onLCP, onFCP, onTTFB].forEach((on) => on(report));
 
-export const reportTiming = createTimingReporter({ endpoint: '/api/timings', context });
-captureGlobalErrors(createErrorReporter({ endpoint: '/api/client-log', context }));
+export const reportTiming = createTimingReporter({
+    endpoint: '/api/timings',
+    context,
+    envelope,
+});
+captureGlobalErrors(createErrorReporter({ endpoint: '/api/client-log', context, envelope }));
 ```
 
 <!-- /example -->

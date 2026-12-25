@@ -51,3 +51,4 @@ iPhone (WKWebView)                         │   └─ --logs:   console / exce
 
 - Клиент отправляет компактный JSON через `navigator.sendBeacon` (с fallback на `fetch(..., { keepalive: true })`), чтобы финальные CLS и INP не терялись при закрытии WebView.
 - Серверные хендлеры используют только Web Fetch API (`Request`, `Response`, `ReadableStream`) со стриминговым лимитом размера тела, адаптером `toNodeHandler`, ограниченным по памяти агрегатором (`src/rum/aggregator.ts`) и экспортом в Prometheus `/metrics`.
+- С необязательной настройкой `envelope` у события есть версия схемы, номер, окружение и релиз (`src/rum/envelope.ts`), а личные данные, query, токены и объекты вырезаются на странице и ещё раз на сервере (`src/rum/scrub.ts`).

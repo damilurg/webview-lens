@@ -2,19 +2,26 @@
 
 import type { MetricName } from '../shared/thresholds.ts';
 import { isRecord } from '../shared/utils.ts';
+import { parseEnvelope, type RumEnvironment } from './envelope.ts';
 import type { ClientLogEntry, TimingMetric, VitalMetric } from './server.ts';
 
 export interface RumAggregatorOptions {
-    /** Maximum samples retained per (name, path, env) series for quantile estimation. Default: 1000. */
+    /** Maximum samples retained per (name, path, env, environment) series for quantile estimation. Default: 1000. */
     maxSamplesPerSeries?: number;
     /** Maximum distinct series per metric family to guard against cardinality explosions. Default: 200. */
     maxSeries?: number;
 }
 
-export interface VitalSummary {
-    name: MetricName;
+interface SeriesPlace {
     path: string;
+    /** The container: tag `env` of the context, else `runtime` of the envelope, else `unknown`. */
     env: string;
+    /** Only for events with an envelope: production, lab and synthetic numbers are never mixed. */
+    environment?: RumEnvironment;
+}
+
+export interface VitalSummary extends SeriesPlace {
+    name: MetricName;
     count: number;
     goodRate: number;
     p50: number;
@@ -22,19 +29,21 @@ export interface VitalSummary {
     p95: number;
 }
 
-export interface TimingSummary {
+export interface TimingSummary extends SeriesPlace {
     name: string;
-    path: string;
-    env: string;
     count: number;
     p50: number;
     p75: number;
     p95: number;
 }
 
-export interface ErrorCounter {
-    path: string;
-    env: string;
+export interface ErrorCounter extends SeriesPlace {
+    count: number;
+}
+
+/** Page loads in browsers that cannot measure a Web Vital. It is not a value of 0 and not a good one. */
+export interface UnsupportedCounter extends Omit<SeriesPlace, 'path'> {
+    name: MetricName;
     count: number;
 }
 
@@ -42,6 +51,8 @@ export interface RumSnapshot {
     vitals: VitalSummary[];
     timings: TimingSummary[];
     errors: ErrorCounter[];
+    /** Only when an event with an envelope named one. */
+    unsupported?: UnsupportedCounter[];
 }
 
 export interface RumAggregator {
@@ -113,14 +124,32 @@ const summarizeQuantiles = (samples: readonly number[]) => {
     };
 };
 
-const extractEnv = (context?: Record<string, string>): string => context?.env ?? 'unknown';
+const seriesPlaceOf = ({
+    path,
+    context,
+    runtime,
+    environment,
+}: Pick<VitalMetric, 'path' | 'context' | 'runtime' | 'environment'>): SeriesPlace => ({
+    path,
+    env: context?.env ?? runtime ?? 'unknown',
+    ...(environment ? { environment } : {}),
+});
 
-const extractErrorLabels = (fields: Record<string, unknown>): { path: string; env: string } => {
+const seriesKeyOf = (place: Omit<SeriesPlace, 'path'> & { path?: string }, name = ''): string =>
+    [name, place.path, place.env, place.environment].join('\0');
+
+const extractErrorPlace = (fields: Record<string, unknown>): SeriesPlace => {
     const path = typeof fields.path === 'string' && fields.path ? fields.path : '/';
     const ctx = isRecord(fields.context) ? fields.context : undefined;
-    const env = typeof ctx?.env === 'string' && ctx.env ? ctx.env : 'unknown';
+    // A report without an envelope may have fields of its own under the same names.
+    const envelope = parseEnvelope(fields);
+    const env = typeof ctx?.env === 'string' && ctx.env ? ctx.env : envelope?.runtime;
 
-    return { path, env };
+    return {
+        path,
+        env: env ?? 'unknown',
+        ...(envelope ? { environment: envelope.environment } : {}),
+    };
 };
 
 /** Creates a bounded in-memory RUM aggregator with p50/p75/p95 and goodRate calculations. */
@@ -128,16 +157,42 @@ export const createRumAggregator = ({
     maxSamplesPerSeries = 1000,
     maxSeries = 200,
 }: RumAggregatorOptions = {}): RumAggregator => {
-    const vitals = new Map<string, SeriesBuffer<{ name: MetricName; path: string; env: string }>>();
-    const timings = new Map<string, SeriesBuffer<{ name: string; path: string; env: string }>>();
+    const vitals = new Map<string, SeriesBuffer<SeriesPlace & { name: MetricName }>>();
+    const timings = new Map<string, SeriesBuffer<SeriesPlace & { name: string }>>();
     const errors = new Map<string, ErrorCounter>();
+    const unsupported = new Map<string, UnsupportedCounter>();
+
+    const countOne = <C extends { count: number }>(
+        counters: Map<string, C>,
+        key: string,
+        create: () => C,
+    ): void => {
+        const existing = counters.get(key);
+
+        if (existing) {
+            existing.count += 1;
+
+            return;
+        }
+        if (counters.size < maxSeries) counters.set(key, create());
+    };
 
     const recordVital = (metric: VitalMetric): void => {
-        const env = extractEnv(metric.context);
+        const place = seriesPlaceOf(metric);
+        const { path: _path, ...browser } = place;
+
+        for (const name of metric.unsupported ?? []) {
+            countOne(unsupported, seriesKeyOf(browser, name), () => ({
+                name,
+                ...browser,
+                count: 1,
+            }));
+        }
+
         const series = getOrCreateSeries(
             vitals,
-            `${metric.name}\0${metric.path}\0${env}`,
-            () => ({ name: metric.name, path: metric.path, env }),
+            seriesKeyOf(place, metric.name),
+            () => ({ name: metric.name, ...place }),
             maxSeries,
         );
 
@@ -147,11 +202,11 @@ export const createRumAggregator = ({
     };
 
     const recordTiming = (timing: TimingMetric): void => {
-        const env = extractEnv(timing.context);
+        const place = seriesPlaceOf(timing);
         const series = getOrCreateSeries(
             timings,
-            `${timing.name}\0${timing.path}\0${env}`,
-            () => ({ name: timing.name, path: timing.path, env }),
+            seriesKeyOf(place, timing.name),
+            () => ({ name: timing.name, ...place }),
             maxSeries,
         );
 
@@ -160,17 +215,9 @@ export const createRumAggregator = ({
     };
 
     const recordError = (entry: Pick<ClientLogEntry, 'fields'>): void => {
-        const { path, env } = extractErrorLabels(entry.fields);
-        const key = `${path}\0${env}`;
-        const existing = errors.get(key);
+        const place = extractErrorPlace(entry.fields);
 
-        if (existing) {
-            existing.count += 1;
-
-            return;
-        }
-        if (errors.size >= maxSeries) return;
-        errors.set(key, { path, env, count: 1 });
+        countOne(errors, seriesKeyOf(place), () => ({ ...place, count: 1 }));
     };
 
     const snapshot = (): RumSnapshot => ({
@@ -186,12 +233,16 @@ export const createRumAggregator = ({
             ...summarizeQuantiles(s.samples),
         })),
         errors: [...errors.values()].map((e) => ({ ...e })),
+        ...(unsupported.size > 0
+            ? { unsupported: [...unsupported.values()].map((u) => ({ ...u })) }
+            : {}),
     });
 
     const reset = (): void => {
         vitals.clear();
         timings.clear();
         errors.clear();
+        unsupported.clear();
     };
 
     return { recordVital, recordTiming, recordError, snapshot, reset };
@@ -206,10 +257,12 @@ const formatLabels = (labels: Record<string, string>): string =>
         .map(([k, v]) => `${k}="${escapePromLabel(v)}"`)
         .join(',')}}`;
 
-interface QuantileEntry {
+/** The label is there only for events with an envelope, so that series of others keep their labels. */
+const environmentLabel = ({ environment }: Pick<SeriesPlace, 'environment'>) =>
+    environment ? { environment } : {};
+
+interface QuantileEntry extends SeriesPlace {
     name: string;
-    path: string;
-    env: string;
     p50: number;
     p75: number;
     p95: number;
@@ -230,7 +283,7 @@ const pushQuantileMetric = (
             ['0.95', entry.p95],
         ] as const) {
             lines.push(
-                `${metricName}${formatLabels({ name: entry.name, path: entry.path, env: entry.env, quantile: q })} ${val}`,
+                `${metricName}${formatLabels({ name: entry.name, path: entry.path, env: entry.env, ...environmentLabel(entry), quantile: q })} ${val}`,
             );
         }
     }
@@ -245,7 +298,7 @@ export const toPrometheusText = (snapshot: RumSnapshot, prefix = 'webview_lens')
         lines.push(`# TYPE ${prefix}_vital_samples_total counter`);
         for (const v of snapshot.vitals) {
             lines.push(
-                `${prefix}_vital_samples_total${formatLabels({ name: v.name, path: v.path, env: v.env })} ${v.count}`,
+                `${prefix}_vital_samples_total${formatLabels({ name: v.name, path: v.path, env: v.env, ...environmentLabel(v) })} ${v.count}`,
             );
         }
 
@@ -253,7 +306,7 @@ export const toPrometheusText = (snapshot: RumSnapshot, prefix = 'webview_lens')
         lines.push(`# TYPE ${prefix}_vital_good_rate gauge`);
         for (const v of snapshot.vitals) {
             lines.push(
-                `${prefix}_vital_good_rate${formatLabels({ name: v.name, path: v.path, env: v.env })} ${v.goodRate}`,
+                `${prefix}_vital_good_rate${formatLabels({ name: v.name, path: v.path, env: v.env, ...environmentLabel(v) })} ${v.goodRate}`,
             );
         }
 
@@ -279,7 +332,19 @@ export const toPrometheusText = (snapshot: RumSnapshot, prefix = 'webview_lens')
         lines.push(`# TYPE ${prefix}_client_errors_total counter`);
         for (const e of snapshot.errors) {
             lines.push(
-                `${prefix}_client_errors_total${formatLabels({ path: e.path, env: e.env })} ${e.count}`,
+                `${prefix}_client_errors_total${formatLabels({ path: e.path, env: e.env, ...environmentLabel(e) })} ${e.count}`,
+            );
+        }
+    }
+
+    if (snapshot.unsupported && snapshot.unsupported.length > 0) {
+        lines.push(
+            `# HELP ${prefix}_vital_unsupported_total Page loads whose browser cannot measure the Web Vital`,
+        );
+        lines.push(`# TYPE ${prefix}_vital_unsupported_total counter`);
+        for (const u of snapshot.unsupported) {
+            lines.push(
+                `${prefix}_vital_unsupported_total${formatLabels({ name: u.name, env: u.env, ...environmentLabel(u) })} ${u.count}`,
             );
         }
     }

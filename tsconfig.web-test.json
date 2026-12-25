@@ -7,5 +7,12 @@
         "lib": ["ES2023", "DOM", "DOM.Iterable"],
         "types": ["node"]
     },
-    "include": ["test/web", "examples/recipes/keyboard.ts", "src/rum", "src/viewport", "src/shared"]
+    "include": [
+        "test/web",
+        "examples/recipes/keyboard.ts",
+        "src/rum",
+        "src/node/redact.ts",
+        "src/viewport",
+        "src/shared"
+    ]
 }

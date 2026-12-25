@@ -62,6 +62,8 @@ with `Page.navigate`. The tool waits for `load` plus a settle time, reads the va
 - The server handlers use only the Fetch API (`Request`, `Response`, `ReadableStream`), so the same code runs in
   Next.js route handlers, edge runtimes, Bun, Deno and Node (`toNodeHandler`), and feed into a bounded in-memory
   aggregator (`src/rum/aggregator.ts`) with Prometheus `/metrics` export.
+- With the optional `envelope` an event has a schema version, an id, an environment and a release (`src/rum/envelope.ts`), and
+  personal data, queries, tokens and objects are cut from it in the page and again on the server (`src/rum/scrub.ts`).
 
 ## iOS WKWebView (`src/node/drivers/ios/*`)
 
