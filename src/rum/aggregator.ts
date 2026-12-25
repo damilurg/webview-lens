@@ -2,24 +2,57 @@
 
 import type { MetricName } from '../shared/thresholds.ts';
 import { isRecord } from '../shared/utils.ts';
-import { DROP_REASONS, type DropReason } from './batch.ts';
-import { parseEnvelope, type RumEnvironment } from './envelope.ts';
+import { DROP_REASONS } from './batch.ts';
+import { parseEnvelope } from './envelope.ts';
+import {
+    createReport,
+    createTally,
+    type DroppedCounter,
+    type ErrorCounter,
+    overflowOf,
+    type RumReport,
+    type SeriesOverflow,
+    type SeriesPlace,
+    type Tally,
+    type TimingTotals,
+    type UnsupportedCounter,
+    type VitalTotals,
+} from './report.ts';
 import type { ClientLogEntry, DroppedEvents, TimingMetric, VitalMetric } from './server.ts';
 
 export interface RumAggregatorOptions {
-    /** Maximum samples retained per (name, path, env, environment) series for quantile estimation. Default: 1000. */
+    /** Maximum samples retained per (name, path, env, environment, release) series for quantile estimation. Default: 1000. */
     maxSamplesPerSeries?: number;
     /** Maximum distinct series per metric family to guard against cardinality explosions. Default: 200. */
     maxSeries?: number;
+    /**
+     * Adds to `snapshot()` and `/metrics` what can be added up over several servers: the sum of the
+     * values and the number of good ones; and how many events found no room under `maxSeries`.
+     * Default false.
+     */
+    totals?: boolean;
+    /**
+     * Maximum distinct paths. The events of any further one are counted under the path `other`, so that
+     * numbers for all pages together stay whole. Default: no limit but `maxSeries`.
+     */
+    maxPaths?: number;
+    /**
+     * Keeps the numbers of each release apart, for this many releases. When one more appears, the series
+     * of the release not heard from for the longest time are removed. It needs `release` in the envelope
+     * of the reporters. Default 0: releases are not told apart.
+     */
+    maxReleases?: number;
+    /**
+     * Also counts by stretches of time of this length, for `windows()`. They start at multiples of it
+     * since 1970, so those of several servers match. Default: no windows.
+     */
+    windowMs?: number;
+    /** With `windowMs`: how many of the last windows are kept, the open one included. Default 24. */
+    maxWindows?: number;
 }
 
-interface SeriesPlace {
-    path: string;
-    /** The container: tag `env` of the context, else `runtime` of the envelope, else `unknown`. */
-    env: string;
-    /** Only for events with an envelope: production, lab and synthetic numbers are never mixed. */
-    environment?: RumEnvironment;
-}
+/** Where the events of paths beyond `maxPaths` go. A path of a page starts with a slash. */
+const OTHER_PATH = 'other';
 
 export interface VitalSummary extends SeriesPlace {
     name: MetricName;
@@ -28,6 +61,10 @@ export interface VitalSummary extends SeriesPlace {
     p50: number;
     p75: number;
     p95: number;
+    /** Only with `totals`. */
+    sum?: number;
+    /** Only with `totals`: events rated good. */
+    good?: number;
 }
 
 export interface TimingSummary extends SeriesPlace {
@@ -36,22 +73,8 @@ export interface TimingSummary extends SeriesPlace {
     p50: number;
     p75: number;
     p95: number;
-}
-
-export interface ErrorCounter extends SeriesPlace {
-    count: number;
-}
-
-/** Page loads in browsers that cannot measure a Web Vital. It is not a value of 0 and not a good one. */
-export interface UnsupportedCounter extends Omit<SeriesPlace, 'path'> {
-    name: MetricName;
-    count: number;
-}
-
-/** Events that pages gave up before the server got them: what is missing from the other numbers. */
-export interface DroppedCounter extends Omit<SeriesPlace, 'path'> {
-    reason: DropReason;
-    count: number;
+    /** Only with `totals`. */
+    sum?: number;
 }
 
 export interface RumSnapshot {
@@ -62,6 +85,8 @@ export interface RumSnapshot {
     unsupported?: UnsupportedCounter[];
     /** Only when a queue of a page (`createDelivery`) told that it gave up events. */
     dropped?: DroppedCounter[];
+    /** Only with `totals`. */
+    overflow?: SeriesOverflow;
 }
 
 export interface RumAggregator {
@@ -71,26 +96,30 @@ export interface RumAggregator {
     /** For `onDropped` of the handlers. */
     recordDropped(dropped: DroppedEvents): void;
     snapshot(): RumSnapshot;
+    /** Counts and sums since the first event, to add to those of other servers with `mergeReports`. */
+    report(): RumReport;
+    /**
+     * The same by windows of `windowMs`, the oldest first. The last one may still be open: its `to` is
+     * later than now. Windows without events are not in the list; without `windowMs` it is empty.
+     */
+    windows(): RumReport[];
     reset(): void;
 }
 
-interface SeriesBuffer<K> {
-    meta: K;
-    count: number;
-    goodCount: number;
+/** The last values of a series. */
+interface SampleBuffer {
     samples: number[];
     cursor: number;
 }
 
-const pushSample = <K>(series: SeriesBuffer<K>, value: number, limit: number): void => {
-    series.count += 1;
-    if (series.samples.length < limit) {
-        series.samples.push(value);
+const pushSample = (buffer: SampleBuffer, value: number, limit: number): void => {
+    if (buffer.samples.length < limit) {
+        buffer.samples.push(value);
 
         return;
     }
-    series.samples[series.cursor] = value;
-    series.cursor = (series.cursor + 1) % limit;
+    buffer.samples[buffer.cursor] = value;
+    buffer.cursor = (buffer.cursor + 1) % limit;
 };
 
 const quantile = (sorted: readonly number[], q: number): number => {
@@ -99,30 +128,6 @@ const quantile = (sorted: readonly number[], q: number): number => {
     const index = Math.min(sorted.length - 1, Math.ceil(q * sorted.length) - 1);
 
     return sorted[Math.max(0, index)] ?? 0;
-};
-
-const getOrCreateSeries = <K>(
-    store: Map<string, SeriesBuffer<K>>,
-    key: string,
-    createMeta: () => K,
-    maxSeries: number,
-): SeriesBuffer<K> | undefined => {
-    const existing = store.get(key);
-
-    if (existing) return existing;
-    if (store.size >= maxSeries) return undefined;
-
-    const created: SeriesBuffer<K> = {
-        meta: createMeta(),
-        count: 0,
-        goodCount: 0,
-        samples: [],
-        cursor: 0,
-    };
-
-    store.set(key, created);
-
-    return created;
 };
 
 const summarizeQuantiles = (samples: readonly number[]) => {
@@ -140,14 +145,13 @@ const seriesPlaceOf = ({
     context,
     runtime,
     environment,
-}: Pick<VitalMetric, 'path' | 'context' | 'runtime' | 'environment'>): SeriesPlace => ({
+    release,
+}: Pick<VitalMetric, 'path' | 'context' | 'runtime' | 'environment' | 'release'>): SeriesPlace => ({
     path,
     env: context?.env ?? runtime ?? 'unknown',
     ...(environment ? { environment } : {}),
+    ...(release ? { release } : {}),
 });
-
-const seriesKeyOf = (place: Omit<SeriesPlace, 'path'> & { path?: string }, name = ''): string =>
-    [name, place.path, place.env, place.environment].join('\0');
 
 const extractErrorPlace = (fields: Record<string, unknown>): SeriesPlace => {
     const path = typeof fields.path === 'string' && fields.path ? fields.path : '/';
@@ -160,77 +164,172 @@ const extractErrorPlace = (fields: Record<string, unknown>): SeriesPlace => {
         path,
         env: env ?? 'unknown',
         ...(envelope ? { environment: envelope.environment } : {}),
+        ...(envelope?.release ? { release: envelope.release } : {}),
     };
 };
+
+/** The first paths keep their names; the others share one. */
+const createPathLimit = (maxPaths: number): ((path: string) => string) => {
+    const known = new Set<string>();
+
+    return (path) => {
+        if (known.has(path)) return path;
+        if (known.size >= maxPaths) return OTHER_PATH;
+        if (maxPaths !== Infinity) known.add(path);
+
+        return path;
+    };
+};
+
+/** Counters and the paths that have names in them. */
+interface Period {
+    tally: Tally;
+    limitPath: (path: string) => string;
+}
+
+const isAtLeastOne = (value: number): boolean => Number.isFinite(value) && value >= 1;
 
 /** Creates a bounded in-memory RUM aggregator with p50/p75/p95 and goodRate calculations. */
 export const createRumAggregator = ({
     maxSamplesPerSeries = 1000,
     maxSeries = 200,
+    totals = false,
+    maxPaths = Infinity,
+    maxReleases = 0,
+    windowMs,
+    maxWindows = 24,
 }: RumAggregatorOptions = {}): RumAggregator => {
-    const vitals = new Map<string, SeriesBuffer<SeriesPlace & { name: MetricName }>>();
-    const timings = new Map<string, SeriesBuffer<SeriesPlace & { name: string }>>();
-    const errors = new Map<string, ErrorCounter>();
-    const unsupported = new Map<string, UnsupportedCounter>();
-    const dropped = new Map<string, DroppedCounter>();
+    if (windowMs !== undefined && !(isAtLeastOne(windowMs) && isAtLeastOne(maxWindows))) {
+        throw new Error('createRumAggregator: `windowMs` and `maxWindows` must be at least 1');
+    }
 
-    /** Adds the count of a new counter to the one with the same key. */
-    const addCount = <C extends { count: number }>(
-        counters: Map<string, C>,
-        key: string,
-        create: () => C,
-    ): void => {
-        const existing = counters.get(key);
+    const createPeriod = (): Period => ({
+        tally: createTally(maxSeries),
+        limitPath: createPathLimit(maxPaths),
+    });
 
-        if (existing) {
-            existing.count += create().count;
+    let whole = createPeriod();
+    let startedAt: number | undefined;
+    /** By the start of the window. */
+    const windowsByStart = new Map<number, Period>();
+    /** In the order they were last heard from. */
+    const releases = new Set<string>();
+    const buffers = new WeakMap<VitalTotals | TimingTotals, SampleBuffer>();
 
-            return;
+    /** A server with a clock set back still counts, in the window of that time. */
+    const dropOldWindows = (size: number, now: number): void => {
+        for (const start of windowsByStart.keys()) {
+            if (start + size * maxWindows <= now) windowsByStart.delete(start);
         }
-        if (counters.size < maxSeries) counters.set(key, create());
+    };
+
+    const windowAt = (size: number, now: number): Period => {
+        const start = Math.floor(now / size) * size;
+        const existing = windowsByStart.get(start);
+
+        if (existing) return existing;
+
+        const created = createPeriod();
+
+        windowsByStart.set(start, created);
+        dropOldWindows(size, now);
+
+        return created;
+    };
+
+    /** The counters an event goes to now. */
+    const openPeriods = (): Period[] => {
+        const now = Date.now();
+
+        startedAt ??= now;
+
+        return windowMs === undefined ? [whole] : [whole, windowAt(windowMs, now)];
+    };
+
+    const removeRelease = (release: string): void => {
+        const { vitals, timings, errors } = whole.tally;
+
+        releases.delete(release);
+        for (const family of [vitals, timings, errors]) {
+            family.remove((series) => series.release === release);
+        }
+    };
+
+    /** Windows are not touched: an old release leaves with them. */
+    const noteRelease = (release: string): void => {
+        releases.delete(release);
+        releases.add(release);
+        for (const oldest of releases) {
+            if (releases.size <= maxReleases) break;
+            removeRelease(oldest);
+        }
+    };
+
+    /** The place with its release only when releases are told apart. */
+    const placeOf = ({ release, ...place }: SeriesPlace): SeriesPlace => {
+        if (release === undefined || maxReleases < 1) return place;
+
+        noteRelease(release);
+
+        return { ...place, release };
+    };
+
+    const keepSample = (series: VitalTotals | TimingTotals | undefined, value: number): void => {
+        if (!series) return;
+
+        const buffer = buffers.get(series) ?? { samples: [], cursor: 0 };
+
+        buffers.set(series, buffer);
+        pushSample(buffer, value, maxSamplesPerSeries);
     };
 
     const recordVital = (metric: VitalMetric): void => {
-        const place = seriesPlaceOf(metric);
-        const { path: _path, ...browser } = place;
+        const place = placeOf(seriesPlaceOf(metric));
+        const { path, release: _release, ...browser } = place;
+        const good = metric.rating === 'good' ? 1 : 0;
 
-        for (const name of metric.unsupported ?? []) {
-            addCount(unsupported, seriesKeyOf(browser, name), () => ({
-                name,
-                ...browser,
+        for (const period of openPeriods()) {
+            const { tally, limitPath } = period;
+
+            for (const name of metric.unsupported ?? []) {
+                tally.unsupported.add({ name, ...browser, count: 1 });
+            }
+
+            const series = tally.vitals.add({
+                name: metric.name,
+                ...place,
+                path: limitPath(path),
                 count: 1,
-            }));
+                sum: metric.value,
+                good,
+            });
+
+            if (period === whole) keepSample(series, metric.value);
         }
-
-        const series = getOrCreateSeries(
-            vitals,
-            seriesKeyOf(place, metric.name),
-            () => ({ name: metric.name, ...place }),
-            maxSeries,
-        );
-
-        if (!series) return;
-        pushSample(series, metric.value, maxSamplesPerSeries);
-        if (metric.rating === 'good') series.goodCount += 1;
     };
 
     const recordTiming = (timing: TimingMetric): void => {
-        const place = seriesPlaceOf(timing);
-        const series = getOrCreateSeries(
-            timings,
-            seriesKeyOf(place, timing.name),
-            () => ({ name: timing.name, ...place }),
-            maxSeries,
-        );
+        const place = placeOf(seriesPlaceOf(timing));
 
-        if (!series) return;
-        pushSample(series, timing.duration, maxSamplesPerSeries);
+        for (const period of openPeriods()) {
+            const series = period.tally.timings.add({
+                name: timing.name,
+                ...place,
+                path: period.limitPath(place.path),
+                count: 1,
+                sum: timing.duration,
+            });
+
+            if (period === whole) keepSample(series, timing.duration);
+        }
     };
 
     const recordError = (entry: Pick<ClientLogEntry, 'fields'>): void => {
-        const place = extractErrorPlace(entry.fields);
+        const place = placeOf(extractErrorPlace(entry.fields));
 
-        addCount(errors, seriesKeyOf(place), () => ({ ...place, count: 1 }));
+        for (const { tally, limitPath } of openPeriods()) {
+            tally.errors.add({ ...place, path: limitPath(place.path), count: 1 });
+        }
     };
 
     const recordDropped = ({ counts, runtime, environment }: DroppedEvents): void => {
@@ -240,38 +339,80 @@ export const createRumAggregator = ({
             const count = counts[reason] ?? 0;
 
             if (count === 0) continue;
-            addCount(dropped, seriesKeyOf(place, reason), () => ({ reason, ...place, count }));
+            for (const { tally } of openPeriods()) tally.dropped.add({ reason, ...place, count });
         }
     };
 
-    const snapshot = (): RumSnapshot => ({
-        vitals: [...vitals.values()].map((s) => ({
-            ...s.meta,
-            count: s.count,
-            goodRate: s.count > 0 ? Math.round((s.goodCount / s.count) * 1000) / 1000 : 0,
-            ...summarizeQuantiles(s.samples),
-        })),
-        timings: [...timings.values()].map((s) => ({
-            ...s.meta,
-            count: s.count,
-            ...summarizeQuantiles(s.samples),
-        })),
-        errors: [...errors.values()].map((e) => ({ ...e })),
-        ...(unsupported.size > 0
-            ? { unsupported: [...unsupported.values()].map((u) => ({ ...u })) }
-            : {}),
-        ...(dropped.size > 0 ? { dropped: [...dropped.values()].map((d) => ({ ...d })) } : {}),
-    });
+    const samplesOf = (series: VitalTotals | TimingTotals): readonly number[] =>
+        buffers.get(series)?.samples ?? [];
 
-    const reset = (): void => {
-        vitals.clear();
-        timings.clear();
-        errors.clear();
-        unsupported.clear();
-        dropped.clear();
+    const snapshot = (): RumSnapshot => {
+        const { tally } = whole;
+        const unsupported = tally.unsupported.list();
+        const dropped = tally.dropped.list();
+
+        return {
+            vitals: Array.from(tally.vitals.values(), (series) => {
+                const { count, sum, good, ...labels } = series;
+
+                return {
+                    ...labels,
+                    count,
+                    goodRate: Math.round((good / count) * 1000) / 1000,
+                    ...summarizeQuantiles(samplesOf(series)),
+                    ...(totals ? { sum, good } : {}),
+                };
+            }),
+            timings: Array.from(tally.timings.values(), (series) => {
+                const { count, sum, ...labels } = series;
+
+                return {
+                    ...labels,
+                    count,
+                    ...summarizeQuantiles(samplesOf(series)),
+                    ...(totals ? { sum } : {}),
+                };
+            }),
+            errors: tally.errors.list(),
+            ...(unsupported.length > 0 ? { unsupported } : {}),
+            ...(dropped.length > 0 ? { dropped } : {}),
+            ...(totals ? { overflow: overflowOf(tally) } : {}),
+        };
     };
 
-    return { recordVital, recordTiming, recordError, recordDropped, snapshot, reset };
+    const report = (): RumReport => {
+        const now = Date.now();
+
+        return createReport(whole.tally, startedAt ?? now, now);
+    };
+
+    const windows = (): RumReport[] => {
+        if (windowMs === undefined) return [];
+
+        dropOldWindows(windowMs, Date.now());
+
+        return [...windowsByStart]
+            .sort(([a], [b]) => a - b)
+            .map(([start, { tally }]) => createReport(tally, start, start + windowMs));
+    };
+
+    const reset = (): void => {
+        whole = createPeriod();
+        startedAt = undefined;
+        windowsByStart.clear();
+        releases.clear();
+    };
+
+    return {
+        recordVital,
+        recordTiming,
+        recordError,
+        recordDropped,
+        snapshot,
+        report,
+        windows,
+        reset,
+    };
 };
 
 /** Escapes a Prometheus label value per the exposition text format spec. */
@@ -283,9 +424,14 @@ const formatLabels = (labels: Record<string, string>): string =>
         .map(([k, v]) => `${k}="${escapePromLabel(v)}"`)
         .join(',')}}`;
 
-/** The label is there only for events with an envelope, so that series of others keep their labels. */
-const environmentLabel = ({ environment }: Pick<SeriesPlace, 'environment'>) =>
-    environment ? { environment } : {};
+/** Labels only for the events that have them, so that series of others keep their labels. */
+const envelopeLabels = ({
+    environment,
+    release,
+}: Pick<SeriesPlace, 'environment' | 'release'>) => ({
+    ...(environment ? { environment } : {}),
+    ...(release ? { release } : {}),
+});
 
 interface QuantileEntry extends SeriesPlace {
     name: string;
@@ -309,9 +455,43 @@ const pushQuantileMetric = (
             ['0.95', entry.p95],
         ] as const) {
             lines.push(
-                `${metricName}${formatLabels({ name: entry.name, path: entry.path, env: entry.env, ...environmentLabel(entry), quantile: q })} ${val}`,
+                `${metricName}${formatLabels({ name: entry.name, path: entry.path, env: entry.env, ...envelopeLabels(entry), quantile: q })} ${val}`,
             );
         }
+    }
+};
+
+interface TotalsEntry extends SeriesPlace {
+    name: string;
+    count: number;
+    sum?: number;
+}
+
+/**
+ * Counters, so unlike the quantiles they can be added up over servers and over time. Nothing for a
+ * snapshot without `totals`.
+ */
+const pushTotals = (
+    lines: string[],
+    metricName: string,
+    help: string,
+    entries: readonly TotalsEntry[],
+): void => {
+    const known = entries.filter((entry) => entry.sum !== undefined);
+
+    if (known.length === 0) return;
+    lines.push(`# HELP ${metricName} ${help}`);
+    lines.push(`# TYPE ${metricName} summary`);
+    for (const entry of known) {
+        const labels = formatLabels({
+            name: entry.name,
+            path: entry.path,
+            env: entry.env,
+            ...envelopeLabels(entry),
+        });
+
+        lines.push(`${metricName}_sum${labels} ${entry.sum}`);
+        lines.push(`${metricName}_count${labels} ${entry.count}`);
     }
 };
 
@@ -324,7 +504,7 @@ export const toPrometheusText = (snapshot: RumSnapshot, prefix = 'webview_lens')
         lines.push(`# TYPE ${prefix}_vital_samples_total counter`);
         for (const v of snapshot.vitals) {
             lines.push(
-                `${prefix}_vital_samples_total${formatLabels({ name: v.name, path: v.path, env: v.env, ...environmentLabel(v) })} ${v.count}`,
+                `${prefix}_vital_samples_total${formatLabels({ name: v.name, path: v.path, env: v.env, ...envelopeLabels(v) })} ${v.count}`,
             );
         }
 
@@ -332,7 +512,7 @@ export const toPrometheusText = (snapshot: RumSnapshot, prefix = 'webview_lens')
         lines.push(`# TYPE ${prefix}_vital_good_rate gauge`);
         for (const v of snapshot.vitals) {
             lines.push(
-                `${prefix}_vital_good_rate${formatLabels({ name: v.name, path: v.path, env: v.env, ...environmentLabel(v) })} ${v.goodRate}`,
+                `${prefix}_vital_good_rate${formatLabels({ name: v.name, path: v.path, env: v.env, ...envelopeLabels(v) })} ${v.goodRate}`,
             );
         }
 
@@ -342,6 +522,24 @@ export const toPrometheusText = (snapshot: RumSnapshot, prefix = 'webview_lens')
             'Web Vital quantile value',
             snapshot.vitals,
         );
+        pushTotals(
+            lines,
+            `${prefix}_vital`,
+            'Web Vital values: milliseconds, no unit for CLS',
+            snapshot.vitals,
+        );
+
+        const rated = snapshot.vitals.filter((v) => v.good !== undefined);
+
+        if (rated.length > 0) {
+            lines.push(`# HELP ${prefix}_vital_good_total Web Vital samples rated good`);
+            lines.push(`# TYPE ${prefix}_vital_good_total counter`);
+            for (const v of rated) {
+                lines.push(
+                    `${prefix}_vital_good_total${formatLabels({ name: v.name, path: v.path, env: v.env, ...envelopeLabels(v) })} ${v.good}`,
+                );
+            }
+        }
     }
 
     if (snapshot.timings.length > 0) {
@@ -351,6 +549,7 @@ export const toPrometheusText = (snapshot: RumSnapshot, prefix = 'webview_lens')
             'Custom timing quantile in milliseconds',
             snapshot.timings,
         );
+        pushTotals(lines, `${prefix}_timing`, 'Custom timings in milliseconds', snapshot.timings);
     }
 
     if (snapshot.errors.length > 0) {
@@ -358,7 +557,7 @@ export const toPrometheusText = (snapshot: RumSnapshot, prefix = 'webview_lens')
         lines.push(`# TYPE ${prefix}_client_errors_total counter`);
         for (const e of snapshot.errors) {
             lines.push(
-                `${prefix}_client_errors_total${formatLabels({ path: e.path, env: e.env, ...environmentLabel(e) })} ${e.count}`,
+                `${prefix}_client_errors_total${formatLabels({ path: e.path, env: e.env, ...envelopeLabels(e) })} ${e.count}`,
             );
         }
     }
@@ -370,7 +569,7 @@ export const toPrometheusText = (snapshot: RumSnapshot, prefix = 'webview_lens')
         lines.push(`# TYPE ${prefix}_vital_unsupported_total counter`);
         for (const u of snapshot.unsupported) {
             lines.push(
-                `${prefix}_vital_unsupported_total${formatLabels({ name: u.name, env: u.env, ...environmentLabel(u) })} ${u.count}`,
+                `${prefix}_vital_unsupported_total${formatLabels({ name: u.name, env: u.env, ...envelopeLabels(u) })} ${u.count}`,
             );
         }
     }
@@ -382,8 +581,18 @@ export const toPrometheusText = (snapshot: RumSnapshot, prefix = 'webview_lens')
         lines.push(`# TYPE ${prefix}_events_dropped_total counter`);
         for (const d of snapshot.dropped) {
             lines.push(
-                `${prefix}_events_dropped_total${formatLabels({ reason: d.reason, env: d.env, ...environmentLabel(d) })} ${d.count}`,
+                `${prefix}_events_dropped_total${formatLabels({ reason: d.reason, env: d.env, ...envelopeLabels(d) })} ${d.count}`,
             );
+        }
+    }
+
+    if (snapshot.overflow) {
+        lines.push(
+            `# HELP ${prefix}_series_overflow_total Events left out of the other numbers: no room for a new series`,
+        );
+        lines.push(`# TYPE ${prefix}_series_overflow_total counter`);
+        for (const [family, count] of Object.entries(snapshot.overflow)) {
+            lines.push(`${prefix}_series_overflow_total${formatLabels({ family })} ${count}`);
         }
     }
 

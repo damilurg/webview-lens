@@ -109,7 +109,7 @@ export const server = http.createServer((req, res) => {
 
 <!-- /example -->
 
-Exported series (default prefix `webview_lens`): `webview_lens_vital_samples_total` (counter), `webview_lens_vital_good_rate`, `webview_lens_vital_quantile` and `webview_lens_timing_quantile` (gauges with a `quantile` label), `webview_lens_client_errors_total` (counter). Events with an [envelope](#envelope-versioned-events-without-personal-data) add an `environment` label and `webview_lens_vital_unsupported_total` (counter).
+Exported series (default prefix `webview_lens`): `webview_lens_vital_samples_total` (counter), `webview_lens_vital_good_rate`, `webview_lens_vital_quantile` and `webview_lens_timing_quantile` (gauges with a `quantile` label), `webview_lens_client_errors_total` (counter). Events with an [envelope](#envelope-versioned-events-without-personal-data) add an `environment` label and `webview_lens_vital_unsupported_total` (counter). For several servers, releases and sums see [below](#several-servers-releases-and-windows-of-time).
 
 ## Envelope: versioned events without personal data
 
@@ -276,9 +276,74 @@ Without `timeout` a request waits as long as the callback does. With it the page
 
 ### Not covered
 
-These options do not make numbers true: whoever may post can post plausible values. Nothing here limits how many different paths a stranger can send; the aggregator keeps to `maxSeries`. For real floods use the limits of your proxy or CDN: they answer before Node.js does.
+These options do not make numbers true: whoever may post can post plausible values. Nothing here limits how many different paths a stranger can send; the aggregator keeps to `maxSeries`, and [`maxPaths`](#several-servers-releases-and-windows-of-time) keeps such paths from taking the room of real ones. For real floods use the limits of your proxy or CDN: they answer before Node.js does.
 
 Covered by tests: 8000 random and broken bodies, and 3000 requests over 50 connections to a local HTTP server. Not checked under production load, in a real browser or on a phone.
+
+## Several servers, releases and windows of time
+
+`webview_lens_vital_quantile` is the p75 of one process, over the last `maxSamplesPerSeries` values of a series. With several servers it cannot be put together: **the average of their p75 is not the p75 of all users**. What can be added up is counts and sums, and the options below give them. Each is off by default, and without them `snapshot()` and `/metrics` are what they were:
+
+```ts
+const rum = createRumAggregator({
+    totals: true,
+    maxPaths: 30,
+    maxReleases: 5,
+    windowMs: 3_600_000, // an hour
+});
+```
+
+| Option        | Default  | What it does                                                                                                                                                                                                               |
+| ------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `totals`      | `false`  | `sum` of the values and the number of `good` ones for each series, and `overflow`: events that found no room under `maxSeries`                                                                                             |
+| `maxPaths`    | no limit | Paths that keep their names. Events of any further path are counted under `path="other"`, so numbers for all pages stay whole                                                                                              |
+| `maxReleases` | 0        | Tells releases apart, with a `release` label, for this many of them. One more removes the release not heard from for the longest time. Needs `release` in the [envelope](#envelope-versioned-events-without-personal-data) |
+| `windowMs`    | none     | Also counts by windows of this length, for `windows()`                                                                                                                                                                     |
+| `maxWindows`  | 24       | How many of the last windows are kept, the open one included                                                                                                                                                               |
+
+### With Prometheus
+
+`totals: true` adds counters: `webview_lens_vital_sum` and `_count`, `webview_lens_vital_good_total`, `webview_lens_timing_sum` and `_count`, `webview_lens_series_overflow_total{family}`. Prometheus adds them up over servers and cuts time itself, so `windowMs` is not needed for it. The share of good LCP over the last hour, for each release:
+
+```text
+  sum by (release) (rate(webview_lens_vital_good_total{name="LCP",environment="production"}[1h]))
+/ sum by (release) (rate(webview_lens_vital_samples_total{name="LCP",environment="production"}[1h]))
+```
+
+If `webview_lens_series_overflow_total` grows, events are being left out: raise `maxSeries` or set `maxPaths`. A page needs up to five series, one for each metric, times the containers and the releases.
+
+### Without Prometheus
+
+Each server gives a report, plain JSON, and `mergeReports` adds them up:
+
+```ts
+import { mergeReports } from 'webview-lens/rum/server';
+
+// On each server, on an address that only yours can reach:
+export const GET = () => Response.json({ total: rum.report(), windows: rum.windows() });
+
+// Where they are collected:
+const all = mergeReports(answers.map(({ total }) => total));
+const lcp = all.vitals.filter(
+    ({ name, release, environment }) =>
+        name === 'LCP' && release === '1.5.0' && environment === 'production',
+);
+```
+
+- Series with the same labels become one: `count`, `sum`, `good`. `good / count` is then the exact share of good ones over all servers, `sum / count` the mean. Give all servers the same options, or the labels do not match.
+- The order does not matter, and a merged report can be merged again. The same report given twice counts twice.
+- `report()` counts from the first event after the start of the process, or after `reset()`. A restart begins again from nothing.
+- `windows()` starts windows at multiples of `windowMs` since 1970, so the hours of all servers are the same hours. Pick the ones you need by `from` and `to`, then merge: `mergeReports(windows.filter(({ to }) => to <= Date.now()))` leaves out the one still open. To keep history, store each window once, when it is over.
+- An event belongs to the window in which the server **received** it. The queue of a page may bring it minutes later.
+- Each window has its own `maxSeries` and `maxPaths`, so what a flood of made-up paths filled is free again in the next one.
+
+### What the numbers cannot say
+
+- **There is no p75 over several servers yet.** It needs a histogram, which this version does not have. The share of good ones is exact and answers the same question against the web.dev threshold: p75 is good when at least 75% are good.
+- `good` is the rating of the page; `recalculateRating: true` on `createVitalsHandler` takes it from the value.
+- One absurd value from a stranger spoils a sum and the mean, but moves the share of good ones by one event.
+
+Covered by tests: events spread at random over three aggregators give the same numbers as one that got them all. Not checked with a real Prometheus, on separate machines or under production load.
 
 ## Note on iOS WKWebView Metrics
 

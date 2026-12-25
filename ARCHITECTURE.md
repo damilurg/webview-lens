@@ -60,7 +60,8 @@ src/
                          event, scrub.ts what is cut from its texts, both run in the page and on the server;
                          delivery.ts the queue of the page (states and pauses; the page itself is a parameter),
                          batch.ts what it sends, beacon.ts sendBeacon and fetch;
-                         guard.ts what a handler asks before it reads a body (origin, rate, the app's check)
+                         guard.ts what a handler asks before it reads a body (origin, rate, the app's check);
+                         report.ts counts and sums that add up over servers, used by the aggregator too
   viewport/              browser keyboard/viewport helpers (Edge-safe)
   shared/                code both sides use: decoders, thresholds, utils (Edge-safe)
 ```
@@ -175,5 +176,8 @@ assumptions. New protocol code starts from a capture on a device (`--log-file` h
 - **To what the handlers of RUM turn away** (`rum/guard.ts`): off by default, asked before the body is read, and a request that
   is turned away reaches no callback and no memory of events. A new reason goes to `onRefused`: `RejectReason` of `onReject`
   is public, and an app may list all its values.
+- **To the numbers of RUM** (`rum/report.ts`): only what can be added goes into a report, so no quantile and no rate.
+  An event is added by the same code as a report, so that several servers give what one would. A change after which
+  reports of two versions must not be added is a new `webview-lens/report-N`.
 - **A browser module:** a folder under `src/`, an entry in `package.json` `exports`, the Edge-safe
   invariant extended to it.

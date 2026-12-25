@@ -24,8 +24,6 @@ import { isRecord } from '../shared/utils.ts';
 export {
     createMetricsHandler,
     createRumAggregator,
-    type DroppedCounter,
-    type ErrorCounter,
     escapePromLabel,
     type MetricsHandlerOptions,
     type RumAggregator,
@@ -33,9 +31,19 @@ export {
     type RumSnapshot,
     type TimingSummary,
     toPrometheusText,
-    type UnsupportedCounter,
     type VitalSummary,
 } from './aggregator.ts';
+export {
+    type DroppedCounter,
+    type ErrorCounter,
+    mergeReports,
+    RUM_REPORT_SCHEMA,
+    type RumReport,
+    type SeriesOverflow,
+    type TimingTotals,
+    type UnsupportedCounter,
+    type VitalTotals,
+} from './report.ts';
 import { batchOf, type DroppedCounts, type RumBatch } from './batch.ts';
 import { sanitizePath, type TimingPayload, type VitalPayload } from './context.ts';
 import {
