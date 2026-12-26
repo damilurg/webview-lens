@@ -165,16 +165,43 @@ describe('keepFocusedInputVisible', () => {
         assert.deepEqual(scrolls, []);
     });
 
-    // F-3: `onFocus` starts a 350 ms timer that stop() does not clear, so the page is
-    // still scrolled after it. This states the expected behaviour and is not a norm: when it passes,
-    // drop `todo`.
-    it('stop() right after a focus does not scroll the page 350 ms later', { todo: 'F-3' }, () => {
+    it('checks after every focus, also when the next one comes before the first check', () => {
+        const { doc, win, scrolls, focusIn } = setup(508);
+
+        doc.activeElement = new FakeField({ top: 600, bottom: 640 });
+        keepFocusedInputVisible({ win });
+        focusIn();
+        mock.timers.tick(200);
+        focusIn();
+        mock.timers.tick(150);
+        assert.equal(scrolls.length, 1, '350 ms after the first focus');
+        mock.timers.tick(200);
+        assert.equal(scrolls.length, 2, '350 ms after the second focus');
+    });
+
+    it('stop() right after a focus does not scroll the page 350 ms later', () => {
         const { doc, win, scrolls, focusIn } = setup(508);
 
         doc.activeElement = new FakeField({ top: 600, bottom: 640 });
 
         const stop = keepFocusedInputVisible({ win });
 
+        focusIn();
+        stop();
+        mock.timers.tick(1000);
+
+        assert.deepEqual(scrolls, []);
+    });
+
+    it('stop() cancels the check of every focus that is still waiting, not only of the last one', () => {
+        const { doc, win, scrolls, focusIn } = setup(508);
+
+        doc.activeElement = new FakeField({ top: 600, bottom: 640 });
+
+        const stop = keepFocusedInputVisible({ win });
+
+        focusIn();
+        mock.timers.tick(200);
         focusIn();
         stop();
         mock.timers.tick(1000);
