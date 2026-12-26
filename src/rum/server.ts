@@ -50,6 +50,24 @@ export {
     type UnsupportedCounter,
     type VitalTotals,
 } from './report.ts';
+export {
+    createPrometheusSink,
+    type PrometheusSink,
+    type PrometheusSinkOptions,
+} from './prometheus.ts';
+export {
+    createMetricsPipeline,
+    type ErrorMetric,
+    type MetricBatch,
+    type MetricEvent,
+    type MetricsPipeline,
+    type MetricsPipelineOptions,
+    type MetricsSink,
+    type PipelineStats,
+    type SinkFailure,
+    type SinkStats,
+    type SinkWriteResult,
+} from './sinks.ts';
 import { batchOf, type DroppedCounts, type RumBatch } from './batch.ts';
 import { sanitizePath, type TimingPayload, type VitalPayload } from './context.ts';
 import {

@@ -62,7 +62,9 @@ src/
                          batch.ts what it sends, beacon.ts sendBeacon and fetch;
                          guard.ts what a handler asks before it reads a body (origin, rate, the app's check);
                          report.ts counts and sums that add up over servers, used by the aggregator too;
-                         histogram.ts the buckets and the quantile found from them
+                         histogram.ts the buckets and the quantile found from them;
+                         sinks.ts the queues between the handlers and the storages, prometheus.ts the storage that
+                         is scraped; backoff.ts the pauses, for the queue of the page too
   viewport/              browser keyboard/viewport helpers (Edge-safe)
   shared/                code both sides use: decoders, thresholds, utils (Edge-safe)
 ```
@@ -181,5 +183,9 @@ assumptions. New protocol code starts from a capture on a device (`--log-file` h
   An event is added by the same code as a report, so that several servers give what one would. A change after which
   reports of two versions must not be added is a new `webview-lens/report-N`; other bounds of the histogram
   (`rum/histogram.ts`) are such a change.
+- **A sink of RUM** (`MetricsSink`, `rum/sinks.ts`): a factory `create…Sink` that returns the contract, with `fetch` as a
+  parameter where it sends. It keeps the environments apart, throws for what may pass later, returns `refused` for what
+  never will, and stops at the signal; queues, pauses and counts belong to the pipeline. `test/helpers/sink-contract.ts` runs
+  on every one. No client library: `rum/server.ts` stays without dependencies and Edge-safe (`test/rum-edge.test.ts`).
 - **A browser module:** a folder under `src/`, an entry in `package.json` `exports`, the Edge-safe
   invariant extended to it.

@@ -6,6 +6,7 @@
 // While the page is on screen a batch goes with `fetch`, whose answer says that it arrived. When the page
 // is left there is no one to read an answer: sendBeacon only says that the browser took the body.
 
+import { MAX_ATTEMPTS, pauseAfter } from './backoff.ts';
 import { addDropped, type DroppedCounts, type DropReason, encodeBatch } from './batch.ts';
 import { isServerRuntime, postKeepalive, sendAsBeacon, type Transport } from './beacon.ts';
 import { createRandomId } from './envelope.ts';
@@ -80,13 +81,6 @@ const HEADER_BYTES = 256;
 /** A request without an answer for so long counts as failed: a dead mobile network says nothing. */
 const ANSWER_TIMEOUT_MS = 15_000;
 
-/** Pauses after failures: 5 s, 10 s, 20 s and so on, up to 5 minutes. */
-const FIRST_PAUSE_MS = 5000;
-const LONGEST_PAUSE_MS = 5 * 60_000;
-
-/** Attempts at one batch: some eight minutes of a server that is down. Those made offline are free. */
-const MAX_ATTEMPTS = 8;
-
 /** In place of a status when there was no answer. */
 const NO_ANSWER = 0;
 
@@ -99,10 +93,6 @@ const holdOf = ({ headers }: Response): Pick<Answer, 'retryAfterMs'> => {
 
     return /^\d+$/.test(seconds) ? { retryAfterMs: Number(seconds) * 1000 } : {};
 };
-
-/** Half of the pause is random, so that pages do not come back all at once to a server that was down. */
-const pauseAfter = (failures: number): number =>
-    Math.min(LONGEST_PAUSE_MS, FIRST_PAUSE_MS * 2 ** (failures - 1)) * (0.5 + Math.random() / 2);
 
 /** An answer after which the same body may pass later. */
 const isTemporary = (status: number): boolean =>
@@ -317,6 +307,7 @@ export const createDeliveryIn = (
 
         lane.failures += 1;
         lane.heldUntil = Date.now() + retryAfterMs;
+        // Attempts made offline are free.
         if (!page.isOffline()) batch.attempts += 1;
         // A server without batches does not notice that it gets an event for the second time.
         if (!isSingle && batch.attempts < MAX_ATTEMPTS) {

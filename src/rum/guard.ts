@@ -123,7 +123,7 @@ export type WithinBudget = <T>(
 ) => Promise<{ timedOut: false; value: T } | { timedOut: true }>;
 
 /** Timers take no longer time. */
-const LONGEST_TIMER_MS = 2 ** 31 - 1;
+export const LONGEST_TIMER_MS = 2 ** 31 - 1;
 
 /** Time for all the waits of one request together. */
 export const createBudget = (timeout: number | undefined): WithinBudget => {

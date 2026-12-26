@@ -1,0 +1,1403 @@
+{
+    "uid": "webview-lens-rum",
+    "title": "WebView Lens: real users",
+    "description": "Web Vitals, timings and errors from createPrometheusSink of webview-lens/rum/server.",
+    "tags": ["webview-lens", "web-vitals", "rum"],
+    "schemaVersion": 39,
+    "version": 1,
+    "editable": true,
+    "graphTooltip": 1,
+    "timezone": "",
+    "refresh": "1m",
+    "time": {
+        "from": "now-24h",
+        "to": "now"
+    },
+    "timepicker": {},
+    "annotations": {
+        "list": []
+    },
+    "links": [],
+    "templating": {
+        "list": [
+            {
+                "type": "datasource",
+                "name": "datasource",
+                "label": "Prometheus",
+                "query": "prometheus",
+                "multi": false,
+                "includeAll": false,
+                "current": {}
+            },
+            {
+                "type": "custom",
+                "name": "namespace",
+                "label": "Numbers of",
+                "description": "Never added together: each has metric names of its own.",
+                "query": "Real users : webview_lens,Lab : webview_lens_lab,Synthetic : webview_lens_synthetic",
+                "multi": false,
+                "includeAll": false,
+                "current": {
+                    "text": "Real users",
+                    "value": "webview_lens"
+                },
+                "options": [
+                    {
+                        "text": "Real users",
+                        "value": "webview_lens",
+                        "selected": true
+                    },
+                    {
+                        "text": "Lab",
+                        "value": "webview_lens_lab",
+                        "selected": false
+                    },
+                    {
+                        "text": "Synthetic",
+                        "value": "webview_lens_synthetic",
+                        "selected": false
+                    }
+                ]
+            },
+            {
+                "type": "custom",
+                "name": "metric",
+                "label": "Metric",
+                "description": "CLS has no unit and a panel of its own.",
+                "query": "LCP,INP,FCP,TTFB",
+                "multi": false,
+                "includeAll": false,
+                "current": {
+                    "text": "LCP",
+                    "value": "LCP"
+                },
+                "options": [
+                    {
+                        "text": "LCP",
+                        "value": "LCP",
+                        "selected": true
+                    },
+                    {
+                        "text": "INP",
+                        "value": "INP",
+                        "selected": false
+                    },
+                    {
+                        "text": "FCP",
+                        "value": "FCP",
+                        "selected": false
+                    },
+                    {
+                        "text": "TTFB",
+                        "value": "TTFB",
+                        "selected": false
+                    }
+                ]
+            },
+            {
+                "type": "query",
+                "name": "env",
+                "label": "Container",
+                "datasource": {
+                    "type": "prometheus",
+                    "uid": "${datasource}"
+                },
+                "query": {
+                    "query": "label_values(${namespace}_vital_count, env)",
+                    "refId": "env"
+                },
+                "definition": "label_values(${namespace}_vital_count, env)",
+                "refresh": 2,
+                "sort": 2,
+                "multi": true,
+                "includeAll": true,
+                "allValue": ".*",
+                "current": {
+                    "text": ["All"],
+                    "value": ["$__all"]
+                }
+            },
+            {
+                "type": "query",
+                "name": "release",
+                "label": "Release",
+                "datasource": {
+                    "type": "prometheus",
+                    "uid": "${datasource}"
+                },
+                "query": {
+                    "query": "label_values(${namespace}_vital_count, release)",
+                    "refId": "release"
+                },
+                "definition": "label_values(${namespace}_vital_count, release)",
+                "refresh": 2,
+                "sort": 2,
+                "multi": true,
+                "includeAll": true,
+                "allValue": ".*",
+                "current": {
+                    "text": ["All"],
+                    "value": ["$__all"]
+                }
+            },
+            {
+                "type": "query",
+                "name": "path",
+                "label": "Page",
+                "datasource": {
+                    "type": "prometheus",
+                    "uid": "${datasource}"
+                },
+                "query": {
+                    "query": "label_values(${namespace}_vital_count, path)",
+                    "refId": "path"
+                },
+                "definition": "label_values(${namespace}_vital_count, path)",
+                "refresh": 2,
+                "sort": 2,
+                "multi": true,
+                "includeAll": true,
+                "allValue": ".*",
+                "current": {
+                    "text": ["All"],
+                    "value": ["$__all"]
+                }
+            },
+            {
+                "type": "custom",
+                "name": "window",
+                "label": "Window",
+                "description": "How much time each point of a line covers.",
+                "query": "15m,1h,6h,1d",
+                "multi": false,
+                "includeAll": false,
+                "current": {
+                    "text": "1h",
+                    "value": "1h"
+                },
+                "options": [
+                    {
+                        "text": "15m",
+                        "value": "15m",
+                        "selected": false
+                    },
+                    {
+                        "text": "1h",
+                        "value": "1h",
+                        "selected": true
+                    },
+                    {
+                        "text": "6h",
+                        "value": "6h",
+                        "selected": false
+                    },
+                    {
+                        "text": "1d",
+                        "value": "1d",
+                        "selected": false
+                    }
+                ]
+            },
+            {
+                "type": "custom",
+                "name": "min_events",
+                "label": "At least events",
+                "description": "With fewer events a p75 is not shown.",
+                "query": "0,50,100,500",
+                "multi": false,
+                "includeAll": false,
+                "current": {
+                    "text": "100",
+                    "value": "100"
+                },
+                "options": [
+                    {
+                        "text": "0",
+                        "value": "0",
+                        "selected": false
+                    },
+                    {
+                        "text": "50",
+                        "value": "50",
+                        "selected": false
+                    },
+                    {
+                        "text": "100",
+                        "value": "100",
+                        "selected": true
+                    },
+                    {
+                        "text": "500",
+                        "value": "500",
+                        "selected": false
+                    }
+                ]
+            }
+        ]
+    },
+    "panels": [
+        {
+            "id": 1,
+            "type": "row",
+            "title": "Real speed: p75 over the chosen time",
+            "collapsed": false,
+            "gridPos": {
+                "x": 0,
+                "y": 0,
+                "w": 24,
+                "h": 1
+            },
+            "panels": []
+        },
+        {
+            "id": 2,
+            "type": "stat",
+            "title": "LCP, p75",
+            "description": "The largest element is on screen. Green is good and red is poor by web.dev. Empty: fewer than `min_events` events.",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+            },
+            "gridPos": {
+                "x": 0,
+                "y": 1,
+                "w": 5,
+                "h": 4
+            },
+            "targets": [
+                {
+                    "refId": "A",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "histogram_quantile(0.75, sum by (le) (rate(${namespace}_vital_bucket{name=\"LCP\",env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$__range])))\nand on () (sum (increase(${namespace}_vital_count{name=\"LCP\",env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$__range])) >= $min_events)",
+                    "legendFormat": "LCP",
+                    "instant": true,
+                    "range": false,
+                    "format": "time_series"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "ms",
+                    "noValue": "too few events",
+                    "decimals": 0,
+                    "color": {
+                        "mode": "thresholds"
+                    },
+                    "thresholds": {
+                        "mode": "absolute",
+                        "steps": [
+                            {
+                                "color": "green",
+                                "value": null
+                            },
+                            {
+                                "color": "orange",
+                                "value": 2500
+                            },
+                            {
+                                "color": "red",
+                                "value": 4000
+                            }
+                        ]
+                    }
+                },
+                "overrides": []
+            },
+            "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "textMode": "value",
+                "reduceOptions": {
+                    "calcs": ["lastNotNull"],
+                    "fields": "",
+                    "values": false
+                }
+            }
+        },
+        {
+            "id": 3,
+            "type": "stat",
+            "title": "INP, p75",
+            "description": "Answer to a tap. Green is good and red is poor by web.dev. Empty: fewer than `min_events` events.",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+            },
+            "gridPos": {
+                "x": 5,
+                "y": 1,
+                "w": 5,
+                "h": 4
+            },
+            "targets": [
+                {
+                    "refId": "A",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "histogram_quantile(0.75, sum by (le) (rate(${namespace}_vital_bucket{name=\"INP\",env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$__range])))\nand on () (sum (increase(${namespace}_vital_count{name=\"INP\",env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$__range])) >= $min_events)",
+                    "legendFormat": "INP",
+                    "instant": true,
+                    "range": false,
+                    "format": "time_series"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "ms",
+                    "noValue": "too few events",
+                    "decimals": 0,
+                    "color": {
+                        "mode": "thresholds"
+                    },
+                    "thresholds": {
+                        "mode": "absolute",
+                        "steps": [
+                            {
+                                "color": "green",
+                                "value": null
+                            },
+                            {
+                                "color": "orange",
+                                "value": 200
+                            },
+                            {
+                                "color": "red",
+                                "value": 500
+                            }
+                        ]
+                    }
+                },
+                "overrides": []
+            },
+            "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "textMode": "value",
+                "reduceOptions": {
+                    "calcs": ["lastNotNull"],
+                    "fields": "",
+                    "values": false
+                }
+            }
+        },
+        {
+            "id": 4,
+            "type": "stat",
+            "title": "CLS, p75",
+            "description": "How much the page jumps; no unit. Green is good and red is poor by web.dev. Empty: fewer than `min_events` events.",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+            },
+            "gridPos": {
+                "x": 10,
+                "y": 1,
+                "w": 5,
+                "h": 4
+            },
+            "targets": [
+                {
+                    "refId": "A",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "histogram_quantile(0.75, sum by (le) (rate(${namespace}_vital_bucket{name=\"CLS\",env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$__range])))\nand on () (sum (increase(${namespace}_vital_count{name=\"CLS\",env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$__range])) >= $min_events)",
+                    "legendFormat": "CLS",
+                    "instant": true,
+                    "range": false,
+                    "format": "time_series"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "none",
+                    "noValue": "too few events",
+                    "decimals": 2,
+                    "color": {
+                        "mode": "thresholds"
+                    },
+                    "thresholds": {
+                        "mode": "absolute",
+                        "steps": [
+                            {
+                                "color": "green",
+                                "value": null
+                            },
+                            {
+                                "color": "orange",
+                                "value": 0.1
+                            },
+                            {
+                                "color": "red",
+                                "value": 0.25
+                            }
+                        ]
+                    }
+                },
+                "overrides": []
+            },
+            "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "textMode": "value",
+                "reduceOptions": {
+                    "calcs": ["lastNotNull"],
+                    "fields": "",
+                    "values": false
+                }
+            }
+        },
+        {
+            "id": 5,
+            "type": "stat",
+            "title": "FCP, p75",
+            "description": "The first text or picture is on screen. Green is good and red is poor by web.dev. Empty: fewer than `min_events` events.",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+            },
+            "gridPos": {
+                "x": 15,
+                "y": 1,
+                "w": 5,
+                "h": 4
+            },
+            "targets": [
+                {
+                    "refId": "A",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "histogram_quantile(0.75, sum by (le) (rate(${namespace}_vital_bucket{name=\"FCP\",env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$__range])))\nand on () (sum (increase(${namespace}_vital_count{name=\"FCP\",env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$__range])) >= $min_events)",
+                    "legendFormat": "FCP",
+                    "instant": true,
+                    "range": false,
+                    "format": "time_series"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "ms",
+                    "noValue": "too few events",
+                    "decimals": 0,
+                    "color": {
+                        "mode": "thresholds"
+                    },
+                    "thresholds": {
+                        "mode": "absolute",
+                        "steps": [
+                            {
+                                "color": "green",
+                                "value": null
+                            },
+                            {
+                                "color": "orange",
+                                "value": 1800
+                            },
+                            {
+                                "color": "red",
+                                "value": 3000
+                            }
+                        ]
+                    }
+                },
+                "overrides": []
+            },
+            "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "textMode": "value",
+                "reduceOptions": {
+                    "calcs": ["lastNotNull"],
+                    "fields": "",
+                    "values": false
+                }
+            }
+        },
+        {
+            "id": 6,
+            "type": "stat",
+            "title": "TTFB, p75",
+            "description": "The first byte of the page. Green is good and red is poor by web.dev. Empty: fewer than `min_events` events.",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+            },
+            "gridPos": {
+                "x": 20,
+                "y": 1,
+                "w": 4,
+                "h": 4
+            },
+            "targets": [
+                {
+                    "refId": "A",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "histogram_quantile(0.75, sum by (le) (rate(${namespace}_vital_bucket{name=\"TTFB\",env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$__range])))\nand on () (sum (increase(${namespace}_vital_count{name=\"TTFB\",env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$__range])) >= $min_events)",
+                    "legendFormat": "TTFB",
+                    "instant": true,
+                    "range": false,
+                    "format": "time_series"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "ms",
+                    "noValue": "too few events",
+                    "decimals": 0,
+                    "color": {
+                        "mode": "thresholds"
+                    },
+                    "thresholds": {
+                        "mode": "absolute",
+                        "steps": [
+                            {
+                                "color": "green",
+                                "value": null
+                            },
+                            {
+                                "color": "orange",
+                                "value": 800
+                            },
+                            {
+                                "color": "red",
+                                "value": 1800
+                            }
+                        ]
+                    }
+                },
+                "overrides": []
+            },
+            "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "textMode": "value",
+                "reduceOptions": {
+                    "calcs": ["lastNotNull"],
+                    "fields": "",
+                    "values": false
+                }
+            }
+        },
+        {
+            "id": 7,
+            "type": "timeseries",
+            "title": "Share of good page loads",
+            "description": "Exact, unlike a p75. A metric passes when at least 75% are good: the line.",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+            },
+            "gridPos": {
+                "x": 0,
+                "y": 5,
+                "w": 12,
+                "h": 8
+            },
+            "targets": [
+                {
+                    "refId": "A",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "sum by (name) (rate(${namespace}_vital_good_total{env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$window]))\n/ sum by (name) (rate(${namespace}_vital_count{env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$window]))",
+                    "legendFormat": "{{name}}",
+                    "instant": false,
+                    "range": true,
+                    "format": "time_series"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "percentunit",
+                    "custom": {
+                        "drawStyle": "line",
+                        "lineWidth": 2,
+                        "fillOpacity": 0,
+                        "showPoints": "never",
+                        "spanNulls": false,
+                        "thresholdsStyle": {
+                            "mode": "line"
+                        }
+                    },
+                    "min": 0,
+                    "max": 1,
+                    "color": {
+                        "mode": "palette-classic-by-name"
+                    },
+                    "thresholds": {
+                        "mode": "absolute",
+                        "steps": [
+                            {
+                                "color": "transparent",
+                                "value": null
+                            },
+                            {
+                                "color": "text",
+                                "value": 0.75
+                            }
+                        ]
+                    }
+                },
+                "overrides": []
+            },
+            "options": {
+                "legend": {
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            }
+        },
+        {
+            "id": 8,
+            "type": "timeseries",
+            "title": "Values received per minute",
+            "description": "How many values stand behind the other numbers. A p75 of a few dozen jumps by itself.",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+            },
+            "gridPos": {
+                "x": 12,
+                "y": 5,
+                "w": 12,
+                "h": 8
+            },
+            "targets": [
+                {
+                    "refId": "A",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "sum by (name) (rate(${namespace}_vital_count{env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$window])) * 60",
+                    "legendFormat": "{{name}}",
+                    "instant": false,
+                    "range": true,
+                    "format": "time_series"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "short",
+                    "custom": {
+                        "drawStyle": "line",
+                        "lineWidth": 2,
+                        "fillOpacity": 0,
+                        "showPoints": "never",
+                        "spanNulls": false
+                    },
+                    "min": 0,
+                    "color": {
+                        "mode": "palette-classic-by-name"
+                    }
+                },
+                "overrides": []
+            },
+            "options": {
+                "legend": {
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            }
+        },
+        {
+            "id": 9,
+            "type": "row",
+            "title": "What got slower: $metric",
+            "collapsed": false,
+            "gridPos": {
+                "x": 0,
+                "y": 13,
+                "w": 24,
+                "h": 1
+            },
+            "panels": []
+        },
+        {
+            "id": 10,
+            "type": "timeseries",
+            "title": "$metric by release, p75",
+            "description": "Each point covers the time in `window`. A release with fewer than `min_events` events in it is not drawn.",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+            },
+            "gridPos": {
+                "x": 0,
+                "y": 14,
+                "w": 12,
+                "h": 8
+            },
+            "targets": [
+                {
+                    "refId": "A",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "histogram_quantile(0.75, sum by (le, release) (rate(${namespace}_vital_bucket{name=\"$metric\",env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$window])))\nand on (release) (sum by (release) (increase(${namespace}_vital_count{name=\"$metric\",env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$window])) >= $min_events)",
+                    "legendFormat": "{{release}}",
+                    "instant": false,
+                    "range": true,
+                    "format": "time_series"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "ms",
+                    "custom": {
+                        "drawStyle": "line",
+                        "lineWidth": 2,
+                        "fillOpacity": 0,
+                        "showPoints": "never",
+                        "spanNulls": false
+                    },
+                    "min": 0,
+                    "color": {
+                        "mode": "palette-classic-by-name"
+                    }
+                },
+                "overrides": []
+            },
+            "options": {
+                "legend": {
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            }
+        },
+        {
+            "id": 11,
+            "type": "timeseries",
+            "title": "$metric by container, p75",
+            "description": "Android and iOS measure with different engines: compare each with itself.",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+            },
+            "gridPos": {
+                "x": 12,
+                "y": 14,
+                "w": 12,
+                "h": 8
+            },
+            "targets": [
+                {
+                    "refId": "A",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "histogram_quantile(0.75, sum by (le, env) (rate(${namespace}_vital_bucket{name=\"$metric\",env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$window])))\nand on (env) (sum by (env) (increase(${namespace}_vital_count{name=\"$metric\",env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$window])) >= $min_events)",
+                    "legendFormat": "{{env}}",
+                    "instant": false,
+                    "range": true,
+                    "format": "time_series"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "ms",
+                    "custom": {
+                        "drawStyle": "line",
+                        "lineWidth": 2,
+                        "fillOpacity": 0,
+                        "showPoints": "never",
+                        "spanNulls": false
+                    },
+                    "min": 0,
+                    "color": {
+                        "mode": "palette-classic-by-name"
+                    }
+                },
+                "overrides": []
+            },
+            "options": {
+                "legend": {
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            }
+        },
+        {
+            "id": 12,
+            "type": "table",
+            "title": "$metric by page",
+            "description": "Over the chosen time. `other` are the pages beyond `maxPaths`.",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+            },
+            "gridPos": {
+                "x": 0,
+                "y": 22,
+                "w": 12,
+                "h": 9
+            },
+            "targets": [
+                {
+                    "refId": "A",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "histogram_quantile(0.75, sum by (le, path) (rate(${namespace}_vital_bucket{name=\"$metric\",env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$__range])))",
+                    "legendFormat": "",
+                    "instant": true,
+                    "range": false,
+                    "format": "table"
+                },
+                {
+                    "refId": "B",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "sum by (path) (increase(${namespace}_vital_good_total{name=\"$metric\",env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$__range]))\n/ sum by (path) (increase(${namespace}_vital_count{name=\"$metric\",env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$__range]))",
+                    "legendFormat": "",
+                    "instant": true,
+                    "range": false,
+                    "format": "table"
+                },
+                {
+                    "refId": "C",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "sum by (path) (increase(${namespace}_vital_count{name=\"$metric\",env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$__range]))",
+                    "legendFormat": "",
+                    "instant": true,
+                    "range": false,
+                    "format": "table"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "short"
+                },
+                "overrides": [
+                    {
+                        "matcher": {
+                            "id": "byName",
+                            "options": "p75"
+                        },
+                        "properties": [
+                            {
+                                "id": "unit",
+                                "value": "ms"
+                            },
+                            {
+                                "id": "decimals",
+                                "value": 0
+                            }
+                        ]
+                    },
+                    {
+                        "matcher": {
+                            "id": "byName",
+                            "options": "Good"
+                        },
+                        "properties": [
+                            {
+                                "id": "unit",
+                                "value": "percentunit"
+                            },
+                            {
+                                "id": "decimals",
+                                "value": 0
+                            }
+                        ]
+                    },
+                    {
+                        "matcher": {
+                            "id": "byName",
+                            "options": "Values"
+                        },
+                        "properties": [
+                            {
+                                "id": "unit",
+                                "value": "short"
+                            },
+                            {
+                                "id": "decimals",
+                                "value": 0
+                            }
+                        ]
+                    }
+                ]
+            },
+            "options": {
+                "showHeader": true,
+                "sortBy": [
+                    {
+                        "displayName": "p75",
+                        "desc": true
+                    }
+                ]
+            },
+            "transformations": [
+                {
+                    "id": "merge",
+                    "options": {}
+                },
+                {
+                    "id": "organize",
+                    "options": {
+                        "excludeByName": {
+                            "Time": true
+                        },
+                        "indexByName": {
+                            "path": 0,
+                            "Value #A": 1,
+                            "Value #B": 2,
+                            "Value #C": 3
+                        },
+                        "renameByName": {
+                            "path": "Page",
+                            "Value #A": "p75",
+                            "Value #B": "Good",
+                            "Value #C": "Values"
+                        }
+                    }
+                }
+            ]
+        },
+        {
+            "id": 13,
+            "type": "timeseries",
+            "title": "CLS by release, p75",
+            "description": "Safari and WKWebView do not report it.",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+            },
+            "gridPos": {
+                "x": 12,
+                "y": 22,
+                "w": 12,
+                "h": 9
+            },
+            "targets": [
+                {
+                    "refId": "A",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "histogram_quantile(0.75, sum by (le, release) (rate(${namespace}_vital_bucket{name=\"CLS\",env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$window])))\nand on (release) (sum by (release) (increase(${namespace}_vital_count{name=\"CLS\",env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$window])) >= $min_events)",
+                    "legendFormat": "{{release}}",
+                    "instant": false,
+                    "range": true,
+                    "format": "time_series"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "none",
+                    "custom": {
+                        "drawStyle": "line",
+                        "lineWidth": 2,
+                        "fillOpacity": 0,
+                        "showPoints": "never",
+                        "spanNulls": false
+                    },
+                    "min": 0,
+                    "decimals": 2,
+                    "color": {
+                        "mode": "palette-classic-by-name"
+                    }
+                },
+                "overrides": []
+            },
+            "options": {
+                "legend": {
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            }
+        },
+        {
+            "id": 14,
+            "type": "row",
+            "title": "The app",
+            "collapsed": false,
+            "gridPos": {
+                "x": 0,
+                "y": 31,
+                "w": 24,
+                "h": 1
+            },
+            "panels": []
+        },
+        {
+            "id": 15,
+            "type": "timeseries",
+            "title": "Timings of the app, p75",
+            "description": "What the app reports with `createTimingReporter`, for example the time until the native bridge is ready.",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+            },
+            "gridPos": {
+                "x": 0,
+                "y": 32,
+                "w": 12,
+                "h": 8
+            },
+            "targets": [
+                {
+                    "refId": "A",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "histogram_quantile(0.75, sum by (le, name) (rate(${namespace}_timing_bucket{env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$window])))",
+                    "legendFormat": "{{name}}",
+                    "instant": false,
+                    "range": true,
+                    "format": "time_series"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "ms",
+                    "custom": {
+                        "drawStyle": "line",
+                        "lineWidth": 2,
+                        "fillOpacity": 0,
+                        "showPoints": "never",
+                        "spanNulls": false
+                    },
+                    "min": 0,
+                    "color": {
+                        "mode": "palette-classic-by-name"
+                    }
+                },
+                "overrides": []
+            },
+            "options": {
+                "legend": {
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            }
+        },
+        {
+            "id": 16,
+            "type": "timeseries",
+            "title": "Errors per minute, by release",
+            "description": "Uncaught errors and rejected promises. Their texts are in your log.",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+            },
+            "gridPos": {
+                "x": 12,
+                "y": 32,
+                "w": 12,
+                "h": 8
+            },
+            "targets": [
+                {
+                    "refId": "A",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "sum by (release) (rate(${namespace}_client_errors_total{env=~\"$env\",release=~\"$release\",path=~\"$path\"}[$window])) * 60",
+                    "legendFormat": "{{release}}",
+                    "instant": false,
+                    "range": true,
+                    "format": "time_series"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "short",
+                    "custom": {
+                        "drawStyle": "line",
+                        "lineWidth": 2,
+                        "fillOpacity": 0,
+                        "showPoints": "never",
+                        "spanNulls": false
+                    },
+                    "min": 0,
+                    "color": {
+                        "mode": "palette-classic-by-name"
+                    }
+                },
+                "overrides": []
+            },
+            "options": {
+                "legend": {
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            }
+        },
+        {
+            "id": 17,
+            "type": "row",
+            "title": "What is missing from these numbers",
+            "collapsed": false,
+            "gridPos": {
+                "x": 0,
+                "y": 40,
+                "w": 24,
+                "h": 1
+            },
+            "panels": []
+        },
+        {
+            "id": 18,
+            "type": "timeseries",
+            "title": "Given up by pages, per minute",
+            "description": "Events that never reached a server. `overflow`: the queue of the page was full; `undelivered`: no answer; `refused`: the server said no.",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+            },
+            "gridPos": {
+                "x": 0,
+                "y": 41,
+                "w": 8,
+                "h": 8
+            },
+            "targets": [
+                {
+                    "refId": "A",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "sum by (reason) (rate(${namespace}_events_dropped_total{env=~\"$env\"}[$window])) * 60",
+                    "legendFormat": "{{reason}}",
+                    "instant": false,
+                    "range": true,
+                    "format": "time_series"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "short",
+                    "custom": {
+                        "drawStyle": "line",
+                        "lineWidth": 2,
+                        "fillOpacity": 0,
+                        "showPoints": "never",
+                        "spanNulls": false
+                    },
+                    "min": 0,
+                    "color": {
+                        "mode": "palette-classic-by-name"
+                    }
+                },
+                "overrides": []
+            },
+            "options": {
+                "legend": {
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            }
+        },
+        {
+            "id": 19,
+            "type": "timeseries",
+            "title": "Lost on the server, per minute",
+            "description": "For all environments but the first line. No room in the counters: raise `maxSeries` or set `maxPaths`. Not collected: a stand, a developer, or an event without an envelope.",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+            },
+            "gridPos": {
+                "x": 8,
+                "y": 41,
+                "w": 8,
+                "h": 8
+            },
+            "targets": [
+                {
+                    "refId": "A",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "sum(rate(${namespace}_series_overflow_total[$window])) * 60",
+                    "legendFormat": "no room in the counters",
+                    "instant": false,
+                    "range": true,
+                    "format": "time_series"
+                },
+                {
+                    "refId": "B",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "sum by (sink, outcome) (rate(webview_lens_sink_events_total{outcome!=\"written\"}[$window])) * 60",
+                    "legendFormat": "{{sink}}: {{outcome}}",
+                    "instant": false,
+                    "range": true,
+                    "format": "time_series"
+                },
+                {
+                    "refId": "C",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "sum by (environment) (rate(webview_lens_events_skipped_total[$window])) * 60",
+                    "legendFormat": "not collected: {{environment}}",
+                    "instant": false,
+                    "range": true,
+                    "format": "time_series"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "short",
+                    "custom": {
+                        "drawStyle": "line",
+                        "lineWidth": 2,
+                        "fillOpacity": 0,
+                        "showPoints": "never",
+                        "spanNulls": false
+                    },
+                    "min": 0,
+                    "color": {
+                        "mode": "palette-classic-by-name"
+                    }
+                },
+                "overrides": []
+            },
+            "options": {
+                "legend": {
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            }
+        },
+        {
+            "id": 20,
+            "type": "timeseries",
+            "title": "Browsers that cannot measure, per minute",
+            "description": "Page loads without the metric. It is not a good value, and not a 0.",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+            },
+            "gridPos": {
+                "x": 16,
+                "y": 41,
+                "w": 8,
+                "h": 8
+            },
+            "targets": [
+                {
+                    "refId": "A",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "sum by (name, env) (rate(${namespace}_vital_unsupported_total{env=~\"$env\"}[$window])) * 60",
+                    "legendFormat": "{{name}}, {{env}}",
+                    "instant": false,
+                    "range": true,
+                    "format": "time_series"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "short",
+                    "custom": {
+                        "drawStyle": "line",
+                        "lineWidth": 2,
+                        "fillOpacity": 0,
+                        "showPoints": "never",
+                        "spanNulls": false
+                    },
+                    "min": 0,
+                    "color": {
+                        "mode": "palette-classic-by-name"
+                    }
+                },
+                "overrides": []
+            },
+            "options": {
+                "legend": {
+                    "displayMode": "list",
+                    "placement": "bottom",
+                    "showLegend": true
+                },
+                "tooltip": {
+                    "mode": "multi",
+                    "sort": "desc"
+                }
+            }
+        }
+    ]
+}

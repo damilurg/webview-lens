@@ -373,6 +373,130 @@ const p75 = estimateQuantile(lcp, 0.75);
 
 Covered by tests: events spread at random over three aggregators give the same numbers as one that got them all, and every quantile is within the error above, with the rule of `histogram_quantile` written out in the test. Not checked with a real Prometheus, on separate machines or under production load.
 
+## Sinks: Prometheus, Grafana and storages of your own
+
+`createMetricsPipeline` stands between the handlers and the places where numbers are kept, the sinks. Each sink has a queue of its own in memory, so a storage that is slow or down keeps neither the pages nor the other sinks waiting. Prometheus is a sink that comes with the package. No database and no Kafka is needed, and `createRumAggregator` with `/metrics` works without a pipeline as before.
+
+<!-- example: examples/rum/self-hosted/server.ts -->
+
+```ts
+import http from 'node:http';
+
+import {
+    createClientLogHandler,
+    createMetricsPipeline,
+    createPrometheusSink,
+    createTimingsHandler,
+    createVitalsHandler,
+    toNodeHandler,
+} from 'webview-lens/rum/server';
+
+const prometheus = createPrometheusSink({ maxPaths: 30, maxReleases: 3 });
+
+export const metrics = createMetricsPipeline({
+    sinks: [prometheus],
+    onError: ({ sink, error }) => console.error(`metrics: ${sink} failed`, error),
+});
+
+// `batch` takes the queue of the pages (`createDelivery`) too.
+const batches = { batch: true, onDropped: metrics.recordDropped };
+
+const routes: Record<string, ReturnType<typeof toNodeHandler>> = {
+    '/api/vitals': toNodeHandler(
+        createVitalsHandler({
+            ...batches,
+            recalculateRating: true,
+            onMetric: metrics.recordVital,
+        }),
+    ),
+    '/api/timings': toNodeHandler(
+        createTimingsHandler({ ...batches, onTiming: metrics.recordTiming }),
+    ),
+    // Write `entry` to your log here as well: the sinks count errors and get no text.
+    '/api/client-log': toNodeHandler(
+        createClientLogHandler({ ...batches, onLog: metrics.recordError }),
+    ),
+};
+
+/** For the pages. */
+export const server = http.createServer((req, res) => {
+    const route = routes[new URL(req.url ?? '/', 'http://localhost').pathname];
+
+    if (route) return void route(req, res);
+    res.writeHead(404).end();
+});
+
+const scrape = toNodeHandler(prometheus.handler);
+
+/** For Prometheus, on a port of its own that the internet does not reach. */
+export const metricsServer = http.createServer((req, res) => void scrape(req, res));
+```
+
+<!-- /example -->
+
+[examples/rum/self-hosted](../examples/rum/self-hosted/README.md) runs this server with Prometheus and a Grafana dashboard. [The dashboard](../examples/rum/self-hosted/grafana/dashboards/webview-lens-rum.json) can also be imported into a Grafana you already have.
+
+### Whose numbers are kept
+
+- Only `production`, `lab` and `synthetic` by default. Events of `preview` and `development` are left out even when a page sends them; `collect: ['production', 'preview']` changes that.
+- An event without an [envelope](#envelope-versioned-events-without-personal-data) does not say where it was measured, so it is left out too. `defaultEnvironment: 'production'` takes such events as real users; set `scrubLegacy: true` on the handlers with it.
+- What was left out is counted: `stats().skipped`, `webview_lens_events_skipped_total{environment}`. If nothing arrives, look there first.
+- In Prometheus each environment has metric names and `maxSeries` of its own: `webview_lens_vital_bucket` for real users, `webview_lens_lab_vital_bucket`, `webview_lens_synthetic_vital_bucket`. A query that forgets the environment cannot mix them.
+
+### Prometheus
+
+`createPrometheusSink` takes `prefix` and the [options of the aggregator](#several-servers-releases-and-windows-of-time) without the windows; `totals` and `histogram` are on. Set `maxPaths`: each series is about 130 in Prometheus. `handler` answers `GET /metrics`, `text()` gives the same as text.
+
+- **Keep `/metrics` to yourself.** Your pages and traffic are in it. The example has it on a port of its own.
+- **It needs a process that stays.** Where each request may get a new one (serverless, edge), the counters begin from nothing every time: use a sink that is pushed to.
+- Several servers: let Prometheus scrape each one by itself, not through a balancer.
+
+### A storage of your own
+
+A sink is an object with a name and `write`:
+
+```ts
+import type { MetricsSink } from 'webview-lens/rum/server';
+
+const storage: MetricsSink = {
+    name: 'storage',
+    write: async ({ id, events }, { signal }) => {
+        const answer = await fetch('https://metrics.internal/insert', {
+            method: 'POST',
+            headers: { 'x-batch-id': id },
+            body: JSON.stringify(events),
+            signal,
+        });
+
+        if (!answer.ok) throw new Error(`the storage answered ${answer.status}`);
+    },
+};
+```
+
+- An event has `kind` (`vital`, `timing`, `error` or `dropped`), `environment`, `receivedAt` and `data`, what the handler checked. An error has only its place: the text and the stack are for your log. All sinks get the same objects, so do not change them.
+- **Throw, and the same batch comes again** with the same `id`, after 5 s, 10 s, 20 s and so on, half of each pause random. After eight attempts it is given up. An answer can be lost, so a storage may get a batch twice: let it tell by the `id`.
+- Return `{ refused: 3 }` for events the storage will never take. They are counted and do not come again.
+- Give `signal` to `fetch`. There is one write at a time for each sink, and one that does not stop holds up its queue.
+
+| Option          | Default | Meaning                                                        |
+| --------------- | ------- | -------------------------------------------------------------- |
+| `maxQueue`      | 10 000  | Events that may wait for one sink; the oldest gives way        |
+| `maxBatch`      | 500     | Events in one batch                                            |
+| `flushInterval` | 5000    | How long an event waits for others, ms. A sink may set its own |
+| `timeout`       | 10 000  | How long one write may take, ms                                |
+| `maxAttempts`   | 8       | Attempts before a batch is given up                            |
+| `onError`       | none    | `({ sink, error, events, willRetry })` for your log            |
+
+### What was lost
+
+`stats()` counts for each sink `waiting`, `written` and `dropped`: `overflow` (the queue was full), `undelivered` (the last attempt failed, or the server stopped), `refused` (the storage said no). The Prometheus sink shows the counts of all sinks as `webview_lens_sink_events_total{sink,outcome}` and `webview_lens_sink_waiting{sink}`.
+
+- **The queue is in memory.** What waits when a process crashes is gone. Call `stop()` when it is asked to end: it writes what waits, for `timeout` at most.
+- **Pages get `204` before the storage has the event**, so a page does not send it again when the storage is down. If an event must not be lost, write it in `onMetric` yourself and wait for the write.
+- Where a process sleeps between requests, give `flush()` to `waitUntil`.
+
+Covered by tests: pages, two servers, a storage and the scrape over local HTTP, with the storage down, silent and losing its answers; 20 000 events while a storage is silent; the text of `/metrics` against the rules of the format; the module with nothing but the globals of the web; and that every metric and label of the dashboard is in `/metrics`. Not checked: a real Prometheus and Grafana, a real edge runtime, production load.
+
 ## Note on iOS WKWebView Metrics
 
 Safari/WKWebView supports `TTFB`, `FCP`, Navigation/Resource Timing, custom timings (`createTimingReporter`), and global error capture (`captureGlobalErrors`), while `CLS` is never emitted (WebKit has no layout-shift entries) and `LCP` and `INP` need a recent iOS (LCP and Event Timing are exposed on iOS 26.6; older versions report neither). Always segment dashboards by `context.env` (`android-webview` vs `ios-wkwebview`).

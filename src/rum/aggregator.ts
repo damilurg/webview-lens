@@ -445,7 +445,7 @@ export const createRumAggregator = ({
 export const escapePromLabel = (value: string): string =>
     value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n');
 
-const formatLabels = (labels: Record<string, string>): string =>
+export const formatLabels = (labels: Record<string, string>): string =>
     `{${Object.entries(labels)
         .map(([k, v]) => `${k}="${escapePromLabel(v)}"`)
         .join(',')}}`;
@@ -659,22 +659,23 @@ export interface MetricsHandlerOptions {
     prefix?: string;
 }
 
+/** The answer to a scrape of Prometheus. */
+export const respondToScrape = (request: Request, text: () => string): Response =>
+    request.method === 'GET'
+        ? new Response(text(), {
+              status: 200,
+              headers: {
+                  'content-type': 'text/plain; version=0.0.4; charset=utf-8',
+                  'cache-control': 'no-store',
+              },
+          })
+        : new Response(null, { status: 405, headers: { allow: 'GET' } });
+
 /** Fetch API handler for `GET /metrics` exposing aggregated RUM stats to Prometheus. */
 export const createMetricsHandler =
     (
         aggregator: Pick<RumAggregator, 'snapshot'>,
         { prefix = 'webview_lens' }: MetricsHandlerOptions = {},
     ) =>
-    async (request: Request): Promise<Response> => {
-        if (request.method !== 'GET') {
-            return new Response(null, { status: 405, headers: { allow: 'GET' } });
-        }
-
-        return new Response(toPrometheusText(aggregator.snapshot(), prefix), {
-            status: 200,
-            headers: {
-                'content-type': 'text/plain; version=0.0.4; charset=utf-8',
-                'cache-control': 'no-store',
-            },
-        });
-    };
+    async (request: Request): Promise<Response> =>
+        respondToScrape(request, () => toPrometheusText(aggregator.snapshot(), prefix));

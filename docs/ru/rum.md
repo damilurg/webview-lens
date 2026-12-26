@@ -353,6 +353,130 @@ const p75 = estimateQuantile(lcp, 0.75);
 
 Проверено тестами: события, случайно разложенные по трём агрегаторам, дают те же числа, что и один, который получил все, а каждый перцентиль укладывается в названную ошибку; правило `histogram_quantile` для этого повторено в тесте. С настоящим Prometheus, на отдельных машинах и под продакшен-нагрузкой не проверялось.
 
+## Куда отправлять: Prometheus, Grafana и своё хранилище
+
+`createMetricsPipeline` стоит между обработчиками и местами, где хранятся числа, — приёмниками (sinks). У каждого приёмника своя очередь в памяти, поэтому медленное или упавшее хранилище не задерживает ни страницы, ни остальные приёмники. Приёмник для Prometheus есть в пакете. База данных и Kafka не нужны, а `createRumAggregator` с `/metrics` работает и без этого, как раньше.
+
+<!-- example: examples/rum/self-hosted/server.ts -->
+
+```ts
+import http from 'node:http';
+
+import {
+    createClientLogHandler,
+    createMetricsPipeline,
+    createPrometheusSink,
+    createTimingsHandler,
+    createVitalsHandler,
+    toNodeHandler,
+} from 'webview-lens/rum/server';
+
+const prometheus = createPrometheusSink({ maxPaths: 30, maxReleases: 3 });
+
+export const metrics = createMetricsPipeline({
+    sinks: [prometheus],
+    onError: ({ sink, error }) => console.error(`metrics: ${sink} failed`, error),
+});
+
+// `batch` takes the queue of the pages (`createDelivery`) too.
+const batches = { batch: true, onDropped: metrics.recordDropped };
+
+const routes: Record<string, ReturnType<typeof toNodeHandler>> = {
+    '/api/vitals': toNodeHandler(
+        createVitalsHandler({
+            ...batches,
+            recalculateRating: true,
+            onMetric: metrics.recordVital,
+        }),
+    ),
+    '/api/timings': toNodeHandler(
+        createTimingsHandler({ ...batches, onTiming: metrics.recordTiming }),
+    ),
+    // Write `entry` to your log here as well: the sinks count errors and get no text.
+    '/api/client-log': toNodeHandler(
+        createClientLogHandler({ ...batches, onLog: metrics.recordError }),
+    ),
+};
+
+/** For the pages. */
+export const server = http.createServer((req, res) => {
+    const route = routes[new URL(req.url ?? '/', 'http://localhost').pathname];
+
+    if (route) return void route(req, res);
+    res.writeHead(404).end();
+});
+
+const scrape = toNodeHandler(prometheus.handler);
+
+/** For Prometheus, on a port of its own that the internet does not reach. */
+export const metricsServer = http.createServer((req, res) => void scrape(req, res));
+```
+
+<!-- /example -->
+
+[examples/rum/self-hosted](../../examples/rum/self-hosted/README.ru.md) запускает этот сервер вместе с Prometheus и дашбордом Grafana. [Дашборд](../../examples/rum/self-hosted/grafana/dashboards/webview-lens-rum.json) можно импортировать и в свою Grafana.
+
+### Чьи числа сохраняются
+
+- По умолчанию только `production`, `lab` и `synthetic`. События `preview` и `development` не сохраняются, даже если страница их прислала; `collect: ['production', 'preview']` это меняет.
+- Событие без [конверта](#конверт-события-с-версией-схемы-и-без-личных-данных) не говорит, где его измерили, поэтому оно тоже не сохраняется. `defaultEnvironment: 'production'` принимает такие события за реальных пользователей; задайте вместе с ним `scrubLegacy: true` у обработчиков.
+- Пропущенное считается: `stats().skipped`, `webview_lens_events_skipped_total{environment}`. Если чисел нет, сначала посмотрите туда.
+- В Prometheus у каждого окружения свои имена метрик и свой `maxSeries`: `webview_lens_vital_bucket` для реальных пользователей, `webview_lens_lab_vital_bucket`, `webview_lens_synthetic_vital_bucket`. Запрос, в котором забыли окружение, их не смешает.
+
+### Prometheus
+
+`createPrometheusSink` принимает `prefix` и [опции агрегатора](#несколько-серверов-релизы-и-окна-времени), кроме окон; `totals` и `histogram` включены. Задайте `maxPaths`: каждый ряд превращается в Prometheus примерно в 130. `handler` отвечает на `GET /metrics`, `text()` отдаёт то же самое текстом.
+
+- **Не открывайте `/metrics` наружу.** Там ваши страницы и посещаемость. В примере он на отдельном порту.
+- **Нужен процесс, который не завершается.** Там, где каждый запрос может попасть в новый (serverless, edge), счётчики каждый раз начинаются с нуля: возьмите приёмник, в который числа отправляют.
+- Несколько серверов: пусть Prometheus опрашивает каждый отдельно, а не через балансировщик.
+
+### Своё хранилище
+
+Приёмник — это объект с именем и `write`:
+
+```ts
+import type { MetricsSink } from 'webview-lens/rum/server';
+
+const storage: MetricsSink = {
+    name: 'storage',
+    write: async ({ id, events }, { signal }) => {
+        const answer = await fetch('https://metrics.internal/insert', {
+            method: 'POST',
+            headers: { 'x-batch-id': id },
+            body: JSON.stringify(events),
+            signal,
+        });
+
+        if (!answer.ok) throw new Error(`the storage answered ${answer.status}`);
+    },
+};
+```
+
+- У события есть `kind` (`vital`, `timing`, `error` или `dropped`), `environment`, `receivedAt` и `data` — то, что проверил обработчик. У ошибки только место: текст и стек — для вашего лога. Все приёмники получают одни и те же объекты, поэтому не меняйте их.
+- **Бросьте ошибку, и та же пачка придёт снова** с тем же `id`: через 5 с, 10 с, 20 с и так далее, половина каждой паузы случайная. После восьми попыток от неё отказываются. Ответ может потеряться, и тогда хранилище получит пачку дважды: пусть узнаёт её по `id`.
+- Верните `{ refused: 3 }` для событий, которые хранилище не примет никогда. Они считаются и больше не приходят.
+- Передайте `signal` в `fetch`. У каждого приёмника одна запись за раз, и та, что не останавливается, держит его очередь.
+
+| Опция           | По умолчанию | Что значит                                                                |
+| --------------- | ------------ | ------------------------------------------------------------------------- |
+| `maxQueue`      | 10 000       | Сколько событий может ждать одного приёмника; самое старое уступает место |
+| `maxBatch`      | 500          | Событий в одной пачке                                                     |
+| `flushInterval` | 5000         | Сколько событие ждёт остальных, мс. Приёмник может задать своё значение   |
+| `timeout`       | 10 000       | Сколько может идти одна запись, мс                                        |
+| `maxAttempts`   | 8            | Попыток, прежде чем от пачки откажутся                                    |
+| `onError`       | нет          | `({ sink, error, events, willRetry })` для вашего лога                    |
+
+### Что потерялось
+
+`stats()` считает по каждому приёмнику `waiting`, `written` и `dropped`: `overflow` (очередь была полна), `undelivered` (не удалась последняя попытка или сервер остановили), `refused` (хранилище отказало). Приёмник Prometheus показывает счётчики всех приёмников: `webview_lens_sink_events_total{sink,outcome}` и `webview_lens_sink_waiting{sink}`.
+
+- **Очередь в памяти.** Если процесс упал, то, что в ней ждало, пропало. Когда процесс просят завершиться, вызовите `stop()`: он допишет то, что ждёт, не дольше `timeout`.
+- **Страница получает `204` раньше, чем событие попало в хранилище**, поэтому при упавшем хранилище она его не повторит. Если терять событие нельзя, пишите его в `onMetric` сами и ждите конца записи.
+- Там, где процесс засыпает между запросами, передайте `flush()` в `waitUntil`.
+
+Проверено тестами: страницы, два сервера, хранилище и опрос по локальному HTTP, когда хранилище лежит, молчит и теряет ответы; 20 000 событий при молчащем хранилище; текст `/metrics` по правилам формата; модуль, у которого есть только глобальные объекты веба; каждая метрика и метка дашборда есть в `/metrics`. Не проверено: настоящие Prometheus и Grafana, настоящая edge-среда, нагрузка продакшена.
+
 ## Нюанс по iOS WKWebView
 
 Safari/WKWebView поддерживает `TTFB`, `FCP`, Navigation/Resource Timing, кастомные тайминги (`createTimingReporter`) и сбор ошибок (`captureGlobalErrors`), но никогда не отдаёт `CLS` (в WebKit нет событий layout-shift), а `LCP` и `INP` есть только в свежих iOS (на iOS 26.6 доступны LCP и Event Timing, на старых версиях — нет). Всегда сегментируйте дашборды по тегу `context.env` (`android-webview` vs `ios-wkwebview`).

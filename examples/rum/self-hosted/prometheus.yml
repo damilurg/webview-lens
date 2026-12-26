@@ -1,0 +1,8 @@
+global:
+    scrape_interval: 15s
+
+scrape_configs:
+    - job_name: webview-lens-rum
+      static_configs:
+          # Every server of yours, each one by itself: behind a balancer the counters would jump.
+          - targets: ['rum:9464']

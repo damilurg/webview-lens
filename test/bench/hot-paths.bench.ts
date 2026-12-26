@@ -18,6 +18,8 @@ import { decodeWsFrames, encodeWsFrame } from '../../src/node/ws-server.ts';
 import { detectWebViewEnv, sanitizeContext, sanitizePath } from '../../src/rum/context.ts';
 import { cleanErrorFields } from '../../src/rum/envelope.ts';
 import {
+    createMetricsPipeline,
+    createPrometheusSink,
     createRumAggregator,
     parseTiming,
     parseVital,
@@ -91,6 +93,9 @@ const errorInput = {
 };
 const rootCa = generateRootCa('bench CA');
 const benchAggregator = createRumAggregator({ maxSamplesPerSeries: 256 });
+const benchMetrics = createMetricsPipeline({
+    sinks: [createPrometheusSink(), { name: 'pushed', write: async () => undefined }],
+});
 
 for (let i = 0; i < 50; i += 1) {
     benchAggregator.recordVital({
@@ -228,6 +233,15 @@ const results = [
         });
         toPrometheusText(benchAggregator.snapshot());
     }),
+    runBench('rum-sinks: recordVital to two sinks', () => {
+        benchMetrics.recordVital({
+            name: 'LCP',
+            value: 1420,
+            rating: 'good',
+            path: '/event/:id',
+            environment: 'production',
+        });
+    }),
 ];
 
 console.log('\nwebview-lens performance benchmarks\n');
@@ -251,6 +265,7 @@ const violations = checkBenchBudgets(results, {
     'config: validate + mergeCliConfig': 1,
     'qr: encode + render UTF-8 terminal QR': 5,
     'rum-aggregator: recordVital + toPrometheusText': 2,
+    'rum-sinks: recordVital to two sinks': 1,
 });
 
 if (violations.length > 0) {
