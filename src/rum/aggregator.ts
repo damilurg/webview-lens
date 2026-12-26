@@ -4,6 +4,7 @@ import type { MetricName } from '../shared/thresholds.ts';
 import { isRecord } from '../shared/utils.ts';
 import { DROP_REASONS } from './batch.ts';
 import { parseEnvelope } from './envelope.ts';
+import { bucketOf, type HistogramBuckets, histogramBounds } from './histogram.ts';
 import {
     createReport,
     createTally,
@@ -31,6 +32,12 @@ export interface RumAggregatorOptions {
      * Default false.
      */
     totals?: boolean;
+    /**
+     * Counts the values of vitals and timings by buckets as well, for a p75 over several servers:
+     * `estimateQuantile` finds it from their reports with an error of 4.4% at most, Prometheus from
+     * `_bucket` in `/metrics`. That is about 130 lines there for each series. Default false.
+     */
+    histogram?: boolean;
     /**
      * Maximum distinct paths. The events of any further one are counted under the path `other`, so that
      * numbers for all pages together stay whole. Default: no limit but `maxSeries`.
@@ -61,10 +68,12 @@ export interface VitalSummary extends SeriesPlace {
     p50: number;
     p75: number;
     p95: number;
-    /** Only with `totals`. */
+    /** Only with `totals` or `histogram`. */
     sum?: number;
     /** Only with `totals`: events rated good. */
     good?: number;
+    /** Only with `histogram`. */
+    buckets?: HistogramBuckets;
 }
 
 export interface TimingSummary extends SeriesPlace {
@@ -73,8 +82,10 @@ export interface TimingSummary extends SeriesPlace {
     p50: number;
     p75: number;
     p95: number;
-    /** Only with `totals`. */
+    /** Only with `totals` or `histogram`. */
     sum?: number;
+    /** Only with `histogram`. */
+    buckets?: HistogramBuckets;
 }
 
 export interface RumSnapshot {
@@ -194,6 +205,7 @@ export const createRumAggregator = ({
     maxSamplesPerSeries = 1000,
     maxSeries = 200,
     totals = false,
+    histogram = false,
     maxPaths = Infinity,
     maxReleases = 0,
     windowMs,
@@ -283,10 +295,20 @@ export const createRumAggregator = ({
         pushSample(buffer, value, maxSamplesPerSeries);
     };
 
+    const bucketsOf = (name: string, value: number) =>
+        histogram ? { buckets: bucketOf(name, value) } : {};
+
+    /** What a snapshot shows of the counts that can be added up. */
+    const addableOf = (sum: number, buckets: HistogramBuckets | undefined) => ({
+        ...(totals || histogram ? { sum } : {}),
+        ...(buckets ? { buckets: { ...buckets } } : {}),
+    });
+
     const recordVital = (metric: VitalMetric): void => {
         const place = placeOf(seriesPlaceOf(metric));
         const { path, release: _release, ...browser } = place;
         const good = metric.rating === 'good' ? 1 : 0;
+        const buckets = bucketsOf(metric.name, metric.value);
 
         for (const period of openPeriods()) {
             const { tally, limitPath } = period;
@@ -302,6 +324,7 @@ export const createRumAggregator = ({
                 count: 1,
                 sum: metric.value,
                 good,
+                ...buckets,
             });
 
             if (period === whole) keepSample(series, metric.value);
@@ -310,6 +333,7 @@ export const createRumAggregator = ({
 
     const recordTiming = (timing: TimingMetric): void => {
         const place = placeOf(seriesPlaceOf(timing));
+        const buckets = bucketsOf(timing.name, timing.duration);
 
         for (const period of openPeriods()) {
             const series = period.tally.timings.add({
@@ -318,6 +342,7 @@ export const createRumAggregator = ({
                 path: period.limitPath(place.path),
                 count: 1,
                 sum: timing.duration,
+                ...buckets,
             });
 
             if (period === whole) keepSample(series, timing.duration);
@@ -353,24 +378,25 @@ export const createRumAggregator = ({
 
         return {
             vitals: Array.from(tally.vitals.values(), (series) => {
-                const { count, sum, good, ...labels } = series;
+                const { count, sum, good, buckets, ...labels } = series;
 
                 return {
                     ...labels,
                     count,
                     goodRate: Math.round((good / count) * 1000) / 1000,
                     ...summarizeQuantiles(samplesOf(series)),
-                    ...(totals ? { sum, good } : {}),
+                    ...addableOf(sum, buckets),
+                    ...(totals ? { good } : {}),
                 };
             }),
             timings: Array.from(tally.timings.values(), (series) => {
-                const { count, sum, ...labels } = series;
+                const { count, sum, buckets, ...labels } = series;
 
                 return {
                     ...labels,
                     count,
                     ...summarizeQuantiles(samplesOf(series)),
-                    ...(totals ? { sum } : {}),
+                    ...addableOf(sum, buckets),
                 };
             }),
             errors: tally.errors.list(),
@@ -465,11 +491,34 @@ interface TotalsEntry extends SeriesPlace {
     name: string;
     count: number;
     sum?: number;
+    buckets?: HistogramBuckets;
 }
 
 /**
+ * Every bound of the metric, the empty ones too: Prometheus adds up servers bound by bound, and one
+ * that is missing on a server would make the sum wrong.
+ */
+const pushBuckets = (
+    lines: string[],
+    metricName: string,
+    { name, count }: TotalsEntry,
+    buckets: HistogramBuckets,
+    labels: Record<string, string>,
+): void => {
+    let seen = 0;
+
+    for (const bound of histogramBounds(name)) {
+        const le = String(bound);
+
+        seen += buckets[le] ?? 0;
+        lines.push(`${metricName}_bucket${formatLabels({ ...labels, le })} ${seen}`);
+    }
+    lines.push(`${metricName}_bucket${formatLabels({ ...labels, le: '+Inf' })} ${count}`);
+};
+
+/**
  * Counters, so unlike the quantiles they can be added up over servers and over time. Nothing for a
- * snapshot without `totals`.
+ * snapshot without `totals` and `histogram`.
  */
 const pushTotals = (
     lines: string[],
@@ -481,14 +530,19 @@ const pushTotals = (
 
     if (known.length === 0) return;
     lines.push(`# HELP ${metricName} ${help}`);
-    lines.push(`# TYPE ${metricName} summary`);
+    lines.push(
+        `# TYPE ${metricName} ${known.some(({ buckets }) => buckets) ? 'histogram' : 'summary'}`,
+    );
     for (const entry of known) {
-        const labels = formatLabels({
+        const labelValues = {
             name: entry.name,
             path: entry.path,
             env: entry.env,
             ...envelopeLabels(entry),
-        });
+        };
+        const labels = formatLabels(labelValues);
+
+        if (entry.buckets) pushBuckets(lines, metricName, entry, entry.buckets, labelValues);
 
         lines.push(`${metricName}_sum${labels} ${entry.sum}`);
         lines.push(`${metricName}_count${labels} ${entry.count}`);

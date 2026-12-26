@@ -34,6 +34,12 @@ export {
     type VitalSummary,
 } from './aggregator.ts';
 export {
+    estimateQuantile,
+    type HistogramBuckets,
+    type HistogramSeries,
+    type QuantileEstimate,
+} from './histogram.ts';
+export {
     type DroppedCounter,
     type ErrorCounter,
     mergeReports,

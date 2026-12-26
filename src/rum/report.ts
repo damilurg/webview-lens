@@ -1,5 +1,5 @@
-// What one server knows, in a form that can be added to what another one knows: counts and sums. A p75
-// is not in it, because the p75 of two servers cannot be found from the p75 of each.
+// What one server knows, in a form that can be added to what another one knows: counts, sums and
+// histograms. A p75 is not in it, because the p75 of two servers cannot be found from the p75 of each.
 //
 // The aggregator adds events with the same code as `mergeReports` adds reports: an event is a series
 // with a count of 1.
@@ -7,6 +7,7 @@
 import type { MetricName } from '../shared/thresholds.ts';
 import type { DropReason } from './batch.ts';
 import type { RumEnvironment } from './envelope.ts';
+import { addBuckets, type HistogramBuckets } from './histogram.ts';
 
 /** Changes when reports of two versions must not be added together. */
 export const RUM_REPORT_SCHEMA = 'webview-lens/report-1';
@@ -28,6 +29,8 @@ export interface VitalTotals extends SeriesPlace {
     sum: number;
     /** Events rated good. `good / count` is the exact share, also after adding. */
     good: number;
+    /** Only with `histogram`. For `estimateQuantile`. */
+    buckets?: HistogramBuckets;
 }
 
 export interface TimingTotals extends SeriesPlace {
@@ -35,6 +38,8 @@ export interface TimingTotals extends SeriesPlace {
     count: number;
     /** Milliseconds. */
     sum: number;
+    /** Only with `histogram`. For `estimateQuantile`. */
+    buckets?: HistogramBuckets;
 }
 
 export interface ErrorCounter extends SeriesPlace {
@@ -91,16 +96,35 @@ const addCount = (into: { count: number }, { count }: { count: number }): void =
     into.count += count;
 };
 
-const addTiming = (into: TimingTotals, { count, sum }: TimingTotals): void => {
-    into.count += count;
-    into.sum = addValues(into.sum, sum);
+type WithBuckets = Pick<TimingTotals, 'buckets'>;
+
+/** A histogram of only some of the events would give the quantile of those: then there is none. */
+const addHistogram = (into: WithBuckets, { buckets }: WithBuckets): void => {
+    if (into.buckets && buckets) {
+        addBuckets(into.buckets, buckets);
+
+        return;
+    }
+    delete into.buckets;
 };
 
-const addVital = (into: VitalTotals, { count, sum, good }: VitalTotals): void => {
-    into.count += count;
-    into.sum = addValues(into.sum, sum);
-    into.good += good;
+const addTiming = (into: TimingTotals, timing: TimingTotals): void => {
+    into.count += timing.count;
+    into.sum = addValues(into.sum, timing.sum);
+    addHistogram(into, timing);
 };
+
+const addVital = (into: VitalTotals, vital: VitalTotals): void => {
+    addTiming(into, vital);
+    into.good += vital.good;
+};
+
+const copyOf = <S extends object>(series: S): S => ({ ...series });
+
+const copyWithBuckets = <S extends WithBuckets>(series: S): S => ({
+    ...series,
+    ...(series.buckets ? { buckets: { ...series.buckets } } : {}),
+});
 
 /** The series of one family. */
 export interface SeriesFamily<S> {
@@ -117,6 +141,7 @@ export interface SeriesFamily<S> {
 const createFamily = <S extends SeriesLabels & { count: number }>(
     maxSeries: number,
     addTo: (into: S, series: S) => void,
+    copy: (series: S) => S,
 ): SeriesFamily<S> => {
     const byKey = new Map<string, S>();
     let overflow = 0;
@@ -137,13 +162,13 @@ const createFamily = <S extends SeriesLabels & { count: number }>(
                 return undefined;
             }
 
-            const created = { ...series };
+            const created = copy(series);
 
             byKey.set(key, created);
 
             return created;
         },
-        list: () => Array.from(byKey.values(), (series) => ({ ...series })),
+        list: () => Array.from(byKey.values(), copy),
         values: () => byKey.values(),
         remove: (isUnwanted) => {
             for (const [key, series] of byKey) {
@@ -164,11 +189,11 @@ export interface Tally {
 }
 
 export const createTally = (maxSeries: number): Tally => ({
-    vitals: createFamily(maxSeries, addVital),
-    timings: createFamily(maxSeries, addTiming),
-    errors: createFamily<ErrorCounter>(maxSeries, addCount),
-    unsupported: createFamily<UnsupportedCounter>(maxSeries, addCount),
-    dropped: createFamily<DroppedCounter>(maxSeries, addCount),
+    vitals: createFamily(maxSeries, addVital, copyWithBuckets),
+    timings: createFamily(maxSeries, addTiming, copyWithBuckets),
+    errors: createFamily<ErrorCounter>(maxSeries, addCount, copyOf),
+    unsupported: createFamily<UnsupportedCounter>(maxSeries, addCount, copyOf),
+    dropped: createFamily<DroppedCounter>(maxSeries, addCount, copyOf),
 });
 
 export const overflowOf = ({
