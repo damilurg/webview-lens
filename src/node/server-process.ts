@@ -67,6 +67,8 @@ export interface EnsureServerOptions {
 export interface WaitForServerOptions extends EnsureServerOptions {
     /** The server that was started, at once: it must not outlive a command that is stopped meanwhile. */
     onStart?: (server: StartedServer) => void;
+    /** Ends the wait with the signal's reason; the server is for the owner to stop. */
+    signal?: AbortSignal;
 }
 
 interface StartupDeps {
@@ -77,14 +79,15 @@ interface StartupDeps {
 /** ensureServer for the commands, which stop what they started. */
 export const waitForServer = async (
     url: string,
-    { command, log = serverLog.info, onStart }: WaitForServerOptions = {},
+    { command, log = serverLog.info, onStart, signal }: WaitForServerOptions = {},
     { start = spawnServer, fetchImpl = fetch }: StartupDeps = {},
 ): Promise<StartedServer | undefined> => {
-    if (await probe(url, fetchImpl)) return undefined;
+    if (await probe(url, fetchImpl, signal)) return undefined;
 
     const { hostname, origin } = new URL(url);
     const isLocalhost = ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
     const failure = new AbortController();
+    const over = signal ? AbortSignal.any([signal, failure.signal]) : failure.signal;
     // At once, not at the next probe: one that a half-open port holds takes 5 s.
     const onError = (cause: Error) =>
         failure.abort(new Error('The local server failed to start', { cause }));
@@ -109,12 +112,12 @@ export const waitForServer = async (
     }
 
     try {
-        while (!(await probe(url, fetchImpl, failure.signal))) {
-            await sleep(1000, undefined, { signal: failure.signal });
+        while (!(await probe(url, fetchImpl, over))) {
+            await sleep(1000, undefined, { signal: over });
         }
     } catch (error) {
         // The pause wraps the reason in an AbortError of its own.
-        failure.signal.throwIfAborted();
+        over.throwIfAborted();
         throw error;
     } finally {
         server?.process.off('error', onError);

@@ -79,6 +79,9 @@ export type OverrideRules = Pick<
     | 'logger'
 >;
 
+/** Sockets and streams, for an override that answers inside the page (a proxy passes them on as they are). */
+export type InPageRules = Required<Pick<OverrideOptions, 'wsPrefixes' | 'hmrPorts' | 'ssePolicy'>>;
+
 export interface RunningOverride {
     /** Stops serving the local page. Later calls change nothing. */
     close(): void | Promise<void>;

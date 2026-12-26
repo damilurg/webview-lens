@@ -12,11 +12,15 @@ src/
   cli.ts                 entry: parse argv → CliContext → one command
   cli/                   context.ts (flags + config, validated once), runtime.ts (cleanup, loops),
                          ask.ts (a hidden answer), approve.ts + ios-proxy.ts (is this your phone?),
-                         providers.ts (what each provider is made of), commands/ (dev, devtools, vitals, devices,
+                         providers.ts (what each provider is made of), app-overrides.ts (how each one shows the
+                         local page under `dev`), commands/ (dev, devtools, vitals, devices,
                          pair, keyboard, emulate, audit, mcp, doctor/cert/init);
                          lab-page.ts (which page emulate and audit open), audit-lab.ts (that page without a
                          window), audit-report.ts (JSON, JUnit XML and files for CI), audit-screen.ts,
                          audit-budget.ts, lab-setup.ts (the flags for a page in a certain state)
+  application/           what a person wants done, whatever phone it is; no platform, no printing
+    develop.ts           `dev`: the local server, the override of a provider (injected), page after page; tells its
+                         caller by events, and releases all of it together
   core/                  no platform, no CLI: what the rest is run by
     session.ts           the states of a session with a page, as a table; createSession runs the steps
     device.ts            what is said about a phone: which one, how it is reached, its capabilities;
@@ -52,6 +56,7 @@ src/
                          wip-cdp-bridge, devtools-bridge, mitm-proxy, certs), registry.ts;
                          ports.ts: what a command needs from a platform, in four small parts;
                          android-provider.ts and ios/provider.ts have them, made of the drivers;
+                         android-app-override.ts and ios/app-override.ts: `develop` for their pages;
                          playwright/: a page in the WebKit of Playwright, which is not a phone;
                          origin.ts shows it at a stand's origin (`emulate --remote`), cookies.ts its cookies;
                          network.ts holds answers back (`--throttle`): WebKit has no slow network
@@ -70,7 +75,8 @@ src/
 ```
 
 `src/rum`, `src/viewport` and `src/shared` never import `node:*`: they run in browsers, Edge workers,
-Bun and Deno. `src/core` imports only itself and `src/shared`. A test enforces both. `rum/server.ts` also takes the
+Bun and Deno. `src/core` imports only itself and `src/shared`; `src/application` takes those two and the types of
+`node/drivers/ports.ts`. A test enforces all three. `rum/server.ts` also takes the
 rules of `node/redact.ts`, which imports nothing of Node. They have lookbehind, which iOS before 16.4 cannot parse, so
 `rum/index.ts` and what it imports do without them (enforced by a test).
 
@@ -135,6 +141,7 @@ Tests of the browser modules live in `test/web/`. The package is built in two pa
 | State machine  | `nextSession`: discovered → pairing → connected → active → reconnecting → closed / failed, and no other moves                            |
 | Resource scope | `createScope`: a step hands over how to release what it opens, and closing twice or half way is the same close                           |
 | Ports          | `DiscoveryPort`, `PairingPort`, `InspectorPort`, `OverridePort` of a `DeviceProvider`; a command takes the part it needs                 |
+| Use case       | `develop` with `CreateAppOverride` as a parameter: the command turns flags into a request and events into lines                          |
 | Facade         | `InspectorSession`: the same `evaluate`, `navigate`, `attachTelemetry` over CDP and WebKit                                               |
 
 Not used on purpose: class hierarchies (factories already give encapsulation, and plain objects test
@@ -166,6 +173,8 @@ assumptions. New protocol code starts from a capture on a device (`--log-file` h
   to `src/cli/providers.ts`; `test/providers.test.ts` runs the contract of all providers
   (`test/helpers/provider-contract.ts`) on it. What it cannot do is `false` in its capabilities and rejects with
   `UnsupportedError`. The ports are internal: the public contract is `DeviceDriver` and `InspectorSession`.
+  For `dev` it also needs a `CreateAppOverride` with an entry in `src/cli/app-overrides.ts`, which binds its flags and its own
+  words; `develop.ts` and `commands/dev.ts` stay as they are (`test/bdd/new-provider.bdd.test.ts` runs `dev` on such a one).
 - **What is not a phone** (WebKit of Playwright) is no `DeviceProvider`: `devices`, `vitals` and the others must never
   take it in place of a phone that is not there. It has its own factory (`startWebKitLab`) and its own command.
   `--remote` there is routing inside the browser, without a listener or a certificate. Cookies are denied by default: the

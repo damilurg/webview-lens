@@ -52,6 +52,7 @@ All notable changes to `webview-lens` are documented in this file.
 - **`doctor` exits with 1 when something blocks the connection**, with and without `--json`; it was always 0, so a script could not tell. On an iPhone whose page was found the code stays 0 when only `dev` over Wi-Fi is affected (no network address, a page at another local address), and it is 1 while `ios_webkit_debug_proxy` is not running: `doctor` does not start it. Covered by tests only, not checked on a phone.
 - `doctor` without `adb` says how to get it, as `dev` does. When it picked a connected iPhone by itself, it said nothing about `adb`; now it adds that Android was not checked, and why. That is not a failed check: an iPhone needs no `adb`. Covered by tests only.
 - iPhone from Windows: the README, the iOS guide, `--help` and `doctor` promised or implied that it works. It has not been checked with an iPhone, and they say so now, with what is known ([iOS guide](docs/ios.md#windows-not-checked-with-an-iphone-yet)). The command for `ios_webkit_debug_proxy` there lacked `scoop bucket add extras`, without which Scoop does not find it.
+- `dev` is a use case of its own now (`src/application/develop.ts`), and each platform's part comes in from one table, so support for another kind of phone needs no change in the command. Its output, flags and the public API stay the same; on Ctrl+C it lets go of the page before the forwarded port, no longer after it. Covered by tests only, not checked on a phone.
 
 ### Fixed
 

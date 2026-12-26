@@ -163,3 +163,29 @@ test('a synchronous spawn failure stops probing immediately', async (t) => {
     );
     assert.equal(probe.mock.callCount(), 1);
 });
+
+test(
+    'the owner of the run ends the wait, and stops the server itself',
+    { timeout: 900 },
+    async (t) => {
+        const child = new ChildProcess();
+        const stop = t.mock.fn();
+        const run = new AbortController();
+        let probes = 0;
+        const ready = waitForServer(
+            local,
+            { command: 'fixture', log: quiet, signal: run.signal },
+            {
+                start: () => ({ process: child, stop }),
+                fetchImpl: async () => {
+                    if (++probes === 2) setImmediate(() => run.abort(new Error('closed')));
+                    throw new Error('down');
+                },
+            },
+        );
+        await assert.rejects(ready, /^Error: closed$/);
+        assert.equal(probes, 2);
+        assert.equal(stop.mock.callCount(), 0);
+        assert.equal(child.listenerCount('exit'), 0);
+    },
+);

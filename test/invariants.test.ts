@@ -360,6 +360,36 @@ describe('Repository architectural invariants', () => {
         assert.deepEqual(foreign, []);
     });
 
+    it('keeps src/application/ free of platforms and the CLI: of src/node/ it takes the types of the ports', () => {
+        const files = listTsFiles(path.join(ROOT, 'src/application'));
+        const foreign = files.flatMap((file) =>
+            [
+                ...fs
+                    .readFileSync(file, 'utf8')
+                    .matchAll(/import\s+(type\s)?[^;]*?from\s+['"]([^'"]+)['"]/g),
+            ]
+                .filter(([, isType, source = '']) => {
+                    if (/^\.\/|^\.\.\/(?:core|shared)\//.test(source)) return false;
+
+                    return !isType || source !== '../node/drivers/ports.ts';
+                })
+                .map(([, , source]) => `${path.relative(ROOT, file)}: ${source}`),
+        );
+
+        assert.notDeepEqual(files, []);
+        assert.deepEqual(foreign, []);
+    });
+
+    it('`dev` and its use case name no platform: a provider is added in src/cli/app-overrides.ts', () => {
+        const named = ['src/application/develop.ts', 'src/cli/commands/dev.ts'].filter((file) =>
+            /['"`](?:android|ios)['"`]|\/drivers\/(?!ports\.ts)/.test(
+                fs.readFileSync(path.join(ROOT, file), 'utf8'),
+            ),
+        );
+
+        assert.deepEqual(named, []);
+    });
+
     it('satisfies npm release package.json invariants (engines, files, exports, bin shebang)', () => {
         const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as {
             engines?: { node?: string };

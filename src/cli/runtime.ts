@@ -55,14 +55,21 @@ export const basePathOptions = (cfg: ProjectConfig) => ({
     ...(cfg.bypass ? { bypassPrefixes: cfg.bypass.map(fromGitBashPath) } : {}),
 });
 
+/** What a session says of itself, for --verbose. */
+export const sessionReports: Required<
+    Pick<SessionOptions<SessionDevice, unknown>, 'onChange' | 'onReleaseError'>
+> = {
+    onReleaseError: (error) => sessionLog.warn(`release failed: ${errorMessage(error)}`),
+    onChange: ({ status, failures }) => sessionLog.debug(status, { failures }),
+};
+
 /** Runs a session (see createSession) until the command ends, which closes it. */
 export const runSession = <Device extends SessionDevice, Page>(
     steps: SessionOptions<Device, Page>,
 ): Promise<void> => {
     const session = createSession({
         onAttachError: (error) => terminal.error(errorMessage(error)),
-        onReleaseError: (error) => sessionLog.warn(`release failed: ${errorMessage(error)}`),
-        onChange: ({ status, failures }) => sessionLog.debug(status, { failures }),
+        ...sessionReports,
         ...steps,
     });
 
@@ -140,9 +147,13 @@ export const logAdbPath = (log: (line: string) => void = terminal.line): void =>
     }
 };
 
-/** iOS: every command that talks to the page needs ios_webkit_debug_proxy; start it if it is down. */
+/**
+ * iOS: every command that talks to the page needs ios_webkit_debug_proxy; start it if it is down.
+ * `own`: who stops it. Default: the end of the command.
+ */
 export const ensureIosProxy = async (
     log: (line: string) => void = terminal.line,
+    own: (stop: () => void) => void = registerCleanup,
 ): Promise<void> => {
     await ensureIwdp({
         log,
@@ -150,7 +161,7 @@ export const ensureIosProxy = async (
         spawnIwdp: (bin, args) => {
             const started = defaultSpawnIwdp(bin, args);
 
-            registerCleanup(started.stop);
+            own(started.stop);
 
             return started;
         },
