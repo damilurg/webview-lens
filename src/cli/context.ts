@@ -74,6 +74,9 @@ export const parseCliArgs = (argv: string[] = process.argv.slice(2)) =>
             'max-diff': { type: 'string' },
             name: { type: 'string' },
             artifacts: { type: 'string' },
+            // Not config keys: another two releases each time.
+            candidate: { type: 'string' },
+            'min-events': { type: 'string' },
             fill: { type: 'string', multiple: true },
             press: { type: 'string' },
             offline: { type: 'boolean' },
@@ -174,7 +177,6 @@ const AUDIT_FLAGS = [
     'button',
     'keyboard-height',
     'element',
-    'baseline',
     'update-baseline',
     'max-diff',
     'name',
@@ -199,6 +201,15 @@ const checkFlags = (values: CliValues, command: string): void => {
         if (values[flag] !== undefined && command !== 'audit') {
             throw new Error(`--${flag} works with: audit`);
         }
+    }
+    for (const flag of ['candidate', 'min-events'] as const) {
+        if (values[flag] !== undefined && command !== 'rum') {
+            throw new Error(`--${flag} works with: rum`);
+        }
+    }
+    // A folder of pictures for one, a release for the other.
+    if (values.baseline !== undefined && command !== 'audit' && command !== 'rum') {
+        throw new Error('--baseline works with: audit, rum');
     }
     if (values.transport !== undefined && command !== 'dev') {
         throw new Error('--transport works with: dev');

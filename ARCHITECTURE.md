@@ -14,7 +14,7 @@ src/
                          ask.ts (a hidden answer), approve.ts + ios-proxy.ts (is this your phone?),
                          providers.ts (what each provider is made of), app-overrides.ts (how each one shows the
                          local page under `dev`), commands/ (dev, devtools, vitals, devices,
-                         pair, keyboard, emulate, audit, mcp, doctor/cert/init);
+                         pair, keyboard, emulate, audit, rum, mcp, doctor/cert/init);
                          lab-page.ts (which page emulate and audit open), audit-lab.ts (that page without a
                          window), audit-report.ts (JSON, JUnit XML and files for CI), audit-screen.ts,
                          audit-budget.ts, lab-setup.ts (the flags for a page in a certain state)
@@ -67,7 +67,8 @@ src/
                          batch.ts what it sends, beacon.ts sendBeacon and fetch;
                          guard.ts what a handler asks before it reads a body (origin, rate, the app's check);
                          report.ts counts and sums that add up over servers, used by the aggregator too;
-                         histogram.ts the buckets and the quantile found from them;
+                         histogram.ts the buckets and the quantile found from them; compare.ts whether a release
+                         is worse than another, for `rum compare` (not exported);
                          sinks.ts the queues between the handlers and the storages, prometheus.ts the storage that
                          is scraped; backoff.ts the pauses, for the queue of the page too
   viewport/              browser keyboard/viewport helpers (Edge-safe)
@@ -192,6 +193,9 @@ assumptions. New protocol code starts from a capture on a device (`--log-file` h
   An event is added by the same code as a report, so that several servers give what one would. A change after which
   reports of two versions must not be added is a new `webview-lens/report-N`; other bounds of the histogram
   (`rum/histogram.ts`) are such a change.
+- **To what `rum compare` tells** (`rum/compare.ts`): chance is judged by counts of events, never by a p75 estimated from
+  buckets, and too few events or no histogram is a status of its own. `test/rum-compare.test.ts` compares equal releases
+  hundreds of times: a new rule must raise no alarm there.
 - **A sink of RUM** (`MetricsSink`, `rum/sinks.ts`): a factory `create…Sink` that returns the contract, with `fetch` as a
   parameter where it sends. It keeps the environments apart, throws for what may pass later, returns `refused` for what
   never will, and stops at the signal; queues, pauses and counts belong to the pipeline. `test/helpers/sink-contract.ts` runs

@@ -365,9 +365,42 @@ const p75 = estimateQuantile(lcp, 0.75);
 - A server without `histogram` makes `estimateQuantile` throw: the p75 of a part of the users would look like that of all.
 - `production`, `lab` and `synthetic` are series of one metric too: filter by `environment` first.
 
+### Is the new release slower? `rum compare`
+
+`webview-lens rum compare` answers from the same reports, for a person or a CI job. The servers need `histogram: true` and `maxReleases`, the reporters `release` in the [envelope](#envelope-versioned-events-without-personal-data). Save the report of each server to a file, one report or a list from `windows()`:
+
+```bash
+curl -s https://metrics-1.internal/rum | jq .total > server-1.json
+curl -s https://metrics-2.internal/rum | jq .total > server-2.json
+npx webview-lens rum compare server-1.json server-2.json --baseline 1.4.0 --candidate 1.5.0
+```
+
+```text
+android-webview, all pages
+  ✗ LCP: worse, p75 2137 ms → 2541 ms, good 82.0% → 73.1%, 18000 → 5400 events
+  – INP: insufficient data, 6000 → 120 events, 500 of each needed
+  ✓ TTFB: no clear difference, p75 449 ms → 449 ms (at most 75 ms more), good 96.2% → 96.3%, 18000 → 5400 events
+android-webview, by page
+  ✗ /event/:id LCP: worse, p75 2137 ms → 3295 ms, good 81.9% → 56.6%, 6000 → 1800 events
+  others: 5 no clear difference, 3 insufficient data
+```
+
+- **Worse** means that both hold: chance does not explain it (three standard deviations), and it is big enough. Either the p75 moved by more than a bucket of the histogram, at least 9% and 10 ms (0.01 for CLS), or the share of good ones fell by two points.
+- **No clear difference** is not "the same": the line says how much higher the p75 may still be.
+- **Insufficient data:** one of the two has fewer than 500 events there; `--min-events` changes that. It is never a pass.
+- **Containers are never added together**, because Android and iOS measure differently. What the envelope and the tag `env` do not tell, such as the version of the system, is not compared.
+- **Exit code** 1 when something is worse, and when nothing could be compared at all: too few events, or no histogram. 0 otherwise, so read the counts in the last line. `--json` lists every comparison.
+- Only `production` counts. A release that is not in the reports is an error that names those that are.
+
+How small a change it finds depends on the events. In a simulation with 2000 of each, a p75 30% longer was found every time, 20% longer in about nine of ten, 10% longer in one of four or less; two equal releases with 500 of each were called different in 2 of 6000.
+
+It compares the visits, not the code: people who update late, another country or an ad campaign change the numbers too, and "all pages" also when more people open a slow page. Take reports of the same days for both releases. It does not compare errors, because a report does not know how many pages were opened. Numbers that are only in Prometheus are not read: compare them on the dashboard.
+
+Covered by tests and a simulation, not checked on numbers of real users. The names of the command, its flags and the fields of `--json` may change before 1.0.
+
 ### What the numbers cannot say
 
-- A p75 of a few dozen events jumps by itself. Look at `count` before you compare releases.
+- A p75 of a few dozen events jumps by itself. Look at `count` before you compare releases, or let [`rum compare`](#is-the-new-release-slower-rum-compare) do it.
 - `good` is the rating of the page; `recalculateRating: true` on `createVitalsHandler` takes it from the value.
 - One absurd value from a stranger spoils a sum and the mean, but moves the share of good ones and the p75 by one event.
 

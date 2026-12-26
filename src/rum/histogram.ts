@@ -11,7 +11,7 @@ export type HistogramBuckets = Record<string, number>;
 
 const BUCKETS_PER_DOUBLING = 8;
 
-const OVER = '+Inf';
+export const OVER = '+Inf';
 
 /**
  * Upper bounds from 2^from to 2^to. Six digits, because the bounds are also names: each server must
