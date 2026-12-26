@@ -2,7 +2,7 @@
 //
 // No dependency on a metrics library: feed it from `web-vitals` (onLCP(report)), Next.js
 // (useReportWebVitals(report)) or anything else that yields { name, value, rating? }.
-// Delivery uses sendBeacon, which survives the WebView being closed: CLS and INP are final only then.
+// Delivery is best effort. CLS and INP can become final as the WebView closes.
 
 import { isMetricName, isRating, rate, TIMING_NAME_PATTERN } from '../shared/thresholds.ts';
 import { beaconTransport, type Transport } from './beacon.ts';

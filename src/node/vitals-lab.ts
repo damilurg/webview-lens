@@ -401,7 +401,23 @@ const isMetricUnsupported = (name: MetricName, capabilities?: InspectorCapabilit
     return false;
 };
 
-/** Markdown report with ratings, WebKit `n/a` annotations, Long Tasks and custom marks. */
+// The collector's LCP label can contain an app-controlled CSS class or custom tag.
+const REPORT_LCP_TAGS: ReadonlySet<string> = new Set([
+    'img',
+    'image',
+    'video',
+    'p',
+    'div',
+    'span',
+    'h1',
+    'h2',
+    'h3',
+    'h4',
+    'h5',
+    'h6',
+]);
+
+/** Markdown report with numbered screens, WebKit `n/a` annotations and mark counts. */
 export const toMarkdown = (
     { origin, device, capabilities, options, rows }: LabResult,
     date = new Date(),
@@ -417,7 +433,7 @@ export const toMarkdown = (
     const extraHeaders = [
         ...(hasLongTasks ? ['Long Tasks'] : []),
         ...(hasHeap ? ['JS Heap'] : []),
-        ...(hasMarks ? ['Marks'] : []),
+        ...(hasMarks ? ['Mark count'] : []),
     ];
 
     const extraCells = (row: LabRow): string[] => [
@@ -425,15 +441,7 @@ export const toMarkdown = (
             ? [row.longTasks ? `${row.longTasks.count} (${row.longTasks.totalMs} ms)` : '—']
             : []),
         ...(hasHeap ? [row.jsHeapMb !== undefined ? `${row.jsHeapMb.toFixed(1)} MB` : '—'] : []),
-        ...(hasMarks
-            ? [
-                  row.marks && Object.keys(row.marks).length > 0
-                      ? Object.entries(row.marks)
-                            .map(([k, v]) => `${k}=${v} ms`)
-                            .join(', ')
-                      : '—',
-              ]
-            : []),
+        ...(hasMarks ? [row.marks ? String(Object.keys(row.marks).length) : '—'] : []),
     ];
 
     return [
@@ -446,10 +454,14 @@ export const toMarkdown = (
         '',
         `| Screen | ${METRIC_NAMES.join(' | ')} | LCP element | Shifts ≥ 0.01 |${extraHeaders.length ? ` ${extraHeaders.join(' | ')} |` : ''}`,
         `| --- | ${METRIC_NAMES.map(() => '---').join(' | ')} | --- | --- |${extraHeaders.length ? ` ${extraHeaders.map(() => '---').join(' | ')} |` : ''}`,
-        ...rows.map((row) => {
+        ...rows.map((row, index) => {
             const tail = extraCells(row);
+            // Number rows in input order; path segments can also contain identifiers.
+            const screen = `Screen ${index + 1}`;
+            const lcpTag = row.lcpElement?.split('.', 1)[0] ?? '';
+            const lcpLabel = REPORT_LCP_TAGS.has(lcpTag) ? lcpTag : '—';
 
-            return `| \`${row.path}\` | ${METRIC_NAMES.map((m) => cell(m, row[m])).join(' | ')} | ${row.lcpElement ?? '—'} | ${row.shifts.join(', ') || '—'} |${tail.length ? ` ${tail.join(' | ')} |` : ''}`;
+            return `| \`${screen}\` | ${METRIC_NAMES.map((m) => cell(m, row[m])).join(' | ')} | ${lcpLabel} | ${row.shifts.join(', ') || '—'} |${tail.length ? ` ${tail.join(' | ')} |` : ''}`;
         }),
         '',
         'web.dev thresholds: LCP ≤ 2.5 s, FCP ≤ 1.8 s, CLS ≤ 0.1, INP ≤ 200 ms, TTFB ≤ 0.8 s are 🟢; up to 4 s, 3 s, 0.25, 500 ms, 1.8 s are 🟡; above is 🔴.',

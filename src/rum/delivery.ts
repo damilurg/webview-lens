@@ -170,14 +170,7 @@ const createBrowserPage = (): DeliveryPage => {
     return {
         isHidden: () => isLeft || document.visibilityState === 'hidden',
         isOffline: () => navigator.onLine === false,
-        beacon: (endpoint, body) => {
-            try {
-                return sendAsBeacon(endpoint, body);
-            } catch {
-                // An address the browser cannot read: the app must not see an error of its metrics.
-                return false;
-            }
-        },
+        beacon: sendAsBeacon,
         post: async (endpoint, body) => {
             const abort = new AbortController();
             const timer = setTimeout(() => abort.abort(), ANSWER_TIMEOUT_MS);

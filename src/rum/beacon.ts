@@ -28,13 +28,24 @@ const contentTypeFor = (endpoint: string): string =>
     isCrossOriginEndpoint(endpoint) ? 'text/plain;charset=UTF-8' : 'application/json';
 
 /** Whether the browser took the body to send it later, also after the page is gone. Not that it arrived. */
-export const sendAsBeacon = (endpoint: string, body: string): boolean =>
-    typeof navigator !== 'undefined' &&
-    typeof navigator.sendBeacon === 'function' &&
-    navigator.sendBeacon(endpoint, new Blob([body], { type: contentTypeFor(endpoint) }));
+export const sendAsBeacon = (endpoint: string, body: string): boolean => {
+    try {
+        return (
+            typeof navigator !== 'undefined' &&
+            typeof navigator.sendBeacon === 'function' &&
+            navigator.sendBeacon(endpoint, new Blob([body], { type: contentTypeFor(endpoint) }))
+        );
+    } catch {
+        // An address the browser cannot read, for one: the app must not see an error of its metrics.
+        return false;
+    }
+};
 
-/** The answer of the server, for a request that goes on when the page is closed meanwhile. */
-export const postKeepalive = (
+/**
+ * The answer of the server, for a request that goes on when the page is closed meanwhile. `async`, so
+ * that a `fetch` replaced by one that throws rejects here and does not throw into the app.
+ */
+export const postKeepalive = async (
     endpoint: string,
     body: string,
     init: RequestInit = {},
@@ -48,7 +59,7 @@ export const postKeepalive = (
     });
 
 /**
- * sendBeacon, or `fetch` with keepalive where the beacon is unavailable or refused. A no-op on the
+ * sendBeacon, or one `fetch` with keepalive if the beacon is unavailable, refused or throws. A no-op on the
  * server, so reporters can be created in code shared by SSR and the browser.
  *
  * Same-origin bodies go as `application/json`. Cross-origin ones go as `text/plain`, a CORS-safelisted

@@ -62,9 +62,71 @@ describe('report', () => {
 
         assert.match(
             markdown,
-            /\| `\/` \| 🟢 1200 ms \| 🟢 900 ms \| 🔴 0\.300 \| ⚪ — \| 🟢 300 ms \| img \| 0\.3 \|/,
+            /\| `Screen 1` \| 🟢 1200 ms \| 🟢 900 ms \| 🔴 0\.300 \| ⚪ — \| 🟢 300 ms \| img \| 0\.3 \|/,
         );
         assert.match(markdown, /cache: disabled/);
+    });
+
+    it('shares only allowlisted LCP tags and mark counts, keeping the raw measurements', () => {
+        const row = {
+            path: '/orders',
+            LCP: 1200,
+            FCP: 900,
+            CLS: 0,
+            INP: null,
+            TTFB: 300,
+            lcpElement: 'img.private-class',
+            shifts: [],
+            marks: { 'private-mark': 112, 'private-mark-2': 223 },
+        };
+        const { marks, ...withoutMarks } = row;
+        const markdown = toMarkdown({
+            origin: 'https://stand.example.test',
+            device: 'Android WebView',
+            options: { runs: 1, cold: false, interact: 0 },
+            rows: [
+                row,
+                { ...row, lcpElement: 'private-element', marks: {} },
+                { ...withoutMarks, lcpElement: 'video' },
+            ],
+        });
+
+        assert.ok(!markdown.includes('private-'));
+        assert.match(markdown, /Mark count/);
+        assert.ok(markdown.includes('| img | — | 2 |'));
+        assert.ok(markdown.includes('| — | — | 0 |'));
+        assert.ok(markdown.includes('| video | — | — |'));
+        assert.equal(row.lcpElement, 'img.private-class');
+        assert.equal(row.marks, marks);
+        assert.deepEqual(marks, { 'private-mark': 112, 'private-mark-2': 223 });
+    });
+
+    it('numbers screens in input order without disclosing paths, queries or fragments', () => {
+        const path = '/orders/private-id?view=private-query#private-anchor';
+        const row = {
+            path,
+            LCP: 1200,
+            FCP: 900,
+            CLS: 0.1,
+            INP: null,
+            TTFB: 300,
+            lcpElement: 'img',
+            shifts: [],
+        };
+        const markdown = toMarkdown({
+            origin: 'https://stand.example.test',
+            device: 'Android WebView',
+            options: { runs: 1, cold: false, interact: 0 },
+            rows: [row, { ...row, path: '/orders#private-fragment', LCP: 1600 }],
+        });
+
+        assert.ok(!markdown.includes('private-'));
+        assert.ok(!markdown.includes('/orders'));
+        assert.match(markdown, /\| `Screen 1` \| 🟢 1200 ms/);
+        assert.match(markdown, /\| `Screen 2` \| 🟢 1600 ms/);
+        assert.ok(markdown.includes('https://stand.example.test'));
+        assert.ok(markdown.includes('Android WebView'));
+        assert.equal(row.path, path);
     });
 
     it('the in-page collector is valid JavaScript', () => {

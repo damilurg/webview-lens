@@ -19,6 +19,23 @@ Android lists only WebViews whose app turned debugging on. In the debug build:
 Then the phone needs USB debugging on, the screen unlocked and the app on the screen with the
 WebView. `npx webview-lens doctor` checks each of these and prints the first one that fails.
 
+## Before sharing a bug report
+
+In terminal output, `doctor` keeps the origin and path of HTTP(S) pages, including in checks
+that quote a page address. Other addresses appear as `(URL hidden)`. The iOS `devtools`
+readiness message omits the page title and address.
+
+In `--log-file`, CDP socket open and close messages omit credentials, queries and fragments.
+Paths can still identify a user. Review the whole file, `--verbose`, custom log destinations
+and the page console (`--logs`) separately. These output changes are covered by tests only.
+
+## The server launched by `dev --cmd` exits before it is ready
+
+Check the `[server]` lines for the exit code or signal. The readiness check stops on startup
+failure. Ctrl+C also requests shutdown of the child during startup. A server that was already
+running remains untouched. The startup message omits the command, but the child's own output
+is passed through. Covered by tests only.
+
 ## DevTools disconnects every time the app restarts
 
 The `chrome://inspect` link points at one WebView instance; a restart creates a new one and the old
@@ -203,6 +220,11 @@ vitals / /catalog --runs 5` opens each screen in the app's WebView on the phone 
 median LCP, FCP, CLS, INP and TTFB, long tasks and JS heap, in a Markdown report. `--budget
 lcp=2500,cls=0.1` exits with code 1 when a budget is exceeded, for CI. On Android, `--throttle` and
 `--cpu` emulate a slow network and device. On iOS, CLS is `n/a`: WebKit reports no layout shifts.
+
+Markdown numbers screens in input order (`Screen 1`, `Screen 2`, …). It shows only common LCP
+tags from a fixed list and counts of custom marks. The site origin and device description remain.
+The terminal can show paths. `vitals --json` and the Node result retain the paths, LCP labels and
+mark details. Review these before sharing. The Markdown changes are covered by tests only.
 
 ## Web Vitals of real users of a WebView app
 

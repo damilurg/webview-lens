@@ -98,7 +98,9 @@ describe('Feature: CI Performance Budgets, Cross-platform Lab Vitals & Productio
 
             assert.match(markdown, /⚪ n\/a/);
             assert.match(markdown, /2 \(135 ms\)/);
-            assert.match(markdown, /bridge_ready=88 ms/);
+            assert.match(markdown, /Mark count/);
+            assert.match(markdown, /2 \(135 ms\) \| 1 \|/);
+            assert.doesNotMatch(markdown, /bridge_ready|88 ms/);
         });
     });
 });

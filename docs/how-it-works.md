@@ -57,8 +57,10 @@ with `Page.navigate`. The tool waits for `load` plus a settle time, reads the va
 
 ## RUM (`src/rum`)
 
-- The client sends one small JSON per metric with `sendBeacon`, which is still delivered when the WebView closes,
-  the moment when CLS and INP become final. It falls back to `fetch(..., { keepalive: true })`.
+- The default client transport calls `sendBeacon` once per metric. A queued beacon can still be
+  lost when the WebView closes. If the method is missing, returns false or throws, the client
+  tries one keepalive POST. A synchronous failure or rejected fetch stays out of the app's error
+  handlers. The failure paths are covered by tests only.
 - The server handlers use only the Fetch API (`Request`, `Response`, `ReadableStream`), so the same code runs in
   Next.js route handlers, edge runtimes, Bun, Deno and Node (`toNodeHandler`), and feed into a bounded in-memory
   aggregator (`src/rum/aggregator.ts`) with Prometheus `/metrics` export.

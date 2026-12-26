@@ -6,9 +6,10 @@ import { writeStarterConfig } from '../../node/config.ts';
 import { detectLanAddresses } from '../../node/drivers/ios/network.ts';
 import type { DoctorReport, Platform, PlatformSelection } from '../../node/drivers/types.ts';
 import { renderQrTerminal } from '../../node/qr.ts';
+import { diagnosticUrl } from '../../node/redact.ts';
 import type { CliContext } from '../context.ts';
 import { startAskingProxy } from '../ios-proxy.ts';
-import { doctorJson } from '../json.ts';
+import { doctorDetails, doctorJson } from '../json.ts';
 import { forever, registerCleanup, releaseForwardsOnExit } from '../runtime.ts';
 import { requestLog, terminal } from '../output.ts';
 
@@ -40,7 +41,9 @@ export const otherPlatformLine = (
     return `Android was not checked, an iPhone does not need it. ${describeMissingAdb(places)}`;
 };
 
-const printReport = ({ checks, targets }: DoctorReport): void => {
+const printReport = (report: DoctorReport): void => {
+    const { checks, targets } = doctorDetails(report, (url) => diagnosticUrl(url, 'page'));
+
     for (const { ok, message } of checks) terminal.line(`${ok ? '✓' : '✗'} ${message}`);
     for (const { type, url } of targets) terminal.line(`    ${type} ${url}`);
 };

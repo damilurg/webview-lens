@@ -6,6 +6,16 @@ import { parseJson } from '../shared/decode.ts';
 
 export const REDACTED = '[redacted]';
 
+/** Only network addresses have an origin and path suitable for diagnostics. */
+export const diagnosticUrl = (value: string, kind: 'page' | 'socket'): string => {
+    const url = URL.parse(value);
+    const protocols = kind === 'page' ? ['http:', 'https:'] : ['ws:', 'wss:'];
+
+    if (!url || !protocols.includes(url.protocol)) return '(URL hidden)';
+
+    return url.origin + url.pathname;
+};
+
 /** A page address without its query, fragment and credentials: sign-in links carry tokens there. */
 export const withoutSecrets = (url: string): string => {
     if (!URL.canParse(url)) return url.split('#', 1).join('').split('?', 1).join('');

@@ -12,6 +12,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { diagnosticUrl } from './redact.ts';
+
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 export interface LogEntry {
@@ -74,11 +76,24 @@ export const stderrSink: LogSink = (entry) => {
     process.stderr.write(`${formatLogLine(entry)}\n`);
 };
 
+/** Keep the CDP event and counters without modifying the entry shared by other sinks. */
+const forJsonl = (entry: LogEntry): LogEntry => {
+    if (entry.scope !== 'cdp') return entry;
+    for (const prefix of ['socket open ', 'socket closed ']) {
+        if (!entry.message.startsWith(prefix)) continue;
+        const address = diagnosticUrl(entry.message.slice(prefix.length), 'socket');
+
+        return { ...entry, message: prefix + address };
+    }
+
+    return entry;
+};
+
 /** Appends JSON Lines to `file` (its folder is created). */
 export const fileSink = (file: string): LogSink => {
     fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
 
-    return (entry) => fs.appendFileSync(file, `${JSON.stringify(entry)}\n`);
+    return (entry) => fs.appendFileSync(file, `${JSON.stringify(forJsonl(entry))}\n`);
 };
 
 export interface LoggingOptions {

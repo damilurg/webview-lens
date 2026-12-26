@@ -23,17 +23,30 @@ export interface DoctorJson {
     targets: { id: string; type: string; url: string }[];
 }
 
-/** Some checks quote a page's address (an iPhone app on an old one): the same cut applies there. */
-const cleanMessage = (message: string, targets: readonly { url: string }[]): string =>
-    targets.reduce((text, { url }) => text.replaceAll(url, () => withoutSecrets(url)), message);
+/** A check can quote a target address. Replace the longest first when two share a prefix. */
+export const doctorDetails = (
+    { checks, targets }: DoctorReport,
+    display: (url: string) => string,
+) => {
+    const addresses = targets
+        .map(({ url }) => url)
+        .filter(Boolean)
+        .sort((a, b) => b.length - a.length);
+    const cleanMessage = (message: string) =>
+        addresses.reduce((text, url) => text.replaceAll(url, () => display(url)), message);
 
-export const doctorJson = ({ platform, checks, targets }: DoctorReport): DoctorJson => ({
+    return {
+        checks: checks.map(({ ok, message }) => ({ ok, message: cleanMessage(message) })),
+        targets: targets.map(({ id, type, url }) => ({ id, type, url: display(url) })),
+    };
+};
+
+export const doctorJson = (report: DoctorReport): DoctorJson => ({
     schemaVersion: JSON_SCHEMA_VERSION,
     command: 'doctor',
-    ok: checks.length > 0 && checks.every((check) => check.ok),
-    platform,
-    checks: checks.map(({ ok, message }) => ({ ok, message: cleanMessage(message, targets) })),
-    targets: targets.map(({ id, type, url }) => ({ id, type, url: withoutSecrets(url) })),
+    ok: report.checks.length > 0 && report.checks.every((check) => check.ok),
+    platform: report.platform,
+    ...doctorDetails(report, withoutSecrets),
 });
 
 export interface VitalsJson extends Pick<LabResult, 'origin' | 'device' | 'options' | 'rows'> {

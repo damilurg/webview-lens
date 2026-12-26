@@ -17,10 +17,13 @@ import {
 import { pageLog, terminal } from '../output.ts';
 import { androidProvider, iosProvider } from '../providers.ts';
 
-const devtoolsIos = async (ctx: CliContext, driver: DeviceDriver) => {
+/** Replaced in tests: the proxy, the address and the loop of the iPhone's page. */
+const iosRuntime = { ensureIosProxy, startIosDevtoolsLink, runTelemetryLoop };
+
+const devtoolsIos = async (ctx: CliContext, driver: DeviceDriver, runtime: typeof iosRuntime) => {
     const { cfg, remoteOrigin, targetOptions } = ctx;
 
-    await ensureIosProxy();
+    await runtime.ensureIosProxy();
 
     const matchesIosTarget = (t: { type: string; url: string }) => {
         if (t.type !== 'page') return false;
@@ -36,7 +39,7 @@ const devtoolsIos = async (ctx: CliContext, driver: DeviceDriver) => {
         // take the page from DevTools (iOS lets one inspector in).
         onScreen: ctx.logsEnabled,
     });
-    const link = startIosDevtoolsLink({
+    const link = runtime.startIosDevtoolsLink({
         port: ctx.linkPort,
         resolveTarget: () =>
             findVisibleTarget(driver, matchesIosTarget, {
@@ -48,10 +51,10 @@ const devtoolsIos = async (ctx: CliContext, driver: DeviceDriver) => {
 
     terminal.line(`iOS DevTools (WIP↔CDP bridge): ${link.url}, open it in Chrome. Ctrl+C exits.`);
 
-    return runTelemetryLoop({
+    return runtime.runTelemetryLoop({
         streamLogs: ctx.logsEnabled,
         pages,
-        onTarget: (target) => terminal.line(`iOS WKWebView: ${target.title} (${target.url})`),
+        onTarget: () => terminal.line('iOS WKWebView: target found'),
         attach: (target, scope) => attachLogs(inspector, target, scope),
     });
 };
@@ -98,10 +101,10 @@ const devtoolsAndroid = async (ctx: CliContext, driver: DeviceDriver) => {
     });
 };
 
-export const devtools = async (ctx: CliContext): Promise<void> => {
+export const devtools = async (ctx: CliContext, runtime = iosRuntime): Promise<void> => {
     const driver = await ctx.selectDriver();
 
-    if (driver.platform === 'ios') return devtoolsIos(ctx, driver);
+    if (driver.platform === 'ios') return devtoolsIos(ctx, driver, runtime);
 
     return devtoolsAndroid(ctx, driver);
 };
