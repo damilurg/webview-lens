@@ -160,6 +160,27 @@ describe('--allow-js', () => {
     });
 });
 
+describe('--allow-credentials', () => {
+    it('is off unless given, and only dev takes it: emulate, reports and measurements never get them', () => {
+        assert.equal(contextOf(['dev']).values['allow-credentials'], false);
+        assert.equal(contextOf(['dev', '--allow-credentials']).values['allow-credentials'], true);
+        for (const command of ['emulate', 'audit', 'vitals', 'reproduce', 'devtools', 'mcp']) {
+            assert.throws(
+                () => contextOf([command, '--allow-credentials']),
+                /--allow-credentials works with: dev/,
+                command,
+            );
+        }
+    });
+
+    it('webview-lens.config.json cannot turn it on', () => {
+        assert.deepEqual(
+            validateProjectConfig({ allowCredentials: true, 'allow-credentials': true }),
+            {},
+        );
+    });
+});
+
 describe('--transport', () => {
     it('only dev takes it, and only wifi', () => {
         assert.equal(contextOf(['dev']).transport, undefined);

@@ -9,6 +9,7 @@ import { pipeline } from 'node:stream';
 import tls from 'node:tls';
 
 import { errorMessage, unbracketHost, withTimeout } from '../../../shared/utils.ts';
+import { createCredentialGate, type LookupAll, withoutCredentials } from '../../credentials.ts';
 import { createLogger, createReporter } from '../../logger.ts';
 import { connectAndPipe, createSocketSet } from '../../fs-utils.ts';
 import {
@@ -27,7 +28,6 @@ import {
     createShare,
     isNowhere,
     isThisComputer as isLoopbackClient,
-    type LookupAll,
 } from './mitm-access.ts';
 import { detectLanAddresses } from './network.ts';
 import { createBodyReader, PROXY_LIMITS, type ProxyLimits } from './mitm-limits.ts';
@@ -175,6 +175,8 @@ export interface DecryptedRequestInput {
     bypassPrefixes?: readonly string[];
     /** Reverse-proxy mode for SSR (see `OverrideOptions.forwardedHeaders`). */
     forwardedHeaders?: boolean;
+    /** Leave out `Cookie`, `Authorization` and the like for the local server; the stand gets its own. */
+    withholdCredentials?: boolean;
     fetchImpl?: typeof fetch;
 }
 
@@ -201,6 +203,7 @@ const openDecryptedResponse = async (
         mapper,
         bypassPrefixes = [],
         forwardedHeaders = false,
+        withholdCredentials = false,
         fetchImpl = fetch,
     }: DecryptedRequestInput,
     signal?: AbortSignal,
@@ -212,7 +215,9 @@ const openDecryptedResponse = async (
         bypassPrefixes.some((prefix) => remotePath.startsWith(prefix));
     const targetUrl = bypassed ? remoteUrl : mapper.toLocal(remoteUrl);
 
-    const cleanedHeaders = stripHopByHopHeaders(headers);
+    const passedHeaders = stripHopByHopHeaders(headers);
+    const cleanedHeaders =
+        withholdCredentials && !bypassed ? withoutCredentials(passedHeaders) : passedHeaders;
     const outHeaders: Record<string, string> = {};
 
     for (const [rawName, rawValue] of Object.entries(cleanedHeaders)) {
@@ -295,13 +300,21 @@ interface UpgradeRequestLike {
 }
 
 /** Builds a raw HTTP/1.1 WebSocket upgrade handshake targeting the local dev server. */
-export const buildWsUpgradeHandshake = (request: UpgradeRequestLike, mapper: UrlMapper): string => {
+export const buildWsUpgradeHandshake = (
+    request: UpgradeRequestLike,
+    mapper: UrlMapper,
+    { withholdCredentials = false }: Pick<DecryptedRequestInput, 'withholdCredentials'> = {},
+): string => {
     const remoteUrl = `${mapper.remoteOrigin}${request.url ?? '/'}`;
     const localUrl = new URL(mapper.toLocal(remoteUrl));
     const localPath = `${localUrl.pathname}${localUrl.search}`;
     const headers: string[] = [`host: ${localUrl.host}`];
 
-    for (const [name, value] of Object.entries(request.headers)) {
+    const passedHeaders = withholdCredentials
+        ? withoutCredentials(request.headers)
+        : request.headers;
+
+    for (const [name, value] of Object.entries(passedHeaders)) {
         if (value === undefined) continue;
         const lower = name.toLowerCase();
 
@@ -340,6 +353,8 @@ export interface IosMitmProxyOptions {
     quietPrefixes?: readonly string[];
     /** Reverse-proxy mode for SSR (see `OverrideOptions.forwardedHeaders`). */
     forwardedHeaders?: boolean;
+    /** Cookies and tokens for a `local` on another computer (see `OverrideOptions.allowCredentials`). */
+    allowCredentials?: boolean;
     ca?: CertPair;
     certDir?: string;
     fetchImpl?: typeof fetch;
@@ -451,6 +466,7 @@ export const startLimitedProxy = async (
         bypassPrefixes = [],
         quietPrefixes = [],
         forwardedHeaders = false,
+        allowCredentials = false,
         ca,
         certDir,
         fetchImpl = fetch,
@@ -478,6 +494,12 @@ export const startLimitedProxy = async (
     const requestShare = createShare(limits.clientRequests);
     const keepsPace = createRate(limits.clientBurst, limits.clientBurstMs);
     const guard = createDestinationGuard({ localUrl, lookup });
+    const credentials = createCredentialGate({
+        local: mapper.localOrigin,
+        allowCredentials,
+        log: logger.error,
+        ...(lookup ? { lookup } : {}),
+    });
     /** Not the shared agent: it may hold connections that no device was allowed to open. */
     const networkAgent = new http.Agent({ keepAlive: true });
     let answering = 0;
@@ -607,6 +629,7 @@ export const startLimitedProxy = async (
                     mapper,
                     bypassPrefixes,
                     forwardedHeaders,
+                    withholdCredentials: !(await credentials.isOpen()),
                     fetchImpl,
                 },
                 left.signal,
@@ -664,7 +687,7 @@ export const startLimitedProxy = async (
     decryptedServer.timeout = limits.httpIdleMs;
 
     // Native WebSocket HMR tunneling over the decrypted HTTPS connection.
-    decryptedServer.on('upgrade', (req, clientSocket, head) => {
+    decryptedServer.on('upgrade', async (req, clientSocket, head) => {
         // An HTTP server hands upgrades and CONNECTs a net.Socket; the type says only Duplex.
         if (!(clientSocket instanceof net.Socket)) {
             clientSocket.destroy();
@@ -690,12 +713,16 @@ export const startLimitedProxy = async (
         let handshake: string;
 
         try {
-            handshake = buildWsUpgradeHandshake(req, mapper);
+            handshake = buildWsUpgradeHandshake(req, mapper, {
+                withholdCredentials: !(await credentials.isOpen()),
+            });
         } catch {
             clientSocket.destroy();
 
             return;
         }
+        // The page left while the name of the local server was looked up.
+        if (clientSocket.destroyed) return;
         sockets.add(
             connectAndPipe(
                 localPort,

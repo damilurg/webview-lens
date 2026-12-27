@@ -41,6 +41,7 @@ src/
     device-list.ts       devices: Android and iPhone in one list
     cdp.ts               CDP client + TransportAdapter + page picking; protocol.ts decodes frames
     override.ts          `dev` on Android: CDP Fetch interception; bridge-shim.ts is the page side
+    credentials.ts       which local server gets the stand's cookies and tokens, on both platforms
     devtools-link.ts     fixed DevTools address (Android); devtools-frontend.ts serves the UI
     vitals-lab.ts        lab Web Vitals; telemetry.ts page logs; logger.ts the library's own log
     mcp.ts redact.ts     MCP protocol for coding agents; secrets cut from what reaches them

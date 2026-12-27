@@ -31,6 +31,9 @@ iPhone (WKWebView)                         │   └─ --logs:   console / exce
   replayed against the local server with the stand's cookies (`Network.getCookies`), with `Origin` and `Referer`
   rewritten, and the result goes back through `Fetch.fulfillRequest`. `Location` headers are mapped back to the
   remote origin, and `Set-Cookie` headers pass through, so cookies land on the stand's domain.
+- A local server on another computer gets no cookies and no headers with a token, on both platforms, unless `--allow-credentials` is
+  given (`src/node/credentials.ts`): the phone is then not even asked for its cookies. What is "this computer" is looked at anew for
+  requests, since a name or an address may lead elsewhere later.
 - WebSockets are not covered by `Fetch`. `Page.addScriptToEvaluateOnNewDocument` installs a `WebSocket` proxy that,
   for the bridged prefixes, sends frames through `Runtime.addBinding`. This process opens the real socket to the
   local server and pushes frames back with `Runtime.evaluate`. Binary frames travel as base64.

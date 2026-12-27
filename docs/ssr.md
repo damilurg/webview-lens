@@ -28,7 +28,8 @@ sequenceDiagram
 What this gives an SSR app for free:
 
 - **Cookies of the stand** reach your SSR server (`Network.getCookies` on Android, the real request on
-  iOS), so session-dependent rendering works as on the stand.
+  iOS), so session-dependent rendering works as on the stand. A server on another computer gets them only with
+  [`--allow-credentials`](getting-started.md#the-local-server-is-on-another-computer).
 - **`Set-Cookie` from your server** lands on the stand's domain: login flows rendered locally keep
   working in the app.
 - **Redirects** to the local server itself are rewritten back to the stand origin, by either scheme and any name of

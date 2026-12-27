@@ -83,6 +83,8 @@ export const parseCliArgs = (argv: string[] = process.argv.slice(2)) =>
             offline: { type: 'boolean' },
             // Not a config key: the person decides this where they start the server.
             'allow-js': { type: 'boolean', default: false },
+            // The same: a config that came with a project must not send a sign-in to another computer.
+            'allow-credentials': { type: 'boolean', default: false },
             overlay: { type: 'boolean', default: false },
             frames: { type: 'boolean', default: false },
             verbose: { type: 'boolean', default: false },
@@ -198,6 +200,9 @@ const checkFlags = (values: CliValues, command: string): void => {
         throw new Error(`--json works with: ${JSON_COMMANDS.join(', ')}`);
     }
     if (values['allow-js'] && command !== 'mcp') throw new Error('--allow-js works with: mcp');
+    if (values['allow-credentials'] && command !== 'dev') {
+        throw new Error('--allow-credentials works with: dev');
+    }
     if (values.device !== undefined && command !== 'emulate' && command !== 'audit') {
         throw new Error('--device works with: emulate, audit');
     }

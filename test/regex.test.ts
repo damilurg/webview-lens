@@ -52,6 +52,25 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
         negative: [no('ios-wkwebview'), no('/event/:id'), no('корзина 🙂')],
         edge: [no(''), no(' '), yes('\u202e', { count: 1 }), yes('\u0000')],
     },
+    [String.raw`node/credentials.ts /(?:^|\.)localhost$/`]: {
+        purpose: 'a name that never leaves this computer (RFC 6761)',
+        positive: [yes('localhost'), yes('app.localhost')],
+        negative: [no('localhost.example.test'), no('notlocalhost'), no('192.168.1.10')],
+        edge: [no(''), yes('.localhost'), no('localhost.')],
+    },
+    [String.raw`node/credentials.ts /auth/i`]: {
+        purpose: 'a header about who the person is, by its name',
+        positive: [yes('X-Auth'), yes('x-goog-authenticated-user')],
+        negative: [no('accept'), no('x-app-version')],
+        // Rather one too many: what is held back is only for a server on another computer.
+        edge: [no(''), yes('x-author')],
+    },
+    [String.raw`node/credentials.ts /\b(?:bearer|basic)\s+\S|\beyJ[\w-]+\.[\w-]+\.[\w-]/i`]: {
+        purpose: 'a token in a header whose name does not tell',
+        positive: [yes('Bearer abc'), yes('basic dTpw'), yes('eyJhbGciOi.eyJzdWIi.c2ln')],
+        negative: [no('vite-hmr'), no('basics'), no('eyJ a.example.test'), no('text/html;q=0.9')],
+        edge: [no(''), no('bearer'), no('eyJhbGciOi.eyJzdWIi'), yes('bearer, eyJh.eyJz.c2ln')],
+    },
     [String.raw`node/adb.ts /\r?\n/`]: {
         purpose: 'splits adb output into lines (LF or CRLF)',
         positive: [yes('a\nb'), yes('a\r\nb')],

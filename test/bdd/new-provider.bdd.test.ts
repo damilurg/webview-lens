@@ -16,7 +16,7 @@ import { createAndroidDriver } from '../../src/node/drivers/android.ts';
 const STAND = 'https://stand.example.test';
 
 /** `dev` as the entry point calls it; only the table of providers is another one. */
-const runDev = async (t: TestContext, android: AppOverrides['android']) => {
+const runDev = async (t: TestContext, android: AppOverrides['android'], flags: string[] = []) => {
     const lines: string[] = [];
     const local = http.createServer((_request, response) => response.end('local page'));
 
@@ -33,6 +33,7 @@ const runDev = async (t: TestContext, android: AppOverrides['android']) => {
     const { values, positionals } = parseCliArgs([
         ...['dev', `${url}/`, '--remote', `${STAND}/cart`, '--local-base', '/shop'],
         ...['--platform', 'android', '--quiet', '/static/'],
+        ...flags,
     ]);
     const [command = '', ...args] = positionals;
     const ctx = buildCliContext(command, args, values, {});
@@ -90,6 +91,25 @@ describe('Feature: a new provider of phones under `dev`', () => {
         assert.deepEqual(lines, [...visit(1), '! The cloud phone is busy', ...visit(3)]);
         assert.deepEqual(served, ['local page', 'local page']);
         assert.deepEqual(closed, ['visit 1', 'visit 3', 'cloud session']);
+    });
+
+    it('Given a local server on another computer, When `dev` runs with --allow-credentials or without, Then the provider is told', async (t) => {
+        const told: unknown[] = [];
+
+        for (const flags of [[], ['--allow-credentials']]) {
+            const { finished } = await runDev(
+                t,
+                () =>
+                    ({ rules }) => {
+                        told.push(rules.allowCredentials);
+                        throw new Error('enough');
+                    },
+                flags,
+            );
+
+            await assert.rejects(finished, /enough/);
+        }
+        assert.deepEqual(told, [false, true]);
     });
 
     it('Given a provider that needs a flag, When the flag is missing, Then `dev` says so before it starts anything', async (t) => {

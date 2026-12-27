@@ -23,6 +23,7 @@ iPhone (WKWebView)                         │   └─ --logs:   console / exce
 ## Локальная подмена на Android (`src/node/override.ts`)
 
 - `Fetch.enable` перехватывает запросы к origin стенда (с поддержкой subpath `--remote-base` / `--local-base` и обхода `--bypass`). Каждый запрос перенаправляется на локальный dev-сервер с куками стенда (`Network.getCookies`), перезаписью `Origin` и `Referer` и удалением hop-by-hop заголовков (RFC 9110 §7.6.1). Заголовки `Location` мапятся обратно на домен стенда, `Set-Cookie` прокидываются в WebView.
+- Локальный сервер на другом компьютере не получает ни cookies, ни заголовков с токеном, на обеих платформах, пока не передан `--allow-credentials` (`src/node/credentials.ts`): cookies тогда даже не запрашиваются у телефона. Что считать «этим компьютером», проверяется и во время работы: имя или адрес могут позже вести в другое место.
 - Для `text/event-stream` (SSE) поток немедленно отменяется, чтобы не вешать CDP `Fetch`.
 - WebSocket (HMR) не перехватывается доменом `Fetch`, поэтому `Page.addScriptToEvaluateOnNewDocument` устанавливает прокси `WebSocket`, пересылающий фреймы через `Runtime.addBinding` (включая отдельные HMR-порты `--hmr-port`, обходя Mixed Content).
 - Лимиты: ответ больше 64 МиБ не проходит, но падает только он, и терминал подсказывает `--bypass` (ответ идёт в WebView одним

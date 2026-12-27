@@ -64,6 +64,27 @@ npx webview-lens vitals / /catalog --runs 3 --budget lcp=2500
 `dev` keeps the WebView on the stand's HTTPS origin and answers its requests from your dev server:
 the page shows your local code, with the stand's cookies and the real native bridge.
 
+### The local server is on another computer
+
+A server on this computer gets the stand's cookies and tokens, so the person in the app stays signed in. A server at an
+address of another computer (`dev http://192.168.1.20:3000`, a virtual machine, WSL or a container by an address of its own)
+gets the requests without them: no `Cookie`, `Authorization`, `X-Api-Key` and other headers with a token. Its pages open
+as for a visitor who is not signed in, and the terminal says why. When you trust that computer and the network between:
+
+```bash
+npx webview-lens dev http://192.168.1.20:3000 --remote https://stand.example.com --allow-credentials
+```
+
+- This computer is `localhost`, `127.0.0.1`, `0.0.0.0`, any address it has on the network now, and a name that leads only to
+  these. What is on another computer behind `localhost` (an SSH tunnel, a published port of a container) counts as this one.
+- Over `http://` everybody on the way there can read a cookie. An SSH tunnel to `localhost` needs no flag and is encrypted.
+- Only headers are held back. What the page itself puts into an address or a form goes to your server, as it always did.
+- It is a flag and not a key of `webview-lens.config.json`: a config that came with a project must not decide this. In
+  `startOverride` and `startIosMitmProxy` it is `allowCredentials: true`.
+- `emulate`, `audit`, `vitals` and the reports never get them, and do not take the flag.
+
+Covered by tests with stand-ins for the phone; not yet checked on a phone.
+
 ### Without a cable (Android 11+)
 
 The phone and the computer must be on the same Wi-Fi. Pair a phone once:

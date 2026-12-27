@@ -21,6 +21,7 @@ import {
 import { answerInTime } from '../core/scope.ts';
 import { type Cdp, connectCdp, type DevtoolsPage } from './cdp.ts';
 import { BINDING, bridgeShim, RECEIVER } from './bridge-shim.ts';
+import { createCredentialGate, withoutCredentials } from './credentials.ts';
 import { createLogger } from './logger.ts';
 import {
     type BindingCall,
@@ -170,6 +171,11 @@ export interface OverrideOptions {
      * Origin/Referer as the stand's. Default: false (the local server sees itself as the origin).
      */
     forwardedHeaders?: boolean;
+    /**
+     * The stand's cookies and tokens (`Cookie`, `Authorization` and the like) go to `local` on another
+     * computer too. Default: false, only a server on this computer gets them.
+     */
+    allowCredentials?: boolean;
     /** Custom CDP connector (for testing or custom transports). */
     connect?: (webSocketDebuggerUrl: string) => Promise<Cdp>;
     /** Custom fetch implementation (for testing or custom transports). */
@@ -443,6 +449,7 @@ export const startOverride = async ({
     bypassPrefixes = [],
     ssePolicy = 'fail',
     forwardedHeaders = false,
+    allowCredentials = false,
     connect = connectCdp,
     fetchImpl = fetch,
     telemetry = false,
@@ -451,6 +458,11 @@ export const startOverride = async ({
     const cdp = await connect(page.webSocketDebuggerUrl);
     const mapper = createUrlMapper({ remote, local, remoteBase, localBase });
     const forwarded = forwardedHeadersFor(mapper);
+    const credentials = createCredentialGate({
+        local: mapper.localOrigin,
+        allowCredentials,
+        log: logger.error,
+    });
     /** Aborted when the page goes away: its requests to the local server are of no use then. */
     const gone = new AbortController();
     let isLocalDownReported = false;
@@ -474,12 +486,16 @@ export const startOverride = async ({
         const url = mapper.toLocal(request.url);
 
         try {
-            const cookies = await sendDecoded(
-                cdp,
-                'Network.getCookies',
-                { urls: [request.url] },
-                decodeCookies,
-            );
+            const isTrusted = await credentials.isOpen();
+            // Not even asked for when they stay on the phone: HttpOnly ones are among them.
+            const cookies = isTrusted
+                ? await sendDecoded(
+                      cdp,
+                      'Network.getCookies',
+                      { urls: [request.url] },
+                      decodeCookies,
+                  )
+                : [];
             const body = request.postDataEntries
                 ? Buffer.concat(
                       request.postDataEntries.map((e) => Buffer.from(e.bytes ?? '', 'base64')),
@@ -488,7 +504,7 @@ export const startOverride = async ({
             const response = await fetchImpl(url, {
                 method: request.method,
                 headers: toLocalHeaders(
-                    request.headers,
+                    isTrusted ? request.headers : withoutCredentials(request.headers),
                     cookies,
                     mapper.localOrigin,
                     mapper.toLocal,

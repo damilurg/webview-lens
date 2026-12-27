@@ -376,7 +376,8 @@ webView.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) {
 }
 ```
 
-Под `webview-lens dev` эта cookie доходит и до вашего локального dev-сервера.
+Под `webview-lens dev` эта cookie доходит и до вашего dev-сервера, если он на том же компьютере
+([на другом](getting-started.md#локальный-сервер-на-другом-компьютере) нужен флаг).
 
 ## Один API JS-bridge на всех платформах
 

@@ -14,7 +14,7 @@ import { terminal } from '../output.ts';
 import { basePathOptions, registerCleanup, sessionReports } from '../runtime.ts';
 
 const developRequest = (
-    { cfg, remoteOrigin, logsEnabled }: CliContext,
+    { cfg, values, remoteOrigin, logsEnabled }: CliContext,
     preset: FrameworkPreset,
 ): DevelopRequest => ({
     local: stripTrailingSlashes(cfg.local ?? process.env.LOCAL_URL ?? 'http://localhost:3000'),
@@ -24,6 +24,7 @@ const developRequest = (
         ...basePathOptions(cfg),
         quietPrefixes: cfg.quiet ?? preset.quietPrefixes,
         forwardedHeaders: Boolean(cfg.forwarded),
+        allowCredentials: values['allow-credentials'],
     },
     inPage: {
         wsPrefixes: cfg.ws ?? preset.wsPrefixes,

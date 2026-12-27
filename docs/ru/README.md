@@ -125,6 +125,7 @@ npx webview-lens dev http://localhost:5173 --platform ios --remote https://stand
 - `--platform auto|android|ios` — выбор платформы (`auto` сам подхватит подключённый телефон).
 - `--preset auto|next|nuxt|sveltekit|angular|vite|webpack|generic` — пресеты HMR WebSocket и фильтрации шума статики.
 - `--forwarded` — отправляет SSR-серверу `X-Forwarded-Host/Proto` стенда, чтобы абсолютные URL, canonical и OAuth-колбэки указывали на стенд. Работает с SSR dev-серверами, production-сборками и статикой (SSG): см. [docs/ru/ssr.md](ssr.md).
+- `--allow-credentials` — передаёт cookies и токены стенда и на локальный сервер на другом компьютере. Без флага их получает только сервер на этом же компьютере: см. [Быстрый старт](getting-started.md#локальный-сервер-на-другом-компьютере). Только флаг, в конфиге такого ключа нет.
 - `--remote <url>` — origin стенда для подмены (на Android определяется автоматически по открытому WebView; на iOS обязателен).
 - `--remote-base /shop` и `--local-base /` — маппинг subpath стенда на корень локального сервера (с перезаписью URL, `Referer` и `Location`).
 - `--ws <prefix>` — префиксы WebSocket для моста через CDP на Android (повторяемый флаг).

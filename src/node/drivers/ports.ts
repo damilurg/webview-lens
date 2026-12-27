@@ -83,6 +83,7 @@ export type OverrideRules = Pick<
     | 'quietPrefixes'
     | 'bypassPrefixes'
     | 'forwardedHeaders'
+    | 'allowCredentials'
     | 'logger'
 >;
 

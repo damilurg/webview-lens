@@ -126,6 +126,7 @@ Key options (also configurable via `webview-lens.config.json` or `--config <file
 - `--platform auto|android|ios` selects the device driver (`auto` picks whichever phone is connected).
 - `--preset auto|next|nuxt|sveltekit|angular|vite|webpack|generic` configures WebSocket HMR prefixes and quiet static logs.
 - `--forwarded` sends `X-Forwarded-Host/Proto` for the stand to SSR servers, so absolute URLs, canonical tags and OAuth callbacks point at the stand. Works with SSR dev servers, production builds and static (SSG) output: see [docs/ssr.md](docs/ssr.md).
+- `--allow-credentials` sends the stand's cookies and tokens to a local server on another computer too. Without it only a server on this computer gets them: see [Getting started](docs/getting-started.md#the-local-server-is-on-another-computer). A flag only, not a config key.
 - `--remote <url>` sets the stand origin to override (default: the current WebView origin on Android; required on iOS).
 - `--remote-base /shop` and `--local-base /` map a stand subpath to your local server root (rewriting URLs, `Referer`, and `Location`).
 - `--ws <prefix>` bridges WebSockets under that prefix over CDP on Android (repeatable).

@@ -7,6 +7,7 @@ import dns from 'node:dns';
 import net from 'node:net';
 
 import { unbracketHost } from '../../../shared/utils.ts';
+import type { LookupAll } from '../../credentials.ts';
 
 const listOf = (subnets: readonly (readonly [string, number])[]): net.BlockList => {
     const list = new net.BlockList();
@@ -47,13 +48,6 @@ const CLOSED = listOf([
 /** Whether a client is a program of this computer: curl, the iOS Simulator, another proxy. */
 export const isThisComputer = (address: string | undefined): boolean =>
     address !== undefined && has(LOOPBACK, address);
-
-/** `dns.lookup` asked for every address of a name. */
-export type LookupAll = (
-    hostname: string,
-    options: dns.LookupOptions & { all: true },
-    callback: (error: NodeJS.ErrnoException | null, addresses: dns.LookupAddress[]) => void,
-) => void;
 
 export interface DestinationGuard {
     /** Whether a device on the network may reach this address. */

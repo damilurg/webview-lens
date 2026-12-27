@@ -376,7 +376,8 @@ webView.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) {
 }
 ```
 
-Under `webview-lens dev` this cookie reaches your local dev server too.
+Under `webview-lens dev` this cookie reaches your local dev server too, when it runs on the same computer
+([on another one](getting-started.md#the-local-server-is-on-another-computer) it takes a flag).
 
 ## One JS bridge API on every platform
 
