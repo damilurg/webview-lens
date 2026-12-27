@@ -39,7 +39,8 @@ Protocol and device behaviour is verified on real phones before release. Capture
 (`--log-file run.jsonl`), turn it into a test, then fix. Say in the pull request which device and OS
 version you checked.
 
-The WebKit of `emulate` and `audit` is checked with a stand-in, so CI needs no browser. The same tests on the real one:
+`npm run verify` checks the WebKit of `emulate` and `audit` with a stand-in and needs no browser. CI runs the same tests
+on the real one, on Linux, macOS and Windows (the `webkit` jobs). On your computer:
 
 ```bash
 npm install --no-save --save-dev playwright && npx playwright install webkit
