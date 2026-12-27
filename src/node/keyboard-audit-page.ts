@@ -71,8 +71,11 @@ export const AUDIT_SCRIPT = `
         const first = el.classList && el.classList[0] ? '.' + el.classList[0] : '';
         return el.tagName.toLowerCase() + (id + name || first);
     };
+    // As written too: WebKit on Windows has no date pickers and calls such a field a text one, an iPhone has them.
+    const hasPicker = (el) => WITHOUT_KEYBOARD.includes(el.type) ||
+        WITHOUT_KEYBOARD.includes((el.getAttribute('type') || '').toLowerCase());
     const takesKeyboard = (el) => el.matches(EDITABLE) && el.tagName !== 'SELECT' && !el.disabled &&
-        !el.readOnly && el.getAttribute('inputmode') !== 'none' && !WITHOUT_KEYBOARD.includes(el.type);
+        !el.readOnly && el.getAttribute('inputmode') !== 'none' && !hasPicker(el);
     const isNumeric = (el) => ['numeric', 'decimal', 'tel'].includes(el.getAttribute('inputmode')) ||
         (el.type === 'tel' && !el.getAttribute('inputmode'));
 

@@ -97,7 +97,9 @@ export const PAGES: Readonly<Record<string, string>> = {
     '/numbers': page(
         `${input('name')}${input('amount', 'inputmode="decimal"')}${input('phone', 'type="tel"')}
         ${input('day', 'type="date"')}${input('locked', 'readonly')}${input('own', 'inputmode="none"')}
-        <input id="gone" style="height:40px;display:none">`,
+        ${input('slot', 'type="Time"')}<input id="gone" style="height:40px;display:none">`,
+        // What WebKit on Windows says of a date and a time: it has no pickers.
+        `Object.defineProperty(document.querySelector('#slot'), 'type', { get: () => 'text' });`,
     ),
     '/no-fields': page('<button id="only" style="height:40px">Only</button>'),
     // Drawn after the answer, as an application in the browser does it.
