@@ -83,16 +83,19 @@ describe('Feature: a CI job fails on a page that is too slow', { concurrency: 3 
                 list(rec)(report?.checks)?.map(({ metric, status }) => [metric, status]),
                 [
                     ['LCP', 'fail'],
-                    ['CLS', 'n/a'],
+                    ['CLS', 'fail'],
                     ['TTFB', 'pass'],
                 ],
             );
             assert.equal(rec(report?.row)?.CLS, null);
             assert.deepEqual(report?.options, { runs: 1, cold: true });
-            assert.match(xml, /tests="3" failures="1" errors="0" skipped="1"/);
+            assert.match(xml, /tests="3" failures="2" errors="0" skipped="0"/);
             assert.match(xml, /name="LCP"><failure message="\d+ ms, over the budget of 500 ms"/);
-            assert.match(xml, /name="CLS"><skipped message="this WebKit does not measure CLS"\/>/);
-            assert.match(stderr, /✗ LCP: .*\n.*– CLS: n\/a, this WebKit/);
+            assert.match(
+                xml,
+                /name="CLS"><failure message="not measured: this WebKit does not measure CLS/,
+            );
+            assert.match(stderr, /✗ LCP: .*\n.*✗ CLS: not measured: this WebKit/);
             assert.match(stderr, /not of an iPhone/);
             assert.doesNotMatch(xml + stdout, /SYNTH/);
         });
@@ -160,17 +163,39 @@ describe('Feature: a CI job fails on a page that is too slow', { concurrency: 3 
         });
     });
 
+    it('Given a budget of the config that was made for a phone, Then CLS in it fails with what to do, and a budget without it on the command line passes', async () => {
+        await inProject(async (project, origin) => {
+            fs.writeFileSync(
+                path.join(project, 'webview-lens.config.json'),
+                JSON.stringify({ budget: 'fcp=20000,cls=0.1' }),
+            );
+
+            const audit = (...more: string[]) =>
+                run([`${origin}/text`, '--runs', '1', ...more], project);
+            const [shared, own] = await Promise.all([audit(), audit('--budget', 'fcp=20000')]);
+
+            assert.equal(shared.code, 1, shared.stderr);
+            assert.match(shared.stdout, /✓ FCP: /);
+            assert.match(shared.stdout, /✗ CLS: not measured: .*Leave CLS out: --budget/);
+            assert.match(shared.stdout, /Result: 1 over budget or not measured/);
+            assert.equal(own.code, 0, own.stderr);
+        });
+    });
+
     it('Given a budget that cannot be measured here, Then nothing has passed', async () => {
         await inProject(
             async (project, origin, read) => {
-                const { code, stderr } = await run(
+                const { code, stdout } = await run(
                     [`${origin}/text`, '--budget', 'lcp=2500', '--runs', '1', '--artifacts', 'out'],
                     project,
                 );
 
                 assert.equal(code, 1);
-                assert.match(stderr, /Nothing was measured: LCP: this WebKit does not measure LCP/);
-                assert.match(read('budget-text-iphone-16-pro', 'junit.xml'), /errors="1"/);
+                assert.match(stdout, /✗ LCP: not measured: this WebKit does not measure LCP/);
+                assert.match(
+                    read('budget-text-iphone-16-pro', 'junit.xml'),
+                    /failures="1" errors="0"/,
+                );
             },
             { entryTypes: ['navigation'] },
         );

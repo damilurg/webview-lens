@@ -219,7 +219,7 @@ npx webview-lens emulate ios http://localhost:5173 --remote https://stand.exampl
 }
 ```
 
-В этом бюджете есть CLS, а iPhone его не измеряет, и `vitals` не считает это успехом. Для iPhone задайте другой:
+В этом бюджете есть CLS, а iPhone его не измеряет, как и WebKit в `audit`. Обе команды не считают это успехом, поэтому задайте там другой:
 `npx webview-lens vitals --platform ios --budget lcp=2500`.
 
 ## 7. Если что-то не работает

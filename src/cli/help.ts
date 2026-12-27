@@ -116,8 +116,9 @@ audit screen
 audit [url] --budget lcp=2500
   url               page to measure; --device, --remote and --cmd as in audit keyboard
   --budget <spec>   as in vitals, mark:<name>=<ms> too; --runs and --throttle as there too, also from the config
-  Each run is a first visit. Exits 1 when the median is over the budget or nothing was measured. What
-  this WebKit does not measure (CLS; INP needs a person) is n/a, never a pass. It is the speed of this
+  Each run is a first visit. Exits 1 when the median is over the budget, and when something of the
+  budget was not measured: this WebKit has no CLS, and INP needs a person. Leave those out, or give a
+  budget here that wins over the one of the config: --budget lcp=2500. It is the speed of this
   computer: for that of a phone use vitals.
 
 audit keyboard and audit screen, before they look

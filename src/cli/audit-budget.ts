@@ -14,11 +14,10 @@ import { describeStart, networkProperty } from './lab-setup.ts';
 const MARKS: Readonly<Record<BudgetCheck['status'], string>> = {
     pass: '✓',
     fail: '✗',
-    'n/a': '–',
 };
 
 const describeCheck = ({ metric, status, detail }: BudgetCheck): string =>
-    `  ${MARKS[status]} ${metric}: ${status === 'n/a' ? 'n/a, ' : ''}${detail}`;
+    `  ${MARKS[status]} ${metric}: ${detail}`;
 
 /** `vitals` has them, and here they would be a promise that is not kept. */
 const refuseForeign = ({ cpu, interact }: CliContext['values']): void => {
@@ -82,7 +81,7 @@ export const auditSpeed = async (
 
             checks.forEach((check) => progress(describeCheck(check)));
             progress(
-                `Result: ${checks.filter(({ status }) => status === 'fail').length} over budget (✗). It is the speed of this computer, not of an iPhone: measure there with \`vitals\``,
+                `Result: ${checks.filter(({ status }) => status === 'fail').length} over budget or not measured (✗). It is the speed of this computer, not of an iPhone: measure there with \`vitals\``,
             );
 
             return {

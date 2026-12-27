@@ -249,13 +249,14 @@ The budgets are those of [`vitals`](#web-vitals-budgets-in-ci), and `"budget"` a
 `webview-lens.config.json` count here too. Each of the `--runs` (3) is a first visit, without a cache; the median is compared.
 Exits 1 when it is over a budget.
 
-- **What this WebKit does not measure is `n/a`**, in the terminal and in `report.json`, and a skipped test in `junit.xml`:
-  never 0 and never a pass. WebKit has no CLS, and an older one has no LCP. INP needs a person who taps. When nothing of the
-  budget could be measured, the job fails.
+- **What was not measured has not passed.** The job fails and says `not measured` with the reason, in the terminal, in
+  `report.json` (`value: null`) and in `junit.xml`. WebKit has no CLS, an older one has no LCP, and INP needs a person who
+  taps: leave them out here. A budget that `webview-lens.config.json` has for the phone often has `cls`; `--budget lcp=2500`
+  on the command line wins over it.
 - It is the speed of the computer that runs it, not of an iPhone. It tells that a page got slower, on the same machine.
   For the numbers of a phone use `vitals`.
 - Measure a production build: a dev server is slower.
-- With `--throttle` or `--remote`, TTFB is `n/a`, and a page that redirects is not measured: give the address it ends at.
+- With `--throttle` or `--remote`, TTFB is not measured either, and a page that redirects is not measured: give the address it ends at.
 
 ### In CI: a budget for a mark of your page
 

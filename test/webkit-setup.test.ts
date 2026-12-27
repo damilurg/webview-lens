@@ -214,7 +214,7 @@ const itPrepares = (name: string, load: () => Playwright, skip: false | string):
             const { checks, row, ok } = await measure('/late', 'lcp=500,fcp=20000');
             const [lcp] = checks;
 
-            if (lcp?.status === 'n/a') return t.skip('this WebKit has no LCP');
+            if (lcp?.value === null) return t.skip('this WebKit has no LCP');
             assert.equal(lcp?.status, 'fail');
             assert.ok((row.LCP ?? 0) >= 600);
             assert.equal(ok, false);
@@ -281,13 +281,12 @@ const itPrepares = (name: string, load: () => Playwright, skip: false | string):
             assert.equal(await shown(cross, '#seen'), 'refused');
         });
 
-        it('nothing measured is an error: another address, an error page, only what is n/a', async () => {
+        it('a page that is not the one asked for is an error: another address, an error page', async () => {
             await assert.rejects(
                 measure('/old', 'fcp=1000', { throttle: 'fast-4g' }),
                 /went on to another address.*nothing was measured/,
             );
             await assert.rejects(measure('/nowhere', 'fcp=1000'), /answered 404/);
-            await assert.rejects(measure('/text', 'inp=200'), /Nothing was measured.*INP/);
         });
 
         it('a redirect of the page without a slow network is in the numbers', async () => {
@@ -319,7 +318,7 @@ itPrepares(
 );
 
 describe('A WebKit that can do less', () => {
-    it('LCP and CLS that it does not measure are n/a, and alone they are no pass', async () => {
+    it('LCP and CLS that it does not measure are no pass, alone or next to what it measures', async () => {
         const { load, remove } = withStandIn({ entryTypes: ['paint', 'navigation'] });
         const pages = await startSetupPages();
         const lab = await startWebKitLab({ playwright: load(), headless: true });
@@ -333,12 +332,13 @@ describe('A WebKit that can do less', () => {
 
             assert.deepEqual(
                 checks.map(({ status }) => status),
-                ['n/a', 'pass', 'n/a'],
+                ['fail', 'pass', 'fail'],
             );
             assert.equal(row.LCP, null);
             assert.equal(row.CLS, null);
-            assert.equal(ok, true);
-            await assert.rejects(measure('lcp=2500'), /Nothing was measured.*LCP/);
+            assert.equal(ok, false);
+            assert.equal((await measure('lcp=2500')).ok, false);
+            assert.equal((await measure('fcp=10000')).ok, true);
         } finally {
             await lab.close();
             pages.close();

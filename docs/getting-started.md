@@ -216,7 +216,7 @@ Flags override it. Every key is optional and validated on start.
 }
 ```
 
-This budget has CLS, which an iPhone does not measure, and `vitals` does not take that for a pass. On an iPhone give another one:
+This budget has CLS, which an iPhone does not measure, and neither does the WebKit of `audit`. Neither command takes that for a pass, so give another one there:
 `npx webview-lens vitals --platform ios --budget lcp=2500`.
 
 ## 7. When something does not work

@@ -1,13 +1,13 @@
 // `audit --budget`: the Web Vitals and marks of a page in the WebKit lab against the budgets of `vitals`,
 // with its collector. Each run is a first visit: a context of its own, without cache or cookies. What this
-// WebKit does not measure is `n/a`: never 0, and never a pass.
+// WebKit does not measure is never 0 and never a pass: its budget fails and says why.
 
 import { type Decoder, parseJson, rec, str } from '../shared/decode.ts';
 import { METRIC_NAMES, type MetricName } from '../shared/thresholds.ts';
 import { sleep } from '../shared/utils.ts';
 import type { LabPage } from './drivers/playwright/lab.ts';
 import { whenLoaded } from './lab-setup.ts';
-import { judgeMarks, type MarkBudgets } from './mark-budgets.ts';
+import { judgeMarks, type MarkBudgets, type MarkCheck } from './mark-budgets.ts';
 import {
     type BudgetThresholds,
     decodeLabRun,
@@ -67,15 +67,8 @@ export interface Measured {
     isRouted: boolean;
 }
 
-export interface BudgetCheck {
-    /** A Web Vital, or `mark:` and the name of a mark. */
-    readonly metric: string;
-    readonly status: 'pass' | 'fail' | 'n/a';
-    /** null: not measured. */
-    readonly value: number | null;
-    readonly limit: number;
-    readonly detail: string;
-}
+/** Of a Web Vital, or of a mark as `mark:` and its name. What has no value has not passed. */
+export type BudgetCheck = MarkCheck;
 
 /** Why a metric has no value here, whatever the page is. */
 const unsupportedReason = (
@@ -103,21 +96,18 @@ export const judgeBudgets = (
 
         if (limit === undefined) return [];
 
-        const reason = unsupportedReason(metric, measured);
+        const unsupported = unsupportedReason(metric, measured);
         const most = formatMetric(metric, limit);
 
-        if (reason !== undefined) {
-            return [{ metric, status: 'n/a', value: null, limit, detail: reason }];
-        }
-        if (value === null) {
+        if (value === null || unsupported !== undefined) {
+            // The budget of the config is made for a phone as well, which may measure more.
+            const reason =
+                unsupported === undefined
+                    ? `the page gave no ${metric}: did it show anything?`
+                    : `${unsupported}. Leave ${metric} out: --budget on the command line wins over "budget" of the config`;
+
             return [
-                {
-                    metric,
-                    status: 'fail',
-                    value,
-                    limit,
-                    detail: `the page gave no ${metric}: did it show anything?`,
-                },
+                { metric, status: 'fail', value: null, limit, detail: `not measured: ${reason}` },
             ];
         }
 
@@ -238,11 +228,5 @@ export const auditBudget = async ({
         ...judgeMarks(row.markTimes, marks),
     ];
 
-    if (checks.every(({ status }) => status === 'n/a')) {
-        throw new Error(
-            `Nothing was measured: ${checks.map(({ metric, detail }) => `${metric}: ${detail}`).join('; ')}`,
-        );
-    }
-
-    return { ok: checks.every(({ status }) => status !== 'fail'), row, checks };
+    return { ok: checks.every(({ status }) => status === 'pass'), row, checks };
 };
