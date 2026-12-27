@@ -71,15 +71,22 @@ describe('examples/rum/self-hosted', () => {
         pages = await listen(server);
         scraped = await listen(metricsServer);
 
-        const loads = Array.from({ length: 150 }, createPageLoad).flat();
-        const statuses = await Promise.all(loads.map(({ endpoint, body }) => post(endpoint, body)));
+        const loads = Array.from({ length: 150 }, createPageLoad);
+        const statuses = new Set<number>();
 
-        assert.deepEqual(new Set(statuses), new Set([204]));
+        // Page by page: Windows refuses connections when hundreds of new ones come at the same moment.
+        for (const load of loads) {
+            const answers = load.map(({ endpoint, body }) => post(endpoint, body));
 
-        const error = { ...loads[0]?.body, message: 'made up' };
+            for (const status of await Promise.all(answers)) statuses.add(status);
+        }
+        assert.deepEqual(statuses, new Set([204]));
+
+        const [first] = loads.flat();
+        const error = { ...first?.body, message: 'made up' };
         const lost = [
             { schema: 'webview-lens/batch-1', batchId: 'c'.repeat(32), dropped: { overflow: 1 } },
-            { ...loads[0]?.body, eventId: 'd'.repeat(32) },
+            { ...first?.body, eventId: 'd'.repeat(32) },
         ];
 
         assert.equal(await post('/api/client-log', { ...error, eventId: 'e'.repeat(32) }), 204);

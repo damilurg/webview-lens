@@ -329,8 +329,18 @@ describe('Feature: a page in WebKit without an iPhone', () => {
 
     it('Given Playwright in the project, When the other commands run, Then it is not even loaded', async () => {
         const { project, calls, remove } = createFakePlaywright();
-        // No phone tools: how the commands end does not matter here.
-        const env = { ADB: path.join(project, 'no-adb'), PATH: project };
+        // No phone tools, not even those of an Android SDK or a home folder: how the commands end does
+        // not matter here, and an adb server that they start would stay behind and, on Windows, hold
+        // the folder it was started in.
+        const env = {
+            ADB: '',
+            ANDROID_HOME: '',
+            ANDROID_SDK_ROOT: '',
+            PATH: project,
+            HOME: project,
+            USERPROFILE: project,
+            LOCALAPPDATA: project,
+        };
 
         try {
             const outputs = await Promise.all(

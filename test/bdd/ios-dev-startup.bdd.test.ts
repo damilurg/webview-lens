@@ -93,6 +93,7 @@ setTimeout(() => process.exit(), 20_000);`,
             ],
             { cwd: dir, env: { ...process.env, HOME: dir, USERPROFILE: dir } },
         );
+        const ended = once(child, 'exit');
         let output = '';
 
         child.stdout.on('data', (chunk) => (output += chunk));
@@ -104,6 +105,8 @@ setTimeout(() => process.exit(), 20_000);`,
             assert.equal(await isServerUp(`http://127.0.0.1:${proxyPort}/`), true);
         } finally {
             child.kill('SIGKILL');
+            // Windows does not remove the folder of a process that still runs.
+            await ended;
             local.close();
             fs.rmSync(dir, { recursive: true, force: true });
         }
