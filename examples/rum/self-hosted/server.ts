@@ -12,7 +12,8 @@ import {
 import { isMainModule } from '../assets.ts';
 // #endregion
 
-const prometheus = createPrometheusSink({ maxPaths: 30, maxReleases: 3 });
+// Room for 10 pages, 2 releases and an `other` of each, 5 metrics, 3 containers: 11 * 3 * 5 * 3 = 495.
+const prometheus = createPrometheusSink({ maxPaths: 10, maxReleases: 2, maxSeries: 500 });
 
 export const metrics = createMetricsPipeline({
     sinks: [prometheus],

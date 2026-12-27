@@ -56,10 +56,13 @@ top. With another `prefix` than `webview_lens`, replace that word in the file.
   dozen jumps by itself.
 - The first event of each new series is not counted by `rate` and `increase` of Prometheus: it sees a counter that
   was not there before. With little traffic the counts are a bit lower than the real ones.
+- **Left out** above zero: the counters had no room for some pages, containers or releases, and their events are in
+  no number. Raise `maxSeries` in `server.ts` ([how much](../../../docs/rum.md#with-prometheus)).
+- A release under `other` has too few events to be shown by its name ([rule](../../../docs/rum.md#several-servers-releases-and-windows-of-time)).
 - Look at **What is missing from these numbers** before you trust a sudden change.
 
 ## What was checked
 
-The server, the made-up traffic and the text of the metrics by tests; every metric and label the dashboard asks for
-against what the server exposes; the Compose file by `docker compose config`. The three images were not started, so
-the look of the dashboard in Grafana has not been checked yet.
+With Prometheus 3.17.0 and Grafana 13.4.1 on Linux, by the commands above and with a second server: 20 000 known
+values gave the counts exactly and every p75 within 0.5%, and all panels drew what was sent. The rest by tests. Not
+checked: weeks of numbers, separate machines, production load, Docker Desktop on macOS and Windows.

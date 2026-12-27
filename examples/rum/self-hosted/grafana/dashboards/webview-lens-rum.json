@@ -253,7 +253,7 @@
             "id": 2,
             "type": "stat",
             "title": "LCP, p75",
-            "description": "The largest element is on screen. Green is good and red is poor by web.dev. Empty: fewer than `min_events` events.",
+            "description": "The largest element is on screen. Green is good and red is poor by web.dev. No number: fewer events than in the list **At least events**.",
             "datasource": {
                 "type": "prometheus",
                 "uid": "${datasource}"
@@ -261,7 +261,7 @@
             "gridPos": {
                 "x": 0,
                 "y": 1,
-                "w": 5,
+                "w": 4,
                 "h": 4
             },
             "targets": [
@@ -280,8 +280,19 @@
             ],
             "fieldConfig": {
                 "defaults": {
-                    "unit": "ms",
-                    "noValue": "too few events",
+                    "unit": "suffix: ms",
+                    "mappings": [
+                        {
+                            "type": "special",
+                            "options": {
+                                "match": "null+nan",
+                                "result": {
+                                    "text": "too few events",
+                                    "color": "text"
+                                }
+                            }
+                        }
+                    ],
                     "decimals": 0,
                     "color": {
                         "mode": "thresholds"
@@ -322,15 +333,15 @@
             "id": 3,
             "type": "stat",
             "title": "INP, p75",
-            "description": "Answer to a tap. Green is good and red is poor by web.dev. Empty: fewer than `min_events` events.",
+            "description": "Answer to a tap. Green is good and red is poor by web.dev. No number: fewer events than in the list **At least events**.",
             "datasource": {
                 "type": "prometheus",
                 "uid": "${datasource}"
             },
             "gridPos": {
-                "x": 5,
+                "x": 4,
                 "y": 1,
-                "w": 5,
+                "w": 4,
                 "h": 4
             },
             "targets": [
@@ -349,8 +360,19 @@
             ],
             "fieldConfig": {
                 "defaults": {
-                    "unit": "ms",
-                    "noValue": "too few events",
+                    "unit": "suffix: ms",
+                    "mappings": [
+                        {
+                            "type": "special",
+                            "options": {
+                                "match": "null+nan",
+                                "result": {
+                                    "text": "too few events",
+                                    "color": "text"
+                                }
+                            }
+                        }
+                    ],
                     "decimals": 0,
                     "color": {
                         "mode": "thresholds"
@@ -391,15 +413,15 @@
             "id": 4,
             "type": "stat",
             "title": "CLS, p75",
-            "description": "How much the page jumps; no unit. Green is good and red is poor by web.dev. Empty: fewer than `min_events` events.",
+            "description": "How much the page jumps; no unit. Green is good and red is poor by web.dev. No number: fewer events than in the list **At least events**.",
             "datasource": {
                 "type": "prometheus",
                 "uid": "${datasource}"
             },
             "gridPos": {
-                "x": 10,
+                "x": 8,
                 "y": 1,
-                "w": 5,
+                "w": 4,
                 "h": 4
             },
             "targets": [
@@ -419,7 +441,18 @@
             "fieldConfig": {
                 "defaults": {
                     "unit": "none",
-                    "noValue": "too few events",
+                    "mappings": [
+                        {
+                            "type": "special",
+                            "options": {
+                                "match": "null+nan",
+                                "result": {
+                                    "text": "too few events",
+                                    "color": "text"
+                                }
+                            }
+                        }
+                    ],
                     "decimals": 2,
                     "color": {
                         "mode": "thresholds"
@@ -460,15 +493,15 @@
             "id": 5,
             "type": "stat",
             "title": "FCP, p75",
-            "description": "The first text or picture is on screen. Green is good and red is poor by web.dev. Empty: fewer than `min_events` events.",
+            "description": "The first text or picture is on screen. Green is good and red is poor by web.dev. No number: fewer events than in the list **At least events**.",
             "datasource": {
                 "type": "prometheus",
                 "uid": "${datasource}"
             },
             "gridPos": {
-                "x": 15,
+                "x": 12,
                 "y": 1,
-                "w": 5,
+                "w": 4,
                 "h": 4
             },
             "targets": [
@@ -487,8 +520,19 @@
             ],
             "fieldConfig": {
                 "defaults": {
-                    "unit": "ms",
-                    "noValue": "too few events",
+                    "unit": "suffix: ms",
+                    "mappings": [
+                        {
+                            "type": "special",
+                            "options": {
+                                "match": "null+nan",
+                                "result": {
+                                    "text": "too few events",
+                                    "color": "text"
+                                }
+                            }
+                        }
+                    ],
                     "decimals": 0,
                     "color": {
                         "mode": "thresholds"
@@ -529,13 +573,13 @@
             "id": 6,
             "type": "stat",
             "title": "TTFB, p75",
-            "description": "The first byte of the page. Green is good and red is poor by web.dev. Empty: fewer than `min_events` events.",
+            "description": "The first byte of the page. Green is good and red is poor by web.dev. No number: fewer events than in the list **At least events**.",
             "datasource": {
                 "type": "prometheus",
                 "uid": "${datasource}"
             },
             "gridPos": {
-                "x": 20,
+                "x": 16,
                 "y": 1,
                 "w": 4,
                 "h": 4
@@ -556,8 +600,19 @@
             ],
             "fieldConfig": {
                 "defaults": {
-                    "unit": "ms",
-                    "noValue": "too few events",
+                    "unit": "suffix: ms",
+                    "mappings": [
+                        {
+                            "type": "special",
+                            "options": {
+                                "match": "null+nan",
+                                "result": {
+                                    "text": "too few events",
+                                    "color": "text"
+                                }
+                            }
+                        }
+                    ],
                     "decimals": 0,
                     "color": {
                         "mode": "thresholds"
@@ -596,6 +651,82 @@
         },
         {
             "id": 7,
+            "type": "stat",
+            "title": "Left out",
+            "description": "Web Vitals that came to the server and are in none of these numbers, because the counters had no room for a new series: raise `maxSeries`. For all containers, releases and pages.",
+            "datasource": {
+                "type": "prometheus",
+                "uid": "${datasource}"
+            },
+            "gridPos": {
+                "x": 20,
+                "y": 1,
+                "w": 4,
+                "h": 4
+            },
+            "targets": [
+                {
+                    "refId": "A",
+                    "datasource": {
+                        "type": "prometheus",
+                        "uid": "${datasource}"
+                    },
+                    "expr": "sum(increase(${namespace}_series_overflow_total{family=\"vitals\"}[$__range]))\n/ (sum(increase(${namespace}_series_overflow_total{family=\"vitals\"}[$__range])) + sum(increase(${namespace}_vital_count[$__range])))",
+                    "legendFormat": "left out",
+                    "instant": true,
+                    "range": false,
+                    "format": "time_series"
+                }
+            ],
+            "fieldConfig": {
+                "defaults": {
+                    "unit": "percentunit",
+                    "mappings": [
+                        {
+                            "type": "special",
+                            "options": {
+                                "match": "null+nan",
+                                "result": {
+                                    "text": "too few events",
+                                    "color": "text"
+                                }
+                            }
+                        }
+                    ],
+                    "decimals": 1,
+                    "color": {
+                        "mode": "thresholds"
+                    },
+                    "thresholds": {
+                        "mode": "absolute",
+                        "steps": [
+                            {
+                                "color": "green",
+                                "value": null
+                            },
+                            {
+                                "color": "red",
+                                "value": 0.005
+                            }
+                        ]
+                    }
+                },
+                "overrides": []
+            },
+            "options": {
+                "colorMode": "value",
+                "graphMode": "none",
+                "justifyMode": "auto",
+                "textMode": "value",
+                "reduceOptions": {
+                    "calcs": ["lastNotNull"],
+                    "fields": "",
+                    "values": false
+                }
+            }
+        },
+        {
+            "id": 8,
             "type": "timeseries",
             "title": "Share of good page loads",
             "description": "Exact, unlike a p75. A metric passes when at least 75% are good: the line.",
@@ -639,7 +770,7 @@
                     "min": 0,
                     "max": 1,
                     "color": {
-                        "mode": "palette-classic-by-name"
+                        "mode": "palette-classic"
                     },
                     "thresholds": {
                         "mode": "absolute",
@@ -655,7 +786,83 @@
                         ]
                     }
                 },
-                "overrides": []
+                "overrides": [
+                    {
+                        "matcher": {
+                            "id": "byName",
+                            "options": "LCP"
+                        },
+                        "properties": [
+                            {
+                                "id": "color",
+                                "value": {
+                                    "mode": "fixed",
+                                    "fixedColor": "#338ced"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "matcher": {
+                            "id": "byName",
+                            "options": "INP"
+                        },
+                        "properties": [
+                            {
+                                "id": "color",
+                                "value": {
+                                    "mode": "fixed",
+                                    "fixedColor": "#e76624"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "matcher": {
+                            "id": "byName",
+                            "options": "CLS"
+                        },
+                        "properties": [
+                            {
+                                "id": "color",
+                                "value": {
+                                    "mode": "fixed",
+                                    "fixedColor": "#00a888"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "matcher": {
+                            "id": "byName",
+                            "options": "FCP"
+                        },
+                        "properties": [
+                            {
+                                "id": "color",
+                                "value": {
+                                    "mode": "fixed",
+                                    "fixedColor": "#d28e05"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "matcher": {
+                            "id": "byName",
+                            "options": "TTFB"
+                        },
+                        "properties": [
+                            {
+                                "id": "color",
+                                "value": {
+                                    "mode": "fixed",
+                                    "fixedColor": "#e24d8b"
+                                }
+                            }
+                        ]
+                    }
+                ]
             },
             "options": {
                 "legend": {
@@ -670,7 +877,7 @@
             }
         },
         {
-            "id": 8,
+            "id": 9,
             "type": "timeseries",
             "title": "Values received per minute",
             "description": "How many values stand behind the other numbers. A p75 of a few dozen jumps by itself.",
@@ -710,10 +917,86 @@
                     },
                     "min": 0,
                     "color": {
-                        "mode": "palette-classic-by-name"
+                        "mode": "palette-classic"
                     }
                 },
-                "overrides": []
+                "overrides": [
+                    {
+                        "matcher": {
+                            "id": "byName",
+                            "options": "LCP"
+                        },
+                        "properties": [
+                            {
+                                "id": "color",
+                                "value": {
+                                    "mode": "fixed",
+                                    "fixedColor": "#338ced"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "matcher": {
+                            "id": "byName",
+                            "options": "INP"
+                        },
+                        "properties": [
+                            {
+                                "id": "color",
+                                "value": {
+                                    "mode": "fixed",
+                                    "fixedColor": "#e76624"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "matcher": {
+                            "id": "byName",
+                            "options": "CLS"
+                        },
+                        "properties": [
+                            {
+                                "id": "color",
+                                "value": {
+                                    "mode": "fixed",
+                                    "fixedColor": "#00a888"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "matcher": {
+                            "id": "byName",
+                            "options": "FCP"
+                        },
+                        "properties": [
+                            {
+                                "id": "color",
+                                "value": {
+                                    "mode": "fixed",
+                                    "fixedColor": "#d28e05"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "matcher": {
+                            "id": "byName",
+                            "options": "TTFB"
+                        },
+                        "properties": [
+                            {
+                                "id": "color",
+                                "value": {
+                                    "mode": "fixed",
+                                    "fixedColor": "#e24d8b"
+                                }
+                            }
+                        ]
+                    }
+                ]
             },
             "options": {
                 "legend": {
@@ -728,7 +1011,7 @@
             }
         },
         {
-            "id": 9,
+            "id": 10,
             "type": "row",
             "title": "What got slower: $metric",
             "collapsed": false,
@@ -741,10 +1024,10 @@
             "panels": []
         },
         {
-            "id": 10,
+            "id": 11,
             "type": "timeseries",
             "title": "$metric by release, p75",
-            "description": "Each point covers the time in `window`. A release with fewer than `min_events` events in it is not drawn.",
+            "description": "Each point covers the time in **Window**. A release with fewer events in it than **At least events** is not drawn.",
             "datasource": {
                 "type": "prometheus",
                 "uid": "${datasource}"
@@ -781,7 +1064,7 @@
                     },
                     "min": 0,
                     "color": {
-                        "mode": "palette-classic-by-name"
+                        "mode": "palette-classic"
                     }
                 },
                 "overrides": []
@@ -799,7 +1082,7 @@
             }
         },
         {
-            "id": 11,
+            "id": 12,
             "type": "timeseries",
             "title": "$metric by container, p75",
             "description": "Android and iOS measure with different engines: compare each with itself.",
@@ -839,10 +1122,56 @@
                     },
                     "min": 0,
                     "color": {
-                        "mode": "palette-classic-by-name"
+                        "mode": "palette-classic"
                     }
                 },
-                "overrides": []
+                "overrides": [
+                    {
+                        "matcher": {
+                            "id": "byName",
+                            "options": "android-webview"
+                        },
+                        "properties": [
+                            {
+                                "id": "color",
+                                "value": {
+                                    "mode": "fixed",
+                                    "fixedColor": "#00a888"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "matcher": {
+                            "id": "byName",
+                            "options": "ios-wkwebview"
+                        },
+                        "properties": [
+                            {
+                                "id": "color",
+                                "value": {
+                                    "mode": "fixed",
+                                    "fixedColor": "#338ced"
+                                }
+                            }
+                        ]
+                    },
+                    {
+                        "matcher": {
+                            "id": "byName",
+                            "options": "browser"
+                        },
+                        "properties": [
+                            {
+                                "id": "color",
+                                "value": {
+                                    "mode": "fixed",
+                                    "fixedColor": "#d28e05"
+                                }
+                            }
+                        ]
+                    }
+                ]
             },
             "options": {
                 "legend": {
@@ -857,7 +1186,7 @@
             }
         },
         {
-            "id": 12,
+            "id": 13,
             "type": "table",
             "title": "$metric by page",
             "description": "Over the chosen time. `other` are the pages beyond `maxPaths`.",
@@ -922,7 +1251,7 @@
                         "properties": [
                             {
                                 "id": "unit",
-                                "value": "ms"
+                                "value": "suffix: ms"
                             },
                             {
                                 "id": "decimals",
@@ -1001,7 +1330,7 @@
             ]
         },
         {
-            "id": 13,
+            "id": 14,
             "type": "timeseries",
             "title": "CLS by release, p75",
             "description": "Safari and WKWebView do not report it.",
@@ -1042,7 +1371,7 @@
                     "min": 0,
                     "decimals": 2,
                     "color": {
-                        "mode": "palette-classic-by-name"
+                        "mode": "palette-classic"
                     }
                 },
                 "overrides": []
@@ -1060,7 +1389,7 @@
             }
         },
         {
-            "id": 14,
+            "id": 15,
             "type": "row",
             "title": "The app",
             "collapsed": false,
@@ -1073,7 +1402,7 @@
             "panels": []
         },
         {
-            "id": 15,
+            "id": 16,
             "type": "timeseries",
             "title": "Timings of the app, p75",
             "description": "What the app reports with `createTimingReporter`, for example the time until the native bridge is ready.",
@@ -1113,7 +1442,7 @@
                     },
                     "min": 0,
                     "color": {
-                        "mode": "palette-classic-by-name"
+                        "mode": "palette-classic"
                     }
                 },
                 "overrides": []
@@ -1131,7 +1460,7 @@
             }
         },
         {
-            "id": 16,
+            "id": 17,
             "type": "timeseries",
             "title": "Errors per minute, by release",
             "description": "Uncaught errors and rejected promises. Their texts are in your log.",
@@ -1171,7 +1500,7 @@
                     },
                     "min": 0,
                     "color": {
-                        "mode": "palette-classic-by-name"
+                        "mode": "palette-classic"
                     }
                 },
                 "overrides": []
@@ -1189,7 +1518,7 @@
             }
         },
         {
-            "id": 17,
+            "id": 18,
             "type": "row",
             "title": "What is missing from these numbers",
             "collapsed": false,
@@ -1202,7 +1531,7 @@
             "panels": []
         },
         {
-            "id": 18,
+            "id": 19,
             "type": "timeseries",
             "title": "Given up by pages, per minute",
             "description": "Events that never reached a server. `overflow`: the queue of the page was full; `undelivered`: no answer; `refused`: the server said no.",
@@ -1242,7 +1571,7 @@
                     },
                     "min": 0,
                     "color": {
-                        "mode": "palette-classic-by-name"
+                        "mode": "palette-classic"
                     }
                 },
                 "overrides": []
@@ -1260,7 +1589,7 @@
             }
         },
         {
-            "id": 19,
+            "id": 20,
             "type": "timeseries",
             "title": "Lost on the server, per minute",
             "description": "For all environments but the first line. No room in the counters: raise `maxSeries` or set `maxPaths`. Not collected: a stand, a developer, or an event without an envelope.",
@@ -1324,7 +1653,7 @@
                     },
                     "min": 0,
                     "color": {
-                        "mode": "palette-classic-by-name"
+                        "mode": "palette-classic"
                     }
                 },
                 "overrides": []
@@ -1342,7 +1671,7 @@
             }
         },
         {
-            "id": 20,
+            "id": 21,
             "type": "timeseries",
             "title": "Browsers that cannot measure, per minute",
             "description": "Page loads without the metric. It is not a good value, and not a 0.",
@@ -1382,7 +1711,7 @@
                     },
                     "min": 0,
                     "color": {
-                        "mode": "palette-classic-by-name"
+                        "mode": "palette-classic"
                     }
                 },
                 "overrides": []

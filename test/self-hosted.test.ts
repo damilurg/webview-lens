@@ -184,8 +184,17 @@ describe('examples/rum/self-hosted', () => {
                 [null, ...THRESHOLDS[name]],
                 name,
             );
-            assert.equal(unit, name === 'CLS' ? 'none' : 'ms');
+            // `ms` alone would be rounded to whole seconds: 2510 and 3490 would both be 3 s.
+            assert.equal(unit, name === 'CLS' ? 'none' : 'suffix: ms');
         }
+    });
+
+    it('the example has room for all it tells apart', () => {
+        const [, paths, releases, series] =
+            /maxPaths: (\d+), maxReleases: (\d+), maxSeries: (\d+)/.exec(read('server.ts')) ?? [];
+        const needed = (Number(paths) + 1) * (Number(releases) + 1) * METRIC_NAMES.length * 3;
+
+        assert.ok(needed <= Number(series), `${needed} series, room for ${series}`);
     });
 
     it('panels have ids of their own and do not lie on each other', () => {

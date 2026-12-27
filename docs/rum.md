@@ -303,20 +303,21 @@ Covered by tests: 8000 random and broken bodies, and 3000 requests over 50 conne
 ```ts
 const rum = createRumAggregator({
     histogram: true,
-    maxPaths: 30,
-    maxReleases: 5,
+    maxPaths: 10,
+    maxReleases: 2,
+    maxSeries: 500, // 11 paths * 3 releases * 5 metrics * 3 containers
     windowMs: 3_600_000, // an hour
 });
 ```
 
-| Option        | Default  | What it does                                                                                                                                                                                                               |
-| ------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `totals`      | `true`   | `sum` of the values and the number of `good` ones for each series, and `overflow`: events that found no room under `maxSeries`                                                                                             |
-| `histogram`   | `false`  | Counts values by [buckets](#the-p75-of-all-users) as well, for a p75 over several servers. Gives `sum` too                                                                                                                 |
-| `maxPaths`    | no limit | Paths that keep their names. Events of any further path are counted under `path="other"`, so numbers for all pages stay whole                                                                                              |
-| `maxReleases` | 0        | Tells releases apart, with a `release` label, for this many of them. One more removes the release not heard from for the longest time. Needs `release` in the [envelope](#envelope-versioned-events-without-personal-data) |
-| `windowMs`    | none     | Also counts by windows of this length, for `windows()`                                                                                                                                                                     |
-| `maxWindows`  | 24       | How many of the last windows are kept, the open one included                                                                                                                                                               |
+| Option        | Default  | What it does                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `totals`      | `true`   | `sum` of the values and the number of `good` ones for each series, and `overflow`: events that found no room under `maxSeries`                                                                                                                                                                                                                                                                                             |
+| `histogram`   | `false`  | Counts values by [buckets](#the-p75-of-all-users) as well, for a p75 over several servers. Gives `sum` too                                                                                                                                                                                                                                                                                                                 |
+| `maxPaths`    | no limit | Paths that keep their names. Events of any further path are counted under `path="other"`, so numbers for all pages stay whole                                                                                                                                                                                                                                                                                              |
+| `maxReleases` | 0        | Tells releases apart, with a `release` label, for this many of them: those with the most events lately. The others are counted under `release="other"`, so totals stay whole. A new release takes the place of the quietest one once it has twice as many events, usually within ten minutes, and the numbers of that one are removed. Needs `release` in the [envelope](#envelope-versioned-events-without-personal-data) |
+| `windowMs`    | none     | Also counts by windows of this length, for `windows()`                                                                                                                                                                                                                                                                                                                                                                     |
+| `maxWindows`  | 24       | How many of the last windows are kept, the open one included                                                                                                                                                                                                                                                                                                                                                               |
 
 ### With Prometheus
 
@@ -327,7 +328,7 @@ By default there are counters: `webview_lens_vital_sum` and `_count`, `webview_l
 / sum by (release) (rate(webview_lens_vital_samples_total{name="LCP",environment="production"}[1h]))
 ```
 
-If `webview_lens_series_overflow_total` grows, events are being left out: raise `maxSeries` or set `maxPaths`. A page needs up to five series, one for each metric, times the containers and the releases.
+**Give `maxSeries` enough room:** (`maxPaths` + 1) × (`maxReleases` + 1) × 5 metrics × the containers you have. The default of 200 is full with five pages, three containers and three releases, and then the events of further ones are left out of every number. If `webview_lens_series_overflow_total` grows, that is happening.
 
 With `histogram: true` there is `webview_lens_vital_bucket` and `webview_lens_timing_bucket`, and the p75 of LCP over all servers, for each release, is
 
@@ -448,7 +449,7 @@ Covered by tests with synthetic visits and stand-ins for adb and the page; not r
 - `good` is by the web.dev thresholds, from the value. With `recalculateRating: false` on `createVitalsHandler` it is what the page said.
 - One absurd value from a stranger spoils a sum and the mean, but moves the share of good ones and the p75 by one event.
 
-Covered by tests: events spread at random over three aggregators give the same numbers as one that got them all, and every quantile is within the error above, with the rule of `histogram_quantile` written out in the test. Not checked with a real Prometheus, on separate machines or under production load.
+Covered by tests: events spread at random over three aggregators give the same numbers as one that got them all, and every quantile is within the error above, with the rule of `histogram_quantile` written out in the test. Checked by hand with Prometheus 3.17.0 and two servers on one computer; not on separate machines or under production load.
 
 ## Sinks: Prometheus, Grafana and storages of your own
 
@@ -468,7 +469,8 @@ import {
     toNodeHandler,
 } from 'webview-lens/rum/server';
 
-const prometheus = createPrometheusSink({ maxPaths: 30, maxReleases: 3 });
+// Room for 10 pages, 2 releases and an `other` of each, 5 metrics, 3 containers: 11 * 3 * 5 * 3 = 495.
+const prometheus = createPrometheusSink({ maxPaths: 10, maxReleases: 2, maxSeries: 500 });
 
 export const metrics = createMetricsPipeline({
     sinks: [prometheus],
@@ -518,7 +520,7 @@ export const metricsServer = http.createServer((req, res) => void scrape(req, re
 
 ### Prometheus
 
-`createPrometheusSink` takes `prefix` and the [options of the aggregator](#several-servers-releases-and-windows-of-time) without the windows; `histogram` is on. Set `maxPaths`: each series is about 130 in Prometheus. `handler` answers `GET /metrics`, `text()` gives the same as text.
+`createPrometheusSink` takes `prefix` and the [options of the aggregator](#several-servers-releases-and-windows-of-time) without the windows; `histogram` is on. Set `maxPaths` and [`maxSeries`](#with-prometheus): each series is about 130 in Prometheus. The numbers of the example, 500 series, are up to 65 000 in Prometheus for each server. `handler` answers `GET /metrics`, `text()` gives the same as text.
 
 - **Keep `/metrics` to yourself.** Your pages and traffic are in it. The example has it on a port of its own.
 - **It needs a process that stays.** Where each request may get a new one (serverless, edge), the counters begin from nothing every time: use a sink that is pushed to.
@@ -568,7 +570,7 @@ const storage: MetricsSink = {
 - **Pages get `204` before the storage has the event**, so a page does not send it again when the storage is down. If an event must not be lost, write it in `onMetric` yourself and wait for the write.
 - Where a process sleeps between requests, give `flush()` to `waitUntil`.
 
-Covered by tests: pages, two servers, a storage and the scrape over local HTTP, with the storage down, silent and losing its answers; 20 000 events while a storage is silent; the text of `/metrics` against the rules of the format; the module with nothing but the globals of the web; and that every metric and label of the dashboard is in `/metrics`. Not checked: a real Prometheus and Grafana, a real edge runtime, production load.
+Covered by tests: pages, two servers, a storage and the scrape over local HTTP, with the storage down, silent and losing its answers; 20 000 events while a storage is silent; the text of `/metrics` against the rules of the format; the module with nothing but the globals of the web; and that every metric and label of the dashboard is in `/metrics`. Checked by hand with Prometheus 3.17.0 and Grafana 13.4.1: 20 000 known values over two servers gave the counts exactly and every p75 within 0.5%, and all panels of the dashboard drew what was sent. Not checked: a real edge runtime, production load.
 
 ## Moving from 0.4.2
 

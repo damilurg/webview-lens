@@ -21,7 +21,7 @@ export interface PrometheusSinkOptions extends Omit<
     prefix?: string;
     /** Default true here: without it numbers of several servers cannot be added up. */
     totals?: boolean;
-    /** Default true here, about 130 series in Prometheus for each one: set `maxPaths`. */
+    /** Default true here, about 130 series in Prometheus for each one: set `maxPaths` and `maxSeries`. */
     histogram?: boolean;
 }
 
@@ -86,7 +86,7 @@ const toStatsText = ({ skipped, sinks }: PipelineStats, prefix: string): string 
  * Counts in the memory of this process for a Prometheus that scrapes it; Prometheus adds up several
  * servers. The options are those of `createRumAggregator`, with `totals` and `histogram` on.
  *
- * @example `const prometheus = createPrometheusSink({ maxPaths: 30, maxReleases: 3 });`
+ * @example `const prometheus = createPrometheusSink({ maxPaths: 10, maxReleases: 2, maxSeries: 500 });`
  */
 export const createPrometheusSink = ({
     prefix = 'webview_lens',

@@ -306,7 +306,7 @@ vConsole and HTTP proxies, and when one of those is the better choice:
 - iOS WKWebView setup (macOS & Windows): [docs/ios.md](docs/ios.md)
 - SSR & SSG (Next.js, Nuxt, SvelteKit, Angular): [docs/ssr.md](docs/ssr.md)
 - Production RUM & Prometheus guide: [docs/rum.md](docs/rum.md)
-- RUM with Prometheus and a Grafana dashboard in Docker Compose: [examples/rum/self-hosted](examples/rum/self-hosted/README.md) (not run with the real ones yet)
+- RUM with Prometheus and a Grafana dashboard in Docker Compose: [examples/rum/self-hosted](examples/rum/self-hosted/README.md)
 - ISO / RFC protocol conformance: [docs/standards.md](docs/standards.md)
 - Release history: [CHANGELOG.md](CHANGELOG.md)
 

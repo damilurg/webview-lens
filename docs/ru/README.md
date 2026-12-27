@@ -304,7 +304,7 @@ vConsole и HTTP-прокси, и когда лучше выбрать один 
 - Настройка iOS WKWebView (macOS и Windows): [docs/ru/ios.md](ios.md) ([EN](../ios.md))
 - SSR и SSG (Next.js, Nuxt, SvelteKit, Angular): [docs/ru/ssr.md](ssr.md) ([EN](../ssr.md))
 - Продакшен-RUM и Prometheus: [docs/ru/rum.md](rum.md) ([EN](../rum.md))
-- RUM с Prometheus и дашбордом Grafana в Docker Compose: [examples/rum/self-hosted](../../examples/rum/self-hosted/README.ru.md) (с настоящими ещё не запускался)
+- RUM с Prometheus и дашбордом Grafana в Docker Compose: [examples/rum/self-hosted](../../examples/rum/self-hosted/README.ru.md)
 - Соответствие стандартам ISO / RFC: [docs/ru/standards.md](standards.md) ([EN](../standards.md))
 - История релизов: [CHANGELOG.md](../../CHANGELOG.md)
 

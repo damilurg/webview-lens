@@ -5,6 +5,7 @@ import { isRecord } from '../shared/utils.ts';
 import { DROP_REASONS } from './batch.ts';
 import { parseEnvelope } from './envelope.ts';
 import { bucketOf, type HistogramBuckets, histogramBounds } from './histogram.ts';
+import { createReleaseLimit } from './releases.ts';
 import {
     createReport,
     createTally,
@@ -44,9 +45,10 @@ export interface RumAggregatorOptions {
      */
     maxPaths?: number;
     /**
-     * Keeps the numbers of each release apart, for this many releases. When one more appears, the series
-     * of the release not heard from for the longest time are removed. It needs `release` in the envelope
-     * of the reporters. Default 0: releases are not told apart.
+     * Keeps the numbers of each release apart, for this many of them, those with the most events lately.
+     * The others are counted together under the release `other`, so that totals stay whole. A new release
+     * takes the place of the quietest one once it has twice as many events; the series of that one are
+     * removed. It needs `release` in the envelope of the reporters. Default 0: releases are not told apart.
      */
     maxReleases?: number;
     /**
@@ -58,8 +60,8 @@ export interface RumAggregatorOptions {
     maxWindows?: number;
 }
 
-/** Where the events of paths beyond `maxPaths` go. A path of a page starts with a slash. */
-const OTHER_PATH = 'other';
+/** Where the events of paths and releases without room go. A path of a page starts with a slash. */
+const OTHER = 'other';
 
 export interface VitalSummary extends SeriesPlace {
     name: MetricName;
@@ -185,7 +187,7 @@ const createPathLimit = (maxPaths: number): ((path: string) => string) => {
 
     return (path) => {
         if (known.has(path)) return path;
-        if (known.size >= maxPaths) return OTHER_PATH;
+        if (known.size >= maxPaths) return OTHER;
         if (maxPaths !== Infinity) known.add(path);
 
         return path;
@@ -224,8 +226,7 @@ export const createRumAggregator = ({
     let startedAt: number | undefined;
     /** By the start of the window. */
     const windowsByStart = new Map<number, Period>();
-    /** In the order they were last heard from. */
-    const releases = new Set<string>();
+    let releases = createReleaseLimit(maxReleases);
     const buffers = new WeakMap<VitalTotals | TimingTotals, SampleBuffer>();
 
     /** A server with a clock set back still counts, in the window of that time. */
@@ -258,22 +259,12 @@ export const createRumAggregator = ({
         return windowMs === undefined ? [whole] : [whole, windowAt(windowMs, now)];
     };
 
+    /** Windows are not touched: an old release leaves with them. */
     const removeRelease = (release: string): void => {
         const { vitals, timings, errors } = whole.tally;
 
-        releases.delete(release);
         for (const family of [vitals, timings, errors]) {
             family.remove((series) => series.release === release);
-        }
-    };
-
-    /** Windows are not touched: an old release leaves with them. */
-    const noteRelease = (release: string): void => {
-        releases.delete(release);
-        releases.add(release);
-        for (const oldest of releases) {
-            if (releases.size <= maxReleases) break;
-            removeRelease(oldest);
         }
     };
 
@@ -281,9 +272,11 @@ export const createRumAggregator = ({
     const placeOf = ({ release, ...place }: SeriesPlace): SeriesPlace => {
         if (release === undefined || maxReleases < 1) return place;
 
-        noteRelease(release);
+        const { hasPlace, removed } = releases.note(release, Date.now());
 
-        return { ...place, release };
+        if (removed !== undefined) removeRelease(removed);
+
+        return { ...place, release: hasPlace ? release : OTHER };
     };
 
     const keepSample = (series: VitalTotals | TimingTotals | undefined, value: number): void => {
@@ -426,7 +419,7 @@ export const createRumAggregator = ({
         whole = createPeriod();
         startedAt = undefined;
         windowsByStart.clear();
-        releases.clear();
+        releases = createReleaseLimit(maxReleases);
     };
 
     return {

@@ -74,6 +74,7 @@ src/
                          histogram.ts the buckets and the quantile found from them; compare.ts whether a release
                          is worse than another, for `rum compare` (not exported); reproduce.ts where one phone stands
                          among the visits, for `reproduce` (not exported);
+                         releases.ts which releases have numbers of their own;
                          sinks.ts the queues between the handlers and the storages, prometheus.ts the storage that
                          is scraped; backoff.ts the pauses, for the queue of the page too
   viewport/              browser keyboard/viewport helpers (Edge-safe)

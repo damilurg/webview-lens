@@ -12,6 +12,7 @@ import {
     toPrometheusText,
     type VitalMetric,
 } from '../src/rum/server.ts';
+import { createReleaseLimit } from '../src/rum/releases.ts';
 
 const HOUR = 3_600_000;
 /** 25 December 2026, 10:00 UTC. */
@@ -101,7 +102,10 @@ const recordRandom = (dice: (sides: number) => number, targets: readonly RumAggr
     }
 };
 
-const at = (now: number) => mock.timers.enable({ apis: ['Date'], now });
+const at = (now: number) => {
+    mock.timers.reset();
+    mock.timers.enable({ apis: ['Date'], now });
+};
 
 afterEach(() => mock.timers.reset());
 
@@ -336,39 +340,112 @@ describe('maxReleases', () => {
         assert.equal(errors[0]?.release, '1.5.0');
     });
 
-    it('a new release takes the place of the one not heard from for the longest time', () => {
-        const rum = createRumAggregator({ maxReleases: 2, maxSeries: 2 });
+    const send = (rum: RumAggregator, release: string, count: number) => {
+        for (let i = 0; i < count; i += 1) rum.recordVital(ofRelease(release));
+    };
 
-        rum.recordVital(ofRelease('1.4.0'));
-        rum.recordVital(ofRelease('1.5.0'));
-        rum.recordVital(ofRelease('1.4.0'));
-        rum.recordVital(ofRelease('1.6.0'));
+    it('a new release takes the place of the quietest one once it has twice as many events; until then it is `other`', () => {
+        at(TEN_OCLOCK);
+
+        const rum = createRumAggregator({ totals: true, maxReleases: 2, maxSeries: 3 });
+
+        send(rum, '1.4.0', 3);
+        send(rum, '1.5.0', 10);
+        send(rum, '1.6.0', 6);
         assert.deepEqual(releasesOf(rum), [
-            ['1.4.0', 2],
-            ['1.6.0', 1],
+            ['1.4.0', 3],
+            ['1.5.0', 10],
+            ['other', 6],
         ]);
 
-        rum.recordVital(ofRelease('1.5.0', { value: 77 }));
+        rum.recordVital(ofRelease('1.6.0', { value: 77 }));
         assert.deepEqual(releasesOf(rum), [
+            ['1.5.0', 10],
+            ['other', 6],
             ['1.6.0', 1],
-            ['1.5.0', 1],
         ]);
-        assert.equal(rum.snapshot().vitals[1]?.p95, 77);
+        assert.equal(rum.snapshot().vitals[2]?.p95, 77);
         assert.equal(rum.report().overflow.vitals, 0);
     });
 
+    it('releases in use at the same time do not push each other out: no counter starts again', () => {
+        const rum = createRumAggregator({ maxReleases: 2 });
+
+        for (let i = 0; i < 1000; i += 1) {
+            at(TEN_OCLOCK + i * 1000);
+            for (const release of ['1.4.0', '1.5.0', '1.6.0']) send(rum, release, 1);
+        }
+        assert.deepEqual(releasesOf(rum), [
+            ['1.4.0', 1000],
+            ['1.5.0', 1000],
+            ['other', 1000],
+        ]);
+    });
+
+    it('what is over counts less with time: today outweighs a busy yesterday', () => {
+        at(TEN_OCLOCK);
+
+        const rum = createRumAggregator({ maxReleases: 1 });
+
+        send(rum, '1.4.0', 100);
+        at(TEN_OCLOCK + HOUR);
+        // Two half-lives: 25 are left.
+        send(rum, '1.5.0', 50);
+        assert.deepEqual(releasesOf(rum), [
+            ['1.4.0', 100],
+            ['other', 50],
+        ]);
+        send(rum, '1.5.0', 1);
+        assert.deepEqual(releasesOf(rum), [
+            ['other', 50],
+            ['1.5.0', 1],
+        ]);
+    });
+
+    it('edge: a clock set back gives no release more than it had', () => {
+        at(TEN_OCLOCK);
+
+        const rum = createRumAggregator({ maxReleases: 1 });
+
+        send(rum, '1.4.0', 4);
+        at(TEN_OCLOCK - 10 * HOUR);
+        send(rum, '1.5.0', 8);
+        assert.deepEqual(releasesOf(rum), [
+            ['1.4.0', 4],
+            ['other', 8],
+        ]);
+    });
+
+    it('a flood of made-up releases does not push out a real one, and is not remembered for ever', () => {
+        const { note } = createReleaseLimit(1);
+
+        for (let i = 0; i < 3; i += 1) note('real', TEN_OCLOCK);
+        note('early', TEN_OCLOCK);
+        for (let i = 0; i < 5000; i += 1) {
+            assert.equal(note(`made-up-${i}`, TEN_OCLOCK).hasPlace, false);
+        }
+        // Six more would have been enough together with the forgotten one.
+        for (let i = 0; i < 6; i += 1) assert.equal(note('early', TEN_OCLOCK).hasPlace, false);
+        assert.deepEqual(note('early', TEN_OCLOCK), { hasPlace: true, removed: 'real' });
+    });
+
     it('timings and errors of a removed release go too', () => {
+        at(TEN_OCLOCK);
+
         const rum = createRumAggregator({ maxReleases: 1 });
         const fields = (release: string): Record<string, unknown> => ({ ...ofRelease(release) });
 
         rum.recordTiming({ ...ofRelease('1'), name: 'bridge_init', duration: 7 });
         rum.recordError(errorOf('/', fields('1')));
-        rum.recordError(errorOf('/', fields('2')));
+        for (let i = 0; i < 5; i += 1) rum.recordError(errorOf('/', fields('2')));
 
         assert.deepEqual(rum.report().timings, []);
         assert.deepEqual(
-            rum.report().errors.map(({ release }) => release),
-            ['2'],
+            rum.report().errors.map(({ release, count }) => [release, count]),
+            [
+                ['other', 4],
+                ['2', 1],
+            ],
         );
     });
 });
@@ -446,12 +523,15 @@ describe('windows', () => {
         const rum = createRumAggregator({ windowMs: HOUR, maxReleases: 1 });
 
         rum.recordVital(ofRelease('1.4.0'));
-        rum.recordVital(ofRelease('1.5.0'));
+        for (let i = 0; i < 3; i += 1) rum.recordVital(ofRelease('1.5.0'));
 
-        assert.equal(rum.report().vitals.length, 1);
+        assert.deepEqual(
+            rum.report().vitals.map(({ release }) => release),
+            ['other', '1.5.0'],
+        );
         assert.deepEqual(
             rum.windows()[0]?.vitals.map(({ release }) => release),
-            ['1.4.0', '1.5.0'],
+            ['1.4.0', 'other', '1.5.0'],
         );
     });
 
