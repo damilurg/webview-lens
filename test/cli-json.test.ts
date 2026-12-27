@@ -97,6 +97,21 @@ describe('--json', () => {
         assert.equal(report.rows[0]?.CLS, null);
         assert.equal(vitalsJson(LAB, []).ok, true);
         assert.equal('markChecks' in vitalsJson(LAB, []), false);
+        assert.equal('notMeasured' in vitalsJson(LAB, []), false);
+    });
+
+    it('vitals: a budget that was not measured makes it not ok, in a field of its own', () => {
+        const missing = {
+            path: '/',
+            metric: 'CLS' as const,
+            limit: 0.1,
+            detail: 'not measured: …',
+        };
+        const report = vitalsJson(LAB, [], { notMeasured: [missing] });
+
+        assert.equal(report.ok, false);
+        assert.deepEqual(report.violations, []);
+        assert.deepEqual(report.notMeasured, [missing]);
     });
 
     it('vitals: the budgets of marks have a field of their own, and one that is not kept makes it not ok', () => {
@@ -110,9 +125,9 @@ describe('--json', () => {
         };
         const missing = { ...check, status: 'fail' as const, value: null, detail: 'not measured' };
 
-        assert.equal(vitalsJson(LAB, [], [check]).ok, true);
+        assert.equal(vitalsJson(LAB, [], { markChecks: [check] }).ok, true);
 
-        const report = vitalsJson(LAB, [], [check, missing]);
+        const report = vitalsJson(LAB, [], { markChecks: [check, missing] });
 
         assert.equal(report.ok, false);
         assert.deepEqual(report.violations, []);

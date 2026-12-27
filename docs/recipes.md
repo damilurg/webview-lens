@@ -509,6 +509,9 @@ export const runVitals = async () => {
 
 <!-- /example -->
 
+`checkBudgets` returns only what is over its limit. A metric that the phone did not measure is `null` in the row and is not
+among them: look at `result.rows` too, or use the command, which fails on it.
+
 ### Page logs as JSON lines for your tooling (checked on Android)
 
 <!-- example: examples/recipes/page-logs.ts -->

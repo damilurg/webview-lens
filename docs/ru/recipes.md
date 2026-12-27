@@ -509,6 +509,9 @@ export const runVitals = async () => {
 
 <!-- /example -->
 
+`checkBudgets` возвращает только то, что больше лимита. Метрика, которую телефон не измерил, стоит в строке как `null` и туда не
+попадает: проверяйте и `result.rows` или берите команду, она на таком падает.
+
 ### Логи страницы в JSON Lines для ваших инструментов (проверено на Android)
 
 <!-- example: examples/recipes/page-logs.ts -->

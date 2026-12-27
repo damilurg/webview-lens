@@ -7,7 +7,7 @@ import type { DeviceListReport } from '../node/device-list.ts';
 import type { DoctorCheck, DoctorReport, Platform } from '../node/drivers/types.ts';
 import type { MarkCheck } from '../node/mark-budgets.ts';
 import { withoutSecrets } from '../node/redact.ts';
-import type { BudgetViolation, LabResult } from '../node/vitals-lab.ts';
+import type { BudgetViolation, LabResult, UnmeasuredBudget } from '../node/vitals-lab.ts';
 
 export { withoutSecrets };
 
@@ -66,10 +66,12 @@ export interface ScreenMarkCheck extends MarkCheck {
 export interface VitalsJson extends Pick<LabResult, 'origin' | 'device' | 'options' | 'rows'> {
     schemaVersion: number;
     command: 'vitals';
-    /** No budget exceeded, and every mark of the budget measured (true without --budget). */
+    /** No budget exceeded, and everything that the budget names was measured (true without --budget). */
     ok: boolean;
-    /** Of the Web Vitals. */
+    /** Web Vitals over their budget. */
     violations: BudgetViolation[];
+    /** Web Vitals of the budget without a value on this phone. Only when there are any. */
+    notMeasured?: readonly UnmeasuredBudget[];
     /** Every mark of the budget, passed or not. Only when the budget has one. */
     markChecks?: readonly ScreenMarkCheck[];
 }
@@ -77,16 +79,23 @@ export interface VitalsJson extends Pick<LabResult, 'origin' | 'device' | 'optio
 export const vitalsJson = (
     { origin, device, options, rows }: LabResult,
     violations: BudgetViolation[],
-    markChecks: readonly ScreenMarkCheck[] = [],
+    {
+        notMeasured = [],
+        markChecks = [],
+    }: Partial<Pick<VitalsJson, 'notMeasured' | 'markChecks'>> = {},
 ): VitalsJson => ({
     schemaVersion: JSON_SCHEMA_VERSION,
     command: 'vitals',
-    ok: violations.length === 0 && markChecks.every(({ status }) => status === 'pass'),
+    ok:
+        violations.length === 0 &&
+        notMeasured.length === 0 &&
+        markChecks.every(({ status }) => status === 'pass'),
     origin,
     device,
     options,
     rows,
     violations,
+    ...(notMeasured.length > 0 ? { notMeasured } : {}),
     ...(markChecks.length > 0 ? { markChecks } : {}),
 });
 

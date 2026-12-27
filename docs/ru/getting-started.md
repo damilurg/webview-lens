@@ -219,6 +219,9 @@ npx webview-lens emulate ios http://localhost:5173 --remote https://stand.exampl
 }
 ```
 
+В этом бюджете есть CLS, а iPhone его не измеряет, и `vitals` не считает это успехом. Для iPhone задайте другой:
+`npx webview-lens vitals --platform ios --budget lcp=2500`.
+
 ## 7. Если что-то не работает
 
 1. `npx webview-lens doctor` (для iOS с `--platform ios`): первая строка с ✗ и есть проблема.

@@ -68,7 +68,7 @@ vitals
   --cpu <rate>      CPU slowdown multiplier on Android, e.g. 4 (1)
   --budget <spec>   CI thresholds, e.g. lcp=2500,cls=0.1 (exits 1 if exceeded). mark:<name>=<ms> is for a
                     mark that the page sets itself, performance.mark('bridge-ready'), at the latest 4 s
-                    after it has loaded; a mark that never came is not measured and exits 1 too
+                    after it has loaded. What was not measured, a mark or a metric, exits 1 too
   --out <file>      Markdown report (webview-vitals.md)
 
 keyboard

@@ -216,6 +216,9 @@ Flags override it. Every key is optional and validated on start.
 }
 ```
 
+This budget has CLS, which an iPhone does not measure, and `vitals` does not take that for a pass. On an iPhone give another one:
+`npx webview-lens vitals --platform ios --budget lcp=2500`.
+
 ## 7. When something does not work
 
 1. `npx webview-lens doctor` (add `--platform ios` for iOS): the first ✗ line is the problem.

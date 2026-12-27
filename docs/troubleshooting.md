@@ -221,6 +221,10 @@ median LCP, FCP, CLS, INP and TTFB, long tasks and JS heap, in a Markdown report
 lcp=2500,cls=0.1` exits with code 1 when a budget is exceeded, for CI. On Android, `--throttle` and
 `--cpu` emulate a slow network and device. On iOS, CLS is `n/a`: WebKit reports no layout shifts.
 
+When a metric of the budget has no value on this phone, `vitals` says `not measured` and exits with code 1. For a job on an
+iPhone leave CLS out: `--platform ios --budget lcp=2500`. The flag wins over `"budget"` of the config. INP needs
+`--interact`.
+
 Markdown numbers screens in input order (`Screen 1`, `Screen 2`, …). It shows only common LCP
 tags from a fixed list and counts of custom marks. The site origin and device description remain.
 The terminal can show paths. `vitals --json` and the Node result retain the paths, LCP labels and

@@ -4,7 +4,9 @@ import { describe, it } from 'node:test';
 import {
     checkBudgets,
     COLLECTOR,
+    findUnmeasured,
     formatMetric,
+    type LabResult,
     median,
     parseBudgets,
     toMarkdown,
@@ -168,6 +170,77 @@ describe('budgets', () => {
         );
 
         assert.deepEqual(violations, []);
+    });
+});
+
+describe('a budget of a metric that was not measured', () => {
+    const lab = (row: Partial<LabResult['rows'][number]>, more: Partial<LabResult> = {}) => ({
+        origin: 'https://stand.example.test',
+        device: 'phone',
+        options: { runs: 1, cold: false, interact: 0 },
+        rows: [
+            {
+                ...{ path: '/', LCP: 1, FCP: 1, CLS: 0, INP: 1, TTFB: 1 },
+                ...{ lcpElement: null, shifts: [], ...row },
+            },
+        ],
+        ...more,
+    });
+    const iphone = { lcp: false, cls: false, inp: false, cdpFetchOverride: false };
+
+    it('is found on every screen, only for the metrics of the budget', () => {
+        const result = lab({ CLS: null, INP: null });
+        const [row] = result.rows;
+
+        assert.ok(row);
+
+        const two = { ...result, rows: [row, { ...row, path: '/cart', LCP: null }] };
+
+        assert.deepEqual(
+            findUnmeasured(two, { LCP: 2500, CLS: 0.1 }).map(({ path, metric, limit }) => [
+                path,
+                metric,
+                limit,
+            ]),
+            [
+                ['/', 'CLS', 0.1],
+                ['/cart', 'LCP', 2500],
+                ['/cart', 'CLS', 0.1],
+            ],
+        );
+        assert.deepEqual(findUnmeasured(two, {}), []);
+    });
+
+    it('0 is measured, but not for TTFB: a browser says so when it has no time', () => {
+        const zero = lab({ LCP: 0, FCP: 0, CLS: 0, INP: 0, TTFB: 0 });
+        const all = { LCP: 1, FCP: 1, CLS: 1, INP: 1, TTFB: 1 };
+
+        assert.deepEqual(
+            findUnmeasured(zero, all).map(({ metric }) => metric),
+            ['TTFB'],
+        );
+    });
+
+    it('says why, and what to do', () => {
+        const why = (result: LabResult, budgets: Parameters<typeof findUnmeasured>[1]) =>
+            findUnmeasured(result, budgets)[0]?.detail ?? '';
+        const taps = { options: { runs: 1, cold: false, interact: 20 } };
+
+        assert.match(
+            why(lab({ CLS: null }, { capabilities: iphone }), { CLS: 0.1 }),
+            /^not measured: .*Leave CLS out of the budget for this phone/,
+        );
+        assert.match(why(lab({ INP: null }), { INP: 200 }), /add --interact 20/);
+        assert.match(
+            why(lab({ INP: null }, { capabilities: iphone }), { INP: 200 }),
+            /add --interact 20/,
+        );
+        assert.match(why(lab({ INP: null }, taps), { INP: 200 }), /no tap was measured in 20 s/);
+        assert.match(why(lab({ LCP: null }), { LCP: 1 }), /the page gave no LCP/);
+    });
+
+    it('checkBudgets of the library is as before: only what is over its limit', () => {
+        assert.deepEqual(checkBudgets(lab({ CLS: null }), { CLS: 0.1 }), []);
     });
 });
 

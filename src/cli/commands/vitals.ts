@@ -5,12 +5,15 @@ import path from 'node:path';
 
 import { judgeMarks, parseBudgetSpec } from '../../node/mark-budgets.ts';
 import { fromGitBashPath } from '../../node/paths.ts';
-import { checkBudgets, formatMetric, toMarkdown } from '../../node/vitals-lab.ts';
+import { checkBudgets, findUnmeasured, formatMetric, toMarkdown } from '../../node/vitals-lab.ts';
 import { METRIC_NAMES } from '../../shared/thresholds.ts';
 import type { CliContext } from '../context.ts';
 import { vitalsJson } from '../json.ts';
 import { terminal } from '../output.ts';
 import { measureOnPhone } from '../phone-lab.ts';
+
+const lineOf = ({ path: screen, metric, detail }: Record<'path' | 'metric' | 'detail', string>) =>
+    `${screen} ${metric}: ${detail}`;
 
 export const vitals = async (ctx: CliContext): Promise<void> => {
     const { cfg, values } = ctx;
@@ -47,10 +50,11 @@ export const vitals = async (ctx: CliContext): Promise<void> => {
             ...check,
         })),
     );
-    const isKept = violations.length === 0 && markChecks.every(({ status }) => status === 'pass');
+    const notMeasured = budgets ? findUnmeasured(result, budgets.metrics) : [];
+    const report = vitalsJson(result, violations, { notMeasured, markChecks });
 
-    if (!isKept) process.exitCode = 1;
-    if (values.json) return terminal.json(vitalsJson(result, violations, markChecks));
+    if (!report.ok) process.exitCode = 1;
+    if (values.json) return terminal.json(report);
 
     terminal.table(
         Object.fromEntries(
@@ -63,22 +67,27 @@ export const vitals = async (ctx: CliContext): Promise<void> => {
     terminal.line(`Report: ${path.resolve(values.out)}`);
 
     if (!budgets) return;
-    for (const { path: screen, metric, status, detail } of markChecks) {
-        if (status === 'pass') terminal.line(`  ✓ ${screen} ${metric}: ${detail}`);
+    for (const check of markChecks) {
+        if (check.status === 'pass') terminal.line(`  ✓ ${lineOf(check)}`);
     }
-    if (isKept) {
+    if (report.ok) {
         terminal.line('✓ All performance budgets passed');
 
         return;
     }
 
-    terminal.error('Performance budget exceeded:');
-    for (const v of violations) {
-        terminal.error(
-            `  ✗ ${v.path} ${v.metric}: ${formatMetric(v.metric, v.actual)} > ${formatMetric(v.metric, v.limit)}`,
-        );
-    }
-    for (const { path: screen, metric, status, detail } of markChecks) {
-        if (status === 'fail') terminal.error(`  ✗ ${screen} ${metric}: ${detail}`);
-    }
+    const failed = markChecks.filter(({ status }) => status === 'fail');
+    const over = [
+        ...violations.map(
+            (v) =>
+                `${v.path} ${v.metric}: ${formatMetric(v.metric, v.actual)} > ${formatMetric(v.metric, v.limit)}`,
+        ),
+        ...failed.filter(({ value }) => value !== null).map(lineOf),
+    ];
+    const missing = [...notMeasured, ...failed.filter(({ value }) => value === null)].map(lineOf);
+
+    if (over.length > 0) terminal.error('Performance budget exceeded:');
+    over.forEach((line) => terminal.error(`  ✗ ${line}`));
+    if (missing.length > 0) terminal.error('Not measured, so the budget has not passed:');
+    missing.forEach((line) => terminal.error(`  ✗ ${line}`));
 };

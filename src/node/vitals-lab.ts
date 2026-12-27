@@ -195,7 +195,10 @@ export const parseBudgets = (spec: string): BudgetThresholds => {
     return budgets;
 };
 
-/** Checks measured lab rows against performance budgets; returns every exceeded metric. */
+/**
+ * Checks measured lab rows against performance budgets; returns every exceeded metric. One without a value
+ * (`null` in the row: this phone did not measure it) is not among them, and that is no pass.
+ */
 export const checkBudgets = (result: LabResult, budgets: BudgetThresholds): BudgetViolation[] => {
     const violations: BudgetViolation[] = [];
 
@@ -211,6 +214,52 @@ export const checkBudgets = (result: LabResult, budgets: BudgetThresholds): Budg
     }
 
     return violations;
+};
+
+/** A budget that says nothing, because its metric has no value on this phone. */
+export interface UnmeasuredBudget {
+    path: string;
+    metric: MetricName;
+    limit: number;
+    /** Why, and what can be done. */
+    detail: string;
+}
+
+const unmeasuredReason = (
+    metric: MetricName,
+    { capabilities, options: { interact } }: LabResult,
+): string => {
+    if (metric === 'INP' && interact === 0) {
+        return 'INP needs taps: add --interact 20 and tap around on the phone, or leave INP out of the budget';
+    }
+    if (isMetricUnsupported(metric, capabilities)) {
+        return `not every WebView can measure ${metric}, and this one gave none. Leave ${metric} out of the budget for this phone`;
+    }
+    if (metric === 'INP') return `no tap was measured in ${interact} s`;
+
+    return `the page gave no ${metric}: did it load and show anything?`;
+};
+
+/** The metrics of the budgets that a screen has no value for. Internal: `vitals` fails on them. */
+export const findUnmeasured = (
+    result: LabResult,
+    budgets: BudgetThresholds,
+): UnmeasuredBudget[] => {
+    const { rows } = result;
+
+    return rows.flatMap((row) =>
+        METRIC_NAMES.flatMap((metric) => {
+            const limit = budgets[metric];
+            // 0 is how a browser says that it has no time of the server.
+            const isMeasured = row[metric] !== null && !(metric === 'TTFB' && row[metric] === 0);
+
+            if (limit === undefined || isMeasured) return [];
+
+            const detail = `not measured: ${unmeasuredReason(metric, result)}`;
+
+            return [{ path: row.path, metric, limit, detail }];
+        }),
+    );
 };
 
 export interface LabOptions {
