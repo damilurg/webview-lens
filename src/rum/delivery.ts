@@ -2,7 +2,8 @@
 // attempt again with growing pauses, and a count of what was given up. Opt-in: a reporter without it
 // sends each event at once, as before.
 //
-// Nothing is written to the browser: the queue and the decision live as long as the page does.
+// Nothing is written to the browser, but for the mark of `rememberSampling` where it is asked for: the queue
+// and the decision live as long as the page does.
 // While the page is on screen a batch goes with `fetch`, whose answer says that it arrived. When the page
 // is left there is no one to read an answer: sendBeacon only says that the browser took the body.
 
@@ -17,6 +18,12 @@ export interface DeliveryOptions {
      * errors too. Default 1. Leave the reporters' own `sampleRate` at 1, or the shares multiply.
      */
     sampleRate?: number;
+    /**
+     * Decides once for the session of the tab or WebView and not for each page load, so that all pages of a
+     * visit report or none does. The decision is kept in `sessionStorage`: one mark, `1` or `0`, nothing about
+     * the user. Where there is no such storage each page load decides. Default false: nothing is stored.
+     */
+    rememberSampling?: boolean;
     /** Events that may wait for one endpoint; the oldest gives way to a new one. Default 100. */
     maxQueue?: number;
     /** Events in one batch. Default 20; the server takes 50 by default. */
@@ -98,11 +105,29 @@ const holdOf = ({ headers }: Response): Pick<Answer, 'retryAfterMs'> => {
 const isTemporary = (status: number): boolean =>
     status === NO_ANSWER || status === 408 || status === 429 || status >= 500;
 
-/**
- * The one decision for everything this page sends. It is made here only and kept nowhere, so each page
- * load decides anew; a decision for a whole session would be read here.
- */
-const decideSampling = (sampleRate: number): boolean => Math.random() < sampleRate;
+/** The share is in the name of the mark: another one, of a new version of the app too, decides anew. */
+const MARK_PREFIX = 'webview-lens-sampled-';
+
+/** The one decision for everything this page sends. It is made here only. */
+const decideSampling = (sampleRate: number, isRemembered: boolean): boolean => {
+    const isSampled = Math.random() < sampleRate;
+
+    // With all or none in the sample there is nothing to remember.
+    if (!isRemembered || sampleRate <= 0 || sampleRate >= 1) return isSampled;
+
+    const name = `${MARK_PREFIX}${sampleRate}`;
+
+    try {
+        const mark = sessionStorage.getItem(name);
+
+        if (mark === '1' || mark === '0') return mark === '1';
+        sessionStorage.setItem(name, isSampled ? '1' : '0');
+    } catch {
+        // No storage in this WebView, a full one or a forbidden one: this page load decides for itself.
+    }
+
+    return isSampled;
+};
 
 interface QueuedEvent {
     body: string;
@@ -455,9 +480,9 @@ const createSilentDelivery = (): Delivery => ({
  * @example `const { transport } = createDelivery({ sampleRate: 0.1 });`
  */
 export const createDelivery = (options: DeliveryOptions = {}): Delivery => {
-    const { sampleRate = 1 } = options;
+    const { sampleRate = 1, rememberSampling = false } = options;
 
-    return isServerRuntime() || !decideSampling(sampleRate)
+    return isServerRuntime() || !decideSampling(sampleRate, rememberSampling)
         ? createSilentDelivery()
         : createDeliveryIn(createBrowserPage(), options);
 };

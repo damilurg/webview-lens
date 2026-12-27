@@ -178,18 +178,35 @@ export const clientLog = createClientLogHandler({ ...batches, onLog: (e) => rum.
 - **A server or a network that is down:** the same batch again after 5 s, 10 s, 20 s and so on, up to 5 minutes, half of each pause random. After eight attempts the batch is given up; attempts while the browser says it is offline do not count. `online` starts at once. When the server asks for a time (`Retry-After` in seconds, an hour at most), the pause comes on top of it, and `online` does not cut it short.
 - **A full queue:** the oldest event gives way to the new one.
 - **The page is hidden or closed:** what waits goes to `sendBeacon` at once, and so does what is reported after that (CLS and INP are). Offline it stays in the queue instead, for a page that comes back.
-- **Nothing is stored** in the browser: with the page its queue is gone, and the next page load decides about sampling anew.
+- **Nothing is stored** in the browser: with the page its queue is gone, and the next page load decides about sampling anew. [`rememberSampling`](#one-decision-for-a-whole-visit) changes the second, if you ask for it.
 - **The app does not notice:** no error of the queue reaches it.
 
-| Option          | Default | Meaning                                                      |
-| --------------- | ------- | ------------------------------------------------------------ |
-| `sampleRate`    | 1       | Share of page loads that report                              |
-| `maxQueue`      | 100     | Events that may wait for one endpoint                        |
-| `maxBatch`      | 20      | Events in one batch                                          |
-| `maxBatchBytes` | 16 KiB  | Size of one batch, at most 60 KiB; a bigger event is dropped |
-| `flushInterval` | 5000    | How long an event waits for others, ms                       |
+| Option             | Default | Meaning                                                                           |
+| ------------------ | ------- | --------------------------------------------------------------------------------- |
+| `sampleRate`       | 1       | Share of page loads that report                                                   |
+| `rememberSampling` | `false` | Decides once for a session of the tab or WebView, with a mark in `sessionStorage` |
+| `maxQueue`         | 100     | Events that may wait for one endpoint                                             |
+| `maxBatch`         | 20      | Events in one batch                                                               |
+| `maxBatchBytes`    | 16 KiB  | Size of one batch, at most 60 KiB; a bigger event is dropped                      |
+| `flushInterval`    | 5000    | How long an event waits for others, ms                                            |
 
 `flush()` gives everything to the browser now: call it when a native app is about to close the WebView, which may close it without any event in the page. `stop()` does the same and ends the queue. `isSampled` says whether this page load reports.
+
+### One decision for a whole visit
+
+By default each page load decides about sampling anew, so with a share of 0.1 a visit of five pages mostly reports one of them or none. If you look at whole visits, let the first page decide for all:
+
+```js
+const { transport } = createDelivery({ sampleRate: 0.1, rememberSampling: true });
+```
+
+It is off by default, because it **stores something on the user's device**: one mark in `sessionStorage`, `webview-lens-sampled-0.1` with `1` or `0`. There is no id in it and nothing about the user, but if your app asks for consent before it stores anything, turn it on after that. The mark is gone with the tab or the WebView. With a share of 0 or 1 there is nothing to decide, and nothing is stored.
+
+- Another `sampleRate` decides anew, so a delivery of its own for errors keeps its own share.
+- A WebView without DOM storage, or one that forbids it, decides for each page load.
+- The share of page loads stays the one you gave, but whole visits are in it or not, so with few of them the numbers move more.
+
+Covered by tests with a stand-in for the page; not checked in a real browser or on a phone.
 
 ### Delivered or not
 
@@ -211,7 +228,7 @@ What was dropped is told to the server with the next batch: `onDropped` gets the
 - On another origin the page can read the answer only with [`allowOrigin`](ssr.md) on the handler. Without it every request looks like a failed one.
 - Limits on who may post and how often: [Ingestion](#ingestion-what-the-server-turns-away).
 
-About 1.8 KB gzipped, only for a page that uses it. Covered by tests with a stand-in for the page, and by hand with the code of 0.4.2; not checked in a real browser or on a phone.
+About 1.9 KB gzipped, only for a page that uses it. Covered by tests with a stand-in for the page, and by hand with the code of 0.4.2; not checked in a real browser or on a phone.
 
 ## Ingestion: what the server turns away
 

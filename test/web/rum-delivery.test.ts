@@ -1355,9 +1355,115 @@ describe('createDelivery in a browser', () => {
     });
 });
 
+describe('`rememberSampling`: one decision for a session', () => {
+    let browser: ReturnType<typeof createBrowser>;
+
+    beforeEach(() => {
+        browser = createBrowser();
+    });
+    afterEach(() => browser.restore());
+
+    /** The storage of a session, or whatever a WebView has in its place. */
+    const setStorage = (get: () => unknown) =>
+        Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, get });
+
+    const createStorage = (marks: Record<string, string> = {}) => ({
+        marks,
+        getItem: (name: string) => marks[name] ?? null,
+        setItem: (name: string, value: string) => {
+            marks[name] = value;
+        },
+    });
+
+    /** Whether each of the next page loads reports, with what `Math.random` gives for it. */
+    const loadPages = (randoms: readonly number[], options: DeliveryOptions): boolean[] =>
+        randoms.map((random) => {
+            const dice = mock.method(Math, 'random', () => random);
+            const { isSampled, stop } = createDelivery(options);
+
+            stop();
+            dice.mock.restore();
+
+            return isSampled;
+        });
+
+    it('the first page load decides for the next ones, either way', () => {
+        for (const [first, isSampled, mark] of [
+            [0.05, true, '1'],
+            [0.5, false, '0'],
+        ] as const) {
+            const storage = createStorage();
+
+            setStorage(() => storage);
+            assert.deepEqual(
+                loadPages([first, 0.01, 0.99], { sampleRate: 0.1, rememberSampling: true }),
+                [isSampled, isSampled, isSampled],
+            );
+            // One mark of one character: nothing about the user or the page.
+            assert.deepEqual(storage.marks, { 'webview-lens-sampled-0.1': mark });
+        }
+    });
+
+    it('is off by default: each page load decides, and the storage is not touched', () => {
+        for (const options of [{ sampleRate: 0.1 }, { sampleRate: 0.1, rememberSampling: false }]) {
+            assert.deepEqual(loadPages([0.05, 0.5, 0.01], options), [true, false, true]);
+        }
+        assert.deepEqual(browser.touched, []);
+    });
+
+    it('nothing is stored where there is nothing to decide', () => {
+        const pages = [0.05, 0.99];
+
+        assert.deepEqual(loadPages(pages, { rememberSampling: true }), [true, true]);
+        assert.deepEqual(loadPages(pages, { sampleRate: 0, rememberSampling: true }), [
+            false,
+            false,
+        ]);
+        assert.deepEqual(browser.touched, []);
+    });
+
+    it('another share decides anew, so a delivery for errors keeps its own', () => {
+        const storage = createStorage();
+
+        setStorage(() => storage);
+        assert.deepEqual(loadPages([0.3], { sampleRate: 0.1, rememberSampling: true }), [false]);
+        assert.deepEqual(loadPages([0.3], { sampleRate: 0.5, rememberSampling: true }), [true]);
+        assert.deepEqual(loadPages([0.9], { sampleRate: 0.5, rememberSampling: true }), [true]);
+    });
+
+    it('a mark that is not ours is replaced', () => {
+        const storage = createStorage({ 'webview-lens-sampled-0.1': 'yes' });
+
+        setStorage(() => storage);
+        loadPages([0.5], { sampleRate: 0.1, rememberSampling: true });
+        assert.deepEqual(storage.marks, { 'webview-lens-sampled-0.1': '0' });
+    });
+
+    it('without a storage, or with a full or a forbidden one, each page load decides', () => {
+        const refuse = () => {
+            throw new Error('refused');
+        };
+
+        for (const get of [
+            // A WebView without DOM storage.
+            () => null,
+            () => undefined,
+            refuse,
+            () => ({ ...createStorage(), getItem: refuse }),
+            () => ({ ...createStorage(), setItem: refuse }),
+        ]) {
+            setStorage(get);
+            assert.deepEqual(
+                loadPages([0.05, 0.5, 0.01], { sampleRate: 0.1, rememberSampling: true }),
+                [true, false, true],
+            );
+        }
+    });
+});
+
 describe('createDelivery elsewhere', () => {
     it('is silent on the server, so it can be created in code shared with SSR', () => {
-        const delivery = createDelivery();
+        const delivery = createDelivery({ sampleRate: 0.99, rememberSampling: true });
 
         delivery.transport(TIMINGS, '{}');
         delivery.flush();
