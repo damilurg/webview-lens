@@ -398,6 +398,35 @@ It compares the visits, not the code: people who update late, another country or
 
 Covered by tests and a simulation, not checked on numbers of real users. The names of the command, its flags and the fields of `--json` may change before 1.0.
 
+### The slower page on your phone: `reproduce`
+
+`webview-lens reproduce` opens a page that got slower in the app on your phone, and says how close the phone comes to real users. It takes the files of `rum compare`:
+
+```bash
+npx webview-lens reproduce server-1.json server-2.json --baseline 1.4.0 --candidate 1.5.0 --page /event/42 --throttle slow-4g
+```
+
+```text
+Real users, release 1.5.0 against 1.4.0, android-webview:
+  /event/:id LCP: worse, p75 1797 ms → 4273 ms
+…
+https://stand.example.com, 3 runs, cache normal, network slow-4g (simulated), processor as it is
+  LCP (worse) 3000 ms, similar to the p75: as fast or faster were 100% of the visits of 1.4.0, 15–27% of 1.5.0
+  INP: insufficient data
+Result: about as slow as at the p75 of real users, so the change can be looked for here
+```
+
+- **`--page`** is an address that exists: the reports have only `/event/:id`. Without it the pages that got slower are listed, and none is opened: anyone can post a path to your servers.
+- **The phone** is the one the reports ask for: Android for `android-webview`, an iPhone for `ios-wkwebview`, `--platform` when both got slower. A page that got slower only in browsers or under an `env` of your own is refused.
+- **How close it is** comes from the visits. The reports know no model, no version of the system and no network, so the command names no "phone like that of your users". It says which share of the visits of each release took as long as here or less; a range, because a histogram knows the bucket and not the value.
+- **`similar`**: as slow as the p75 of one of the two releases or between them. **`easier`**: faster, so what the slowest quarter meets may not be seen; make it harder with `--throttle` and `--cpu` (Android only). **`harder`**: slower than both, as with a development server.
+- **There is no profile for a weak phone.** `--cpu` slows down the phone at hand, and what that comes to depends on it: [Lighthouse](https://github.com/GoogleChrome/lighthouse/blob/main/docs/throttling.md) gives 5 (3 to 10) from a high-end phone to a low-end one, 2 (1 to 5) from a mid-tier one. Memory, storage and graphics stay those of your phone.
+- **Exit code** 0 when a metric that got worse is `similar`, 1 when none is or nothing was measured. `--json` has the numbers, and what was simulated in `conditions`; the address you gave is not in it.
+
+One phone does not prove a change. It opens the build that the app has now, and webview-lens does not know which release that is: run it with the other release too, with the same flags, and compare. CLS and INP of real users cover the whole visit, here the first seconds (`--interact 20` for INP). Timings of your own are not measured: a [budget for a mark](recipes.md#in-ci-a-budget-for-a-mark-of-your-page) is for those.
+
+Covered by tests with synthetic visits and stand-ins for adb and the page; not run on a phone, and not checked on numbers of real users. The names of the command, its flags and the fields of `--json` may change before 1.0.
+
 ### What the numbers cannot say
 
 - A p75 of a few dozen events jumps by itself. Look at `count` before you compare releases, or let [`rum compare`](#is-the-new-release-slower-rum-compare) do it.

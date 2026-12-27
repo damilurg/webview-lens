@@ -11,6 +11,7 @@ import { emulate } from './cli/commands/emulate.ts';
 import { keyboard } from './cli/commands/keyboard.ts';
 import { mcp } from './cli/commands/mcp.ts';
 import { pair } from './cli/commands/pair.ts';
+import { reproduce } from './cli/commands/reproduce.ts';
 import { rum } from './cli/commands/rum.ts';
 import { vitals } from './cli/commands/vitals.ts';
 import { buildCliContext, type CliContext, parseCliArgs } from './cli/context.ts';
@@ -41,6 +42,7 @@ const COMMANDS: Readonly<Record<string, (ctx: CliContext) => Promise<void>>> = {
     emulate,
     audit,
     rum,
+    reproduce,
     cert,
     doctor,
     mcp,

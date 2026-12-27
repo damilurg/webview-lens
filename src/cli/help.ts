@@ -15,6 +15,7 @@ Usage
   webview-lens audit screen [url]          whether the page still looks as in a kept picture
   webview-lens audit [url] --budget <spec>  whether the page shows itself in time in that WebKit
   webview-lens rum compare <file…>         whether a release is slower for real users than another
+  webview-lens reproduce <file…>           a page that got slower for real users, measured on your phone
   webview-lens cert [options]              serve local Root CA profile (.mobileconfig) for iOS setup
   webview-lens doctor                      what blocks the connection to the phone; exits 1 when something does
   webview-lens mcp [options]               MCP server for coding agents, over stdin and stdout
@@ -28,8 +29,8 @@ Common options
   --app <package>   pin WebView discovery to a specific Android package name
   --match <text>    attach to the page whose URL contains text (default: any https page)
   --logs            stream console logs, uncaught exceptions and 4xx/5xx network errors to terminal
-  --json            doctor, vitals, devices, audit, rum: the result as one JSON document on stdout, progress on
-                    stderr
+  --json            doctor, vitals, devices, audit, rum, reproduce: the result as one JSON document on stdout,
+                    progress on stderr
   --verbose         what webview-lens itself does (adb, forwards, sockets, proxy), on stderr (env WEBVIEW_LENS_DEBUG=1)
   --log-file <f>    the same as JSON Lines appended to a file, for bug reports (env WEBVIEW_LENS_LOG_FILE)
   -v, --version     the installed version
@@ -140,6 +141,16 @@ rum compare
   --min-events <n>  events that each of the two needs (500); with fewer it is insufficient data
   Each metric in each container, for all pages and by page. Exits 1 when something is worse or nothing
   could be compared. Only events from production count.
+
+reproduce
+  file…, --baseline, --candidate, --min-events  as in rum compare
+  --page <path>     an address of the page that got slower, such as /event/42 for /event/:id; without it
+                    those pages are listed. It is opened in the app on the phone, as vitals does
+  --runs, --cold, --interact, --throttle, --cpu  as in vitals; an iPhone cannot be slowed down.
+                    There is no "low-end phone": --cpu makes the phone at hand slower, whatever it is
+  Tells what share of the real visits of both releases was as fast as this phone. Exits 0 when it is about
+  as slow as the p75 of real users in a metric that got worse, 1 when it is not or nothing was measured.
+  The reports know no models, systems or networks, and the phone does not say which release it shows.
 
 mcp
   --allow-js        let the agent run its own JavaScript on the page (tool run_js; off by default).

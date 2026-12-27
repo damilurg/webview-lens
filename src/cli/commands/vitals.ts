@@ -5,17 +5,15 @@ import path from 'node:path';
 
 import { judgeMarks, parseBudgetSpec } from '../../node/mark-budgets.ts';
 import { fromGitBashPath } from '../../node/paths.ts';
-import { checkBudgets, formatMetric, measureVitals, toMarkdown } from '../../node/vitals-lab.ts';
+import { checkBudgets, formatMetric, toMarkdown } from '../../node/vitals-lab.ts';
 import { METRIC_NAMES } from '../../shared/thresholds.ts';
 import type { CliContext } from '../context.ts';
 import { vitalsJson } from '../json.ts';
-import { ensureIosProxy, logAdbPath, releaseForwardsOnExit } from '../runtime.ts';
 import { terminal } from '../output.ts';
-import { isHttpUrl } from '../../shared/utils.ts';
+import { measureOnPhone } from '../phone-lab.ts';
 
 export const vitals = async (ctx: CliContext): Promise<void> => {
     const { cfg, values } = ctx;
-    const throttle = cfg.throttle ?? 'none';
     const cpu = cfg.cpu ?? 1;
 
     if (!Number.isFinite(cpu) || cpu < 1) {
@@ -33,31 +31,10 @@ export const vitals = async (ctx: CliContext): Promise<void> => {
         );
     }
     const driver = await ctx.selectDriver();
-    const devtoolsPort = ctx.portFor(driver.platform);
-
-    if (driver.platform === 'android') {
-        logAdbPath(ctx.progress);
-        // An interrupted run is not a pass for CI.
-        releaseForwardsOnExit(130);
-    }
-    if (driver.platform === 'ios') await ensureIosProxy(ctx.progress);
-
-    const result = await measureVitals({
+    const result = await measureOnPhone(ctx, {
         driver,
-        log: ctx.progress,
-        ...(devtoolsPort ? { devtoolsPort } : {}),
         paths,
-        runs: Number(values.runs),
-        cold: values.cold,
-        interact: Number(values.interact),
-        throttle,
-        cpu,
         ...(budgets ? { marks: [...budgets.marks.keys()] } : {}),
-        wait: ctx.targetOptions,
-        isTarget: (page) =>
-            page.type === 'page' &&
-            isHttpUrl(page.url) &&
-            (!cfg.match || page.url.includes(cfg.match)),
     });
 
     fs.mkdirSync(path.dirname(path.resolve(values.out)), { recursive: true });

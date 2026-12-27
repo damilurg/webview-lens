@@ -77,6 +77,7 @@ export const parseCliArgs = (argv: string[] = process.argv.slice(2)) =>
             // Not config keys: another two releases each time.
             candidate: { type: 'string' },
             'min-events': { type: 'string' },
+            page: { type: 'string' },
             fill: { type: 'string', multiple: true },
             press: { type: 'string' },
             offline: { type: 'boolean' },
@@ -186,6 +187,9 @@ const AUDIT_FLAGS = [
     'offline',
 ] as const;
 
+/** A folder of pictures for `audit`, a release for the others. */
+const BASELINE_COMMANDS: readonly string[] = ['audit', 'rum', 'reproduce'];
+
 const checkFlags = (values: CliValues, command: string): void => {
     const runs = Number(values.runs);
     const interact = Number(values.interact);
@@ -203,13 +207,15 @@ const checkFlags = (values: CliValues, command: string): void => {
         }
     }
     for (const flag of ['candidate', 'min-events'] as const) {
-        if (values[flag] !== undefined && command !== 'rum') {
-            throw new Error(`--${flag} works with: rum`);
+        if (values[flag] !== undefined && command !== 'rum' && command !== 'reproduce') {
+            throw new Error(`--${flag} works with: rum, reproduce`);
         }
     }
-    // A folder of pictures for one, a release for the other.
-    if (values.baseline !== undefined && command !== 'audit' && command !== 'rum') {
-        throw new Error('--baseline works with: audit, rum');
+    if (values.page !== undefined && command !== 'reproduce') {
+        throw new Error('--page works with: reproduce');
+    }
+    if (values.baseline !== undefined && !BASELINE_COMMANDS.includes(command)) {
+        throw new Error(`--baseline works with: ${BASELINE_COMMANDS.join(', ')}`);
     }
     if (values.transport !== undefined && command !== 'dev') {
         throw new Error('--transport works with: dev');

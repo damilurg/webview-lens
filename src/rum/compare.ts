@@ -1,5 +1,6 @@
 // Whether one release is worse than another, told from the reports of the servers (report.ts). Pure:
-// reports in, a verdict for each metric, container and page out. `webview-lens rum compare` prints it.
+// reports in, a verdict for each metric, container and page out. `webview-lens rum compare` prints it, and
+// `webview-lens reproduce` starts from it (reproduce.ts).
 //
 // Two things make a difference look real when it is not: chance, because the events are only some of
 // the visits, and the width of a bucket. Shares of events do not depend on buckets, so chance is judged by them,
@@ -13,6 +14,7 @@ import {
     estimateQuantile,
     histogramBounds,
     type HistogramBuckets,
+    type HistogramSeries,
     OVER,
 } from './histogram.ts';
 import { RUM_REPORT_SCHEMA, type RumReport, type TimingTotals } from './report.ts';
@@ -447,4 +449,28 @@ export const compareReleases = (
             .sort(inOrder)
             .map((place) => compareSums(place, minEvents)),
     };
+};
+
+/** All visits to one page in one container and release, from every server. */
+export const visitsOf = (
+    reports: readonly ComparedReport[],
+    { metric, env, path, release }: { metric: string; env: string; path: string; release: string },
+): HistogramSeries => {
+    const { count, buckets } = reports
+        .flatMap(({ vitals, timings }) => [...vitals, ...timings])
+        .filter(
+            (series) =>
+                series.environment === COMPARED &&
+                series.name === metric &&
+                series.env === env &&
+                series.path === path &&
+                series.release === release,
+        )
+        .reduce((sum, series) => {
+            addSeries(sum, series);
+
+            return sum;
+        }, nothing());
+
+    return { name: metric, count, ...(buckets ? { buckets } : {}) };
 };

@@ -45,7 +45,7 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
         negative: [no('cart2'), no('заказы')],
         edge: [no(''), yes('🙂', { count: 1 }), yes('a--b', { count: 1 }), yes('\u0000')],
     },
-    [String.raw`cli/commands/rum.ts /\p{C}/gu`]: {
+    [String.raw`cli/rum-reports.ts /\p{C}/gu`]: {
         purpose:
             'what steers a terminal in a name that anyone can post: control and invisible characters',
         positive: [yes('a\u001b[31m', { count: 1 }), yes('a\n\u009b', { count: 2 })],

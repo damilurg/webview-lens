@@ -48,12 +48,13 @@ export const freePort = async (): Promise<number> => {
 
 /**
  * One page; `served` is what it got for its document, asked for again on every reload; `answer` is what
- * a script on it gives.
+ * a script on it gives; `onCommand` sees what the page is told.
  */
 export const createFakeWebView = (
     port: number,
     served: string[],
     answer: () => string = () => 'ok',
+    onCommand: (command: { method: string; params: unknown }) => void = () => undefined,
 ) => {
     const sockets = new Set<net.Socket>();
     let requests = 0;
@@ -102,6 +103,7 @@ export const createFakeWebView = (
 
                 const { id, method, params } = JSON.parse(payload.toString());
 
+                onCommand({ method, params });
                 send({ id, result: replies(method) });
                 if (method === 'Fetch.fulfillRequest') {
                     served.push(Buffer.from(params.body, 'base64').toString());
