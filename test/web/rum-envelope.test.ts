@@ -533,7 +533,11 @@ describe('RUM envelope: no personal data, query, token or bridge data is stored'
         // The name with a phone number in it is dropped.
         assert.equal(sent.length, 2 + LEAKY_ERRORS.length);
         for (const { body } of sent) {
-            assert.doesNotMatch(JSON.stringify(body), LEAKS);
+            const { eventId, ...rest } = body;
+
+            // Random digits, which now and then spell a part of a card or phone number.
+            assert.match(String(eventId), /^[0-9a-f]{32}$/);
+            assert.doesNotMatch(JSON.stringify(rest), LEAKS);
             assert.equal(body.path, '/u/:id/:id');
             assert.deepEqual(body.context, {
                 env: 'android-webview',
