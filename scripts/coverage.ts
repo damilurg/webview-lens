@@ -4,6 +4,9 @@
 // and in the security policies, next to the goals for 1.0. A goal that is not reached is printed and
 // is not an error: a gate would be met by tests that check nothing. A failed test is an error.
 //
+// CI adds `--least`, which fails below what 1.0 needs, or, for the security policies, below what the
+// tests take already: new code without tests does not go unnoticed.
+//
 // A branch that is taken is not a branch that is checked. Before you trust a number, break the code of
 // a rule and see that a test fails.
 
@@ -71,11 +74,38 @@ export const SECURITY_FILES: readonly string[] = [
 
 const CORE = /^src\/(?:core|application|shared)\//;
 
-const PARTS: readonly { name: string; goal: number; has: (file: string) => boolean }[] = [
-    { name: 'all of src', goal: 85, has: () => true },
-    { name: 'core (core, application, shared)', goal: 95, has: (file) => CORE.test(file) },
-    { name: 'security policies', goal: 100, has: (file) => SECURITY_FILES.includes(file) },
+interface Part {
+    name: string;
+    goal: number;
+    /** With `--least`: fewer per cent than this is an error. */
+    least: number;
+    has: (file: string) => boolean;
+}
+
+const PARTS: readonly Part[] = [
+    { name: 'all of src', goal: 85, least: 85, has: () => true },
+    {
+        name: 'core (core, application, shared)',
+        goal: 95,
+        least: 95,
+        has: (file) => CORE.test(file),
+    },
+    {
+        name: 'security policies',
+        goal: 100,
+        least: 94,
+        has: (file) => SECURITY_FILES.includes(file),
+    },
 ];
+
+const countOf = ({ has }: Part, files: readonly FileBranches[]) => {
+    const own = files.filter(({ file }) => has(file));
+
+    return {
+        taken: own.reduce((sum, file) => sum + file.taken, 0),
+        total: own.reduce((sum, file) => sum + file.total, 0),
+    };
+};
 
 /** Rounded down: 99.99 % is not 100 %. */
 const percent = (taken: number, total: number): string =>
@@ -83,10 +113,9 @@ const percent = (taken: number, total: number): string =>
 
 /** The parts with their goals, then the lines of the security policies that no test takes. */
 export const summarize = (files: readonly FileBranches[]): string[] => {
-    const parts = PARTS.map(({ name, goal, has }) => {
-        const own = files.filter(({ file }) => has(file));
-        const taken = own.reduce((sum, file) => sum + file.taken, 0);
-        const total = own.reduce((sum, file) => sum + file.total, 0);
+    const parts = PARTS.map((part) => {
+        const { name, goal } = part;
+        const { taken, total } = countOf(part, files);
 
         // No branches means that nothing was measured, not that all of them are taken.
         if (total === 0) return `${name}: not measured`;
@@ -100,7 +129,15 @@ export const summarize = (files: readonly FileBranches[]): string[] => {
     return missed.length > 0 ? [...parts, 'Not taken in the security policies:', ...missed] : parts;
 };
 
-const main = (): number => {
+/** The parts with fewer branches taken than `--least` asks for. Nothing measured is too few. */
+export const tooFew = (files: readonly FileBranches[]): string[] =>
+    PARTS.filter((part) => {
+        const { taken, total } = countOf(part, files);
+
+        return total === 0 || taken * 100 < part.least * total;
+    }).map(({ name, least }) => `${name}: below ${least} %, add tests for the new branches`);
+
+const main = (args: readonly string[]): number => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'webview-lens-coverage-'));
     const report = path.join(dir, 'lcov.info');
 
@@ -121,14 +158,16 @@ const main = (): number => {
         );
         const files = parseBranches(fs.readFileSync(report, 'utf8'));
 
-        process.stdout.write(`\n${summarize(files).join('\n')}\n`);
+        const missing = args.includes('--least') ? tooFew(files) : [];
 
-        return status ?? 1;
+        process.stdout.write(`\n${[...summarize(files), ...missing].join('\n')}\n`);
+
+        return status === 0 && missing.length > 0 ? 1 : (status ?? 1);
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }
 };
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-    process.exitCode = main();
+    process.exitCode = main(process.argv.slice(2));
 }

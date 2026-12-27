@@ -10,7 +10,8 @@ npm run bench      # hot-path benchmarks with budgets
 npm run coverage   # which branches of src the tests take, next to the goals for 1.0
 ```
 
-`npm run coverage` fails only with a failed test, not below a goal. A branch that is taken is not yet checked: for a
+`npm run coverage` fails only with a failed test, not below a goal; CI adds `-- --least`, which also fails below 85 % of
+all branches, 95 % of the core or 94 % of the security policies. A branch that is taken is not yet checked: for a
 rule about who may connect, where a device may go, limits or redaction, break the code on purpose and see a test fail.
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) first: the rules there (pure core, factories with handles,

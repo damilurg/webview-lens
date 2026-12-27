@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { parseBranches, SECURITY_FILES, summarize } from '../scripts/coverage.ts';
+import { parseBranches, SECURITY_FILES, summarize, tooFew } from '../scripts/coverage.ts';
 
 const REPORT = [
     'TN:',
@@ -50,6 +50,21 @@ describe('npm run coverage', () => {
             'core (core, application, shared): not measured',
             'security policies: not measured',
         ]);
+    });
+
+    it('--least: fails below the share of each part, not at it, and when nothing was measured', () => {
+        const at = (core: number, security: number) => [
+            { file: 'src/core/scope.ts', taken: core, total: 100, missed: [] },
+            { file: 'src/rum/guard.ts', taken: security, total: 100, missed: [] },
+        ];
+
+        assert.deepEqual(tooFew(at(95, 94)), []);
+        assert.deepEqual(
+            tooFew(at(94, 93)).map((line) => line.split(':')[0]),
+            ['core (core, application, shared)', 'security policies'],
+        );
+        assert.match(tooFew(at(60, 100))[0] ?? '', /^all of src: below 85 %/);
+        assert.equal(tooFew([]).length, 3);
     });
 
     it('every file on the list of security policies exists', () => {
