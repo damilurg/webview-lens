@@ -45,6 +45,32 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
         negative: [no('cart2'), no('заказы')],
         edge: [no(''), yes('🙂', { count: 1 }), yes('a--b', { count: 1 }), yes('\u0000')],
     },
+    [String.raw`bridge/contract.ts /^[A-Za-z_$][\w$]*$/`]: {
+        purpose: 'a name in a contract of a bridge: what can stand after the dot in JavaScript',
+        positive: [yes('scanCode'), yes('_private'), yes('$'), yes('on2')],
+        negative: [no('2on'), no('a.b'), no('a-b'), no('a b'), no('alert(1)')],
+        edge: [no(''), no('код'), no('a\n'), yes('__proto__')],
+    },
+    [String.raw`bridge/contract.ts /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/`]: {
+        purpose: 'the version of a contract: three numbers',
+        positive: [
+            yes('1.2.0', { groups: ['1', '2', '0'] }),
+            yes('10.0.123456', { groups: ['10', '0', '123456'] }),
+        ],
+        negative: [no('1.2'), no('v1.2.0'), no('1.2.0-beta'), no('01.2.0'), no('1.2.x')],
+        edge: [no(''), no('1.2.0\n'), no('1.2.1234567'), yes('0.0.0')],
+    },
+    [String.raw`bridge/contract.ts /^webview-lens\/bridge-\d+$/`]: {
+        purpose: 'a contract in another form than the one that is known here',
+        positive: [yes('webview-lens/bridge-1'), yes('webview-lens/bridge-20')],
+        negative: [no('webview-lens/bridge'), no('bridge-1'), no('webview-lens/bridge-1.1')],
+        edge: [
+            no(''),
+            no('webview-lens/bridge-1 '),
+            no('webview-lens/bridge-'),
+            no('my webview-lens/bridge-1'),
+        ],
+    },
     [String.raw`cli/rum-reports.ts /\p{C}/gu`]: {
         purpose:
             'what steers a terminal in a name that anyone can post: control and invisible characters',

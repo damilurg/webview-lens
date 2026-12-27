@@ -14,6 +14,7 @@ Usage
   webview-lens audit keyboard [url]        what a keyboard would cover on the page, without a phone
   webview-lens audit screen [url]          whether the page still looks as in a kept picture
   webview-lens audit [url] --budget <spec>  whether the page shows itself in time in that WebKit
+  webview-lens bridge check <contract>     whether the contract between the page and the app is right
   webview-lens rum compare <file…>         whether a release is slower for real users than another
   webview-lens reproduce <file…>           a page that got slower for real users, measured on your phone
   webview-lens cert [remove] [options]     the certificate of a stand for dev on an iPhone: install or remove it
@@ -142,6 +143,11 @@ audit, all three, in CI
   --artifacts <dir>  a folder for each audit in it, with report.json, junit.xml and, when a check
                     failed, pictures. What was typed is shown as dots; all else on the page is seen
   --name <name>     of the page in the report and of its picture (default: from the path)
+
+bridge check
+  contract          JSON file that says which methods the app has, with their arguments and answers
+  --against <file>  an older version of it: what breaks the pages built for that one, what is new, and
+                    whether the version numbers say so. Exits 1 when they do not, or the contract is wrong
 
 rum compare
   file…             JSON with what report() or windows() of createRumAggregator returned, from each server

@@ -14,7 +14,7 @@ src/
                          ask.ts (a hidden answer), approve.ts + ios-proxy.ts (is this your phone?),
                          providers.ts (what each provider is made of), app-overrides.ts (how each one shows the
                          local page under `dev`), commands/ (dev, devtools, vitals, devices,
-                         pair, keyboard, emulate, audit, rum, reproduce, mcp, doctor/cert/init);
+                         pair, keyboard, emulate, audit, rum, reproduce, bridge, mcp, doctor/cert/init);
                          lab-page.ts (which page emulate and audit open), audit-lab.ts (that page without a
                          window), audit-report.ts (JSON, JUnit XML and files for CI), audit-screen.ts,
                          audit-budget.ts, lab-setup.ts (the flags for a page in a certain state); phone-lab.ts (a page
@@ -77,11 +77,13 @@ src/
                          releases.ts which releases have numbers of their own;
                          sinks.ts the queues between the handlers and the storages, prometheus.ts the storage that
                          is scraped; backoff.ts the pauses, for the queue of the page too
+  bridge/                index.ts the contract between the page and the app (`webview-lens/bridge`, Edge-safe): contract.ts reads
+                         it and says every problem, value.ts the schemas of its values, compat.ts what a new version breaks
   viewport/              browser keyboard/viewport helpers (Edge-safe)
   shared/                code both sides use: decoders, thresholds, utils (Edge-safe)
 ```
 
-`src/rum`, `src/viewport` and `src/shared` never import `node:*`: they run in browsers, Edge workers,
+`src/rum`, `src/viewport`, `src/bridge` and `src/shared` never import `node:*`: they run in browsers, Edge workers,
 Bun and Deno. `src/core` imports only itself and `src/shared`; `src/application` takes those two and the types of
 `node/drivers/ports.ts`. A test enforces all three. `rum/server.ts` also takes the
 rules of `node/redact.ts`, which imports nothing of Node. They have lookbehind, which iOS before 16.4 cannot parse, so
@@ -90,11 +92,11 @@ rules of `node/redact.ts`, which imports nothing of Node. They have lookbehind, 
 Type checking is split by runtime, so each file sees only the globals it really has (`npm run check`
 is `tsc -b` over the projects listed in `tsconfig.json`):
 
-| Project                  | Files                                                                | Globals      |
-| ------------------------ | -------------------------------------------------------------------- | ------------ |
-| `tsconfig.node.json`     | everything in `src`, `test`, `examples`, `scripts` below             | Node, no DOM |
-| `tsconfig.web.json`      | `src/rum` without the server part, `src/viewport`, `src/shared`      | DOM, no Node |
-| `tsconfig.web-test.json` | `test/web`, `examples/recipes/keyboard.ts` and the modules they test | DOM and Node |
+| Project                  | Files                                                                         | Globals      |
+| ------------------------ | ----------------------------------------------------------------------------- | ------------ |
+| `tsconfig.node.json`     | everything in `src`, `test`, `examples`, `scripts` below                      | Node, no DOM |
+| `tsconfig.web.json`      | `src/rum` without the server part, `src/viewport`, `src/shared`, `src/bridge` | DOM, no Node |
+| `tsconfig.web-test.json` | `test/web`, `examples/recipes/keyboard.ts` and the modules they test          | DOM and Node |
 
 So `document` in Node code, or `Buffer` / `process` in code that runs in the page, is a type error,
 and Node APIs keep their own signatures (Node's `WebSocket` takes `headers`, the DOM one does not).
@@ -209,5 +211,8 @@ assumptions. New protocol code starts from a capture on a device (`--log-file` h
   parameter where it sends. It keeps the environments apart, throws for what may pass later, returns `refused` for what
   never will, and stops at the signal; queues, pauses and counts belong to the pipeline. `test/helpers/sink-contract.ts` runs
   on every one. No client library: `rum/server.ts` stays without dependencies and Edge-safe (`test/rum-edge.test.ts`).
+- **To the contract of a bridge** (`bridge/contract.ts`): it is data, and nothing of it is run as code. A key that is not
+  understood is an error, never ignored. A rule for a platform needs a source for what its WebView does. No method of a real
+  app goes into this repository. Another form of the file is a new `webview-lens/bridge-N`.
 - **A browser module:** a folder under `src/`, an entry in `package.json` `exports`, the Edge-safe
   invariant extended to it.

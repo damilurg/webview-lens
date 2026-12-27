@@ -409,6 +409,9 @@ config.userContentController.add(handler, name: "NativeBridge")
 // ответ: webView.evaluateJavaScript("window.onNativeMessage && window.onNativeMessage(\(json))")
 ```
 
+Чтобы договориться о сообщениях с командой приложения, запишите их контрактом и проверяйте его:
+[Контракт между страницей и приложением](bridge.md).
+
 ## Кнопка «Назад» идёт по истории страницы
 
 ```kotlin

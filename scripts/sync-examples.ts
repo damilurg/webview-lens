@@ -26,10 +26,13 @@ export const MARKDOWN_FILES = [
     'docs/ru/rum.md',
     'docs/recipes.md',
     'docs/ru/recipes.md',
+    'docs/bridge.md',
+    'docs/ru/bridge.md',
 ];
 
 const PACKAGE_SPECIFIERS: Readonly<Record<string, string>> = {
     'src/node/index.ts': 'webview-lens',
+    'src/bridge/index.ts': 'webview-lens/bridge',
     'src/rum/index.ts': 'webview-lens/rum',
     'src/rum/server.ts': 'webview-lens/rum/server',
     'src/viewport/index.ts': 'webview-lens/viewport',

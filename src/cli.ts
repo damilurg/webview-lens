@@ -3,6 +3,7 @@
 // computer. Entry point: parse the command line, then run one command (src/cli/commands).
 
 import { audit } from './cli/commands/audit.ts';
+import { bridge } from './cli/commands/bridge.ts';
 import { cert, doctor, init } from './cli/commands/setup.ts';
 import { dev } from './cli/commands/dev.ts';
 import { devices } from './cli/commands/devices.ts';
@@ -41,6 +42,7 @@ const COMMANDS: Readonly<Record<string, (ctx: CliContext) => Promise<void>>> = {
     keyboard,
     emulate,
     audit,
+    bridge,
     rum,
     reproduce,
     cert,

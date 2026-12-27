@@ -82,6 +82,8 @@ export const parseCliArgs = (argv: string[] = process.argv.slice(2)) =>
             press: { type: 'string' },
             offline: { type: 'boolean' },
             all: { type: 'boolean', default: false },
+            // Not config keys: `bridge` is new, and its names may still change.
+            against: { type: 'string' },
             // Not a config key: the person decides this where they start the server.
             'allow-js': { type: 'boolean', default: false },
             // The same: a config that came with a project must not send a sign-in to another computer.
@@ -220,6 +222,9 @@ const checkFlags = (values: CliValues, command: string): void => {
     }
     if (values.page !== undefined && command !== 'reproduce') {
         throw new Error('--page works with: reproduce');
+    }
+    if (values.against !== undefined && command !== 'bridge') {
+        throw new Error('--against works with: bridge check');
     }
     if (values.baseline !== undefined && !BASELINE_COMMANDS.includes(command)) {
         throw new Error(`--baseline works with: ${BASELINE_COMMANDS.join(', ')}`);

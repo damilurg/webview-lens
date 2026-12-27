@@ -1,0 +1,87 @@
+{
+    "schema": "webview-lens/bridge-1",
+    "name": "training-app",
+    "version": "1.1.0",
+    "android": { "namespace": "TrainingAndroid" },
+    "ios": {},
+    "$defs": {
+        "AppInfo": {
+            "type": "object",
+            "properties": {
+                "appVersion": { "type": "string" },
+                "language": { "enum": ["en", "ky", "ru"] }
+            },
+            "required": ["appVersion", "language"]
+        }
+    },
+    "methods": {
+        "getAppInfo": {
+            "description": "At once on Android, as a promise on iOS.",
+            "mode": "sync",
+            "result": { "$ref": "#/$defs/AppInfo" },
+            "answers": { "success": { "appVersion": "5.4.0", "language": "ky" } },
+            "ios": { "mode": "async" }
+        },
+        "setTitle": {
+            "description": "The text in the bar above the page. Nothing comes back.",
+            "mode": "sync",
+            "arguments": [{ "name": "title", "schema": { "type": "string" } }]
+        },
+        "scanCode": {
+            "description": "Opens the camera. The person may close it.",
+            "mode": "callback",
+            "arguments": [
+                {
+                    "name": "options",
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "formats": { "type": "array", "items": { "enum": ["qr", "ean13"] } },
+                            "hint": { "type": "string" }
+                        },
+                        "required": ["formats"],
+                        "additionalProperties": false
+                    }
+                }
+            ],
+            "callback": { "function": "onScanCodeResult" },
+            "result": {
+                "type": "object",
+                "properties": {
+                    "status": { "enum": ["scanned", "cancelled", "failed"] },
+                    "code": { "type": "string" }
+                },
+                "required": ["status"]
+            },
+            "answers": {
+                "success": { "status": "scanned", "code": "TRAINING-0001" },
+                "error": { "status": "failed" },
+                "cancel": { "status": "cancelled" }
+            }
+        },
+        "shareText": {
+            "description": "true: shared, false: the person changed their mind.",
+            "since": "1.1.0",
+            "mode": "callback",
+            "arguments": [
+                { "name": "text", "schema": { "type": "string" } },
+                { "name": "callback", "schema": { "type": "string" } }
+            ],
+            "callback": { "argument": "callback" },
+            "result": { "type": "boolean" },
+            "answers": { "success": true, "cancel": false }
+        }
+    },
+    "events": {
+        "appResumed": {
+            "description": "The app is in front again.",
+            "callback": { "event": "training-app-resumed" },
+            "payload": {
+                "type": "object",
+                "properties": { "awayMs": { "type": "integer" } },
+                "required": ["awayMs"]
+            },
+            "example": { "awayMs": 90000 }
+        }
+    }
+}

@@ -79,6 +79,13 @@ export const PAGES: readonly Page[] = [
             'Add the webview-lens MCP server to Claude Code, Cursor (Grok Build) or Codex, so that the agent reads the console and elements of the page inside a mobile app, takes a screenshot and checks its fix.',
     },
     {
+        source: 'docs/bridge.md',
+        route: '/bridge',
+        title: 'JS bridge contract between a web page and a native app: Android and iOS',
+        description:
+            'Describe the JavaScript bridge of an Android WebView or iOS WKWebView in one JSON file: methods, arguments, answers. Check it in CI and see what a new version breaks for pages already released.',
+    },
+    {
         source: 'ARCHITECTURE.md',
         route: '/architecture',
         title: 'Architecture',
@@ -189,6 +196,13 @@ export const PAGES: readonly Page[] = [
         title: 'ИИ-агенты: Claude Code, Cursor и Codex со страницей WebView на телефоне',
         description:
             'Как подключить MCP-сервер webview-lens к Claude Code, Cursor (Grok Build) или Codex, чтобы агент читал консоль и элементы страницы в мобильном приложении, делал снимок и проверял исправление.',
+    },
+    {
+        source: 'docs/ru/bridge.md',
+        route: '/ru/bridge',
+        title: 'Контракт JS-bridge между веб-страницей и нативным приложением: Android и iOS',
+        description:
+            'JavaScript-мост Android WebView или iOS WKWebView в одном JSON-файле: методы, аргументы, ответы. Проверка в CI и список того, что новая версия сломает на уже выпущенных страницах.',
     },
     {
         source: 'docs/ru/verification.md',
