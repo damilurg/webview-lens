@@ -32,7 +32,7 @@ of `src/rum/index.ts` and `src/viewport` go in `test/web/`, everything else in `
 - A release: bump `version` in `package.json` (and the `webview-lens` version in both example apps, a
   test reminds), move `[Unreleased]` to the new version in the changelog, merge into `main`, push the
   tag `vX.Y.Z`. CI publishes to npm (with provenance) and
-  GitHub Packages and creates the GitHub Release.
+  GitHub Packages and creates the GitHub Release with the list of dependencies (CycloneDX SBOM).
 
 ## Device changes
 

@@ -50,3 +50,5 @@ jobs:
             - run: npm audit --package-lock-only --audit-level=high
             - run: npm audit --package-lock-only --audit-level=high
               working-directory: site
+            # The list of dependencies as release.yml makes it: a release is not the first time that it runs.
+            - run: npm sbom --package-lock-only --sbom-format cyclonedx --omit dev
