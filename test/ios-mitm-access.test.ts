@@ -202,21 +202,26 @@ describe('iOS proxy: a device on the network does not reach the services of this
         try {
             for (const host of ['127.0.0.1', '[::ffff:127.0.0.1]', 'db.example.test']) {
                 const phone = await connectTo(proxy.port);
-                const answer = phone.toArray();
+                const got: string[] = [];
+                const answered = once(phone, 'data');
+                const closed = new Promise((resolve) => phone.once('close', resolve));
 
-                phone.write(`CONNECT ${host}:${service.port} HTTP/1.1\r\nhost: x\r\n\r\n`);
+                phone.on('data', (data) => got.push(String(data)));
+                // The first request does not wait for the answer.
+                phone.write(
+                    `CONNECT ${host}:${service.port} HTTP/1.1\r\nhost: x\r\n\r\nGET / HTTP/1.1\r\nhost: x\r\n\r\n`,
+                );
+                assert.ok(!(await withTimeout(answered, 1000)).timedOut, `${host}: no answer`);
+                // The system may answer these with a reset: that is a closed connection too.
                 for (let i = 0; i < 5 && phone.writable; i += 1) {
                     phone.write('GET / HTTP/1.1\r\nhost: x\r\n\r\n');
                     await sleep(10);
                 }
-
-                const all = await withTimeout(answer, 1000);
-
-                assert.ok(!all.timedOut, `${host}: the connection stays open`);
-                assert.match(
-                    String(Buffer.concat(all.value)),
-                    /^HTTP\/1\.1 403 Forbidden\r\n\r\n$/,
+                assert.ok(
+                    !(await withTimeout(closed, 1000)).timedOut,
+                    `${host}: the connection stays open`,
                 );
+                assert.equal(got.join(''), 'HTTP/1.1 403 Forbidden\r\n\r\n', host);
             }
             assert.equal(reached, 0);
         } finally {
