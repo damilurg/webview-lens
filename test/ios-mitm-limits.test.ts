@@ -140,6 +140,150 @@ describe('iOS proxy limits: request bodies', () => {
     });
 });
 
+describe('iOS proxy limits: the numbers', () => {
+    it('are those of the iOS guide (docs/ios.md)', () => {
+        const MIB = 1024 * 1024;
+
+        assert.deepEqual(PROXY_LIMITS, {
+            connections: 1024,
+            clientConnections: 768,
+            clientBurst: 1000,
+            clientBurstMs: 10_000,
+            requests: 256,
+            clientRequests: 192,
+            bodyBytes: 256 * MIB,
+            totalBodyBytes: 512 * MIB,
+            approvalMs: 60_000,
+            firstRequestMs: 60_000,
+            connectMs: 15_000,
+            httpIdleMs: 600_000,
+            tunnelIdleMs: 3_600_000,
+            keepAliveMs: 300_000,
+        });
+    });
+});
+
+describe('iOS proxy limits: what an upload leaves behind', () => {
+    it('a body over the limit by its announced length is refused before it is sent', async () => {
+        const { proxy, stop } = await start({ bodyBytes: 100_000 }, echo);
+
+        try {
+            const phone = await openStand(proxy.port);
+
+            phone.write(
+                `POST /upload HTTP/1.1\r\nhost: ${STAND}\r\ncontent-length: 100001\r\n\r\n`,
+            );
+
+            const answer = await withTimeout(once(phone, 'data'), 2000);
+
+            assert.ok(!answer.timedOut, 'the proxy waits for a body that it is not going to take');
+            assert.match(String(answer.value[0]), /^HTTP\/1\.1 413 /);
+            phone.destroy();
+        } finally {
+            await stop();
+        }
+    });
+
+    it('bodies that were refused hold no memory of the others', async () => {
+        const { proxy, stop } = await start({ bodyBytes: 50_000, totalBodyBytes: 90_000 }, echo);
+        const post = (bytes: number) =>
+            requestStand(proxy.port, '/upload', {
+                method: 'POST',
+                headers: { 'transfer-encoding': 'chunked' },
+                body: Buffer.alloc(bytes),
+            });
+
+        try {
+            for (let i = 0; i < 4; i += 1) assert.equal((await post(60_000)).statusCode, 413);
+            assert.equal((await readAll(await post(50_000))).toString(), '50000');
+        } finally {
+            await stop();
+        }
+    });
+
+    it('phones that leave in the middle of an upload do not use up the requests', async () => {
+        const { proxy, stop } = await start({ requests: 2, clientRequests: 2 }, echo);
+
+        try {
+            for (let i = 0; i < 3; i += 1) {
+                const phone = await openStand(proxy.port);
+
+                phone.write(
+                    `POST /slow HTTP/1.1\r\nhost: ${STAND}\r\ncontent-length: 80000\r\n\r\n`,
+                );
+                phone.write(Buffer.alloc(1000));
+                await sleep(50);
+                phone.destroy();
+                await sleep(50);
+            }
+            assert.equal((await requestStand(proxy.port, '/')).statusCode, 200);
+        } finally {
+            await stop();
+        }
+    });
+
+    it('uploads to a local server that is down hold nothing after their error', async () => {
+        const { proxy, local, errors, stop } = await start(
+            { bodyBytes: 80_000, totalBodyBytes: 100_000, requests: 1, clientRequests: 1 },
+            echo,
+        );
+
+        local.stop();
+        try {
+            for (let i = 0; i < 3; i += 1) {
+                const answer = await requestStand(proxy.port, '/upload', {
+                    method: 'POST',
+                    body: Buffer.alloc(60_000),
+                });
+
+                assert.equal(answer.statusCode, 502);
+                assert.equal(String(await readAll(answer)), 'webview-lens local proxy error');
+            }
+            assert.match(errors[0] ?? '', /MITM FAIL POST \/upload: .*ECONNREFUSED/);
+        } finally {
+            await stop();
+        }
+    });
+
+    it('a whole body counts until the local server has answered, also after many others', async () => {
+        const waiting: http.ServerResponse[] = [];
+        const { proxy, stop } = await start(
+            { bodyBytes: 80_000, totalBodyBytes: 100_000 },
+            (req, res) => {
+                req.resume();
+                req.on('end', () => {
+                    if (req.url === '/quick') {
+                        res.end();
+
+                        return;
+                    }
+                    waiting.push(res);
+                });
+            },
+        );
+        const post = (path = '/upload') =>
+            requestStand(proxy.port, path, { method: 'POST', body: Buffer.alloc(60_000) });
+
+        try {
+            // Each of these gives back what it took, and no more than that.
+            for (let i = 0; i < 3; i += 1) assert.equal((await post('/quick')).statusCode, 200);
+
+            const first = post();
+
+            for (let i = 0; i < 100 && waiting.length === 0; i += 1) await sleep(10);
+            assert.equal(waiting.length, 1);
+
+            const second = await withTimeout(post(), 2000);
+
+            assert.equal(second.timedOut ? 'taken' : second.value.statusCode, 503);
+            waiting[0]?.end('done');
+            assert.equal((await first).statusCode, 200);
+        } finally {
+            await stop();
+        }
+    });
+});
+
 describe('iOS proxy limits: connections and requests', () => {
     it('refuses the connection over the limit, and takes a new one when one is closed', async () => {
         const { proxy, errors, stop } = await start({ connections: 2 }, echo);

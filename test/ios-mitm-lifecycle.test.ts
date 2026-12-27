@@ -3,10 +3,14 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import http from 'node:http';
+import https from 'node:https';
 import net from 'node:net';
 import { describe, it } from 'node:test';
+import tls from 'node:tls';
 
+import { generateLeafCert, generateRootCa } from '../src/node/drivers/ios/certs.ts';
 import {
+    INTERCEPT_CHECK_PATH,
     type IosMitmProxyOptions,
     parseConnectTarget,
     startIosMitmProxy,
@@ -382,5 +386,168 @@ describe('iOS proxy: a malformed request', () => {
             await withTimeout(proxy.close(), 2000);
             local.stop();
         }
+    });
+});
+
+describe('iOS proxy: a TLS handshake that fails', () => {
+    it('is told about in the terminal, once for many attempts, and the connection is closed', async () => {
+        const errors: string[] = [];
+        const local = await startLocalServer(() => assert.fail('it reached the local server'));
+        const proxy = await startProxy({
+            local: local.url,
+            logger: { request: () => undefined, error: (line) => errors.push(line) },
+        });
+
+        try {
+            for (let i = 0; i < 3; i += 1) {
+                const phone = await openTunnel(proxy.port, `${STAND}:443`);
+
+                // An alert (fatal, unknown_ca) in the place of a handshake.
+                phone.write(Buffer.from([0x15, 0x03, 0x03, 0x00, 0x02, 0x02, 0x30]));
+                phone.resume();
+                assert.ok(await isClosed(once(phone, 'close')), 'the connection stays open');
+            }
+            assert.equal(errors.length, 1);
+            assert.match(errors[0] ?? '', /^TLS handshake error: /);
+        } finally {
+            await proxy.close();
+            local.stop();
+        }
+    });
+});
+
+describe('iOS proxy: the page that checks the interception', () => {
+    it('is answered by the proxy at the address of the stand, and never kept by the phone', async () => {
+        const proxy = await startProxy();
+
+        try {
+            // The local server does not run: only the proxy itself can say this.
+            const answer = await requestStand(proxy.port, INTERCEPT_CHECK_PATH);
+
+            assert.equal(answer.statusCode, 200);
+            assert.equal(answer.headers['cache-control'], 'no-store');
+            assert.match(String(await readAll(answer)), /Interception: OK[^]*stand\.example\.test/);
+            assert.equal((await requestStand(proxy.port, '/')).statusCode, 502);
+        } finally {
+            await proxy.close();
+        }
+    });
+});
+
+describe('iOS proxy: a client that does not wait for the answer to its CONNECT', () => {
+    /** Sends the first bytes of the client in one piece with CONNECT, and hides the answer to it. */
+    const eager = async (proxyPort: number, authority: string) => {
+        const relay = net.createServer((client) => {
+            client.on('error', () => undefined);
+            client.once('data', (first: Buffer) => {
+                const upstream = net.connect(proxyPort, '127.0.0.1');
+
+                upstream.on('error', () => undefined);
+                upstream.write(
+                    Buffer.concat([
+                        Buffer.from(`CONNECT ${authority} HTTP/1.1\r\nhost: ${authority}\r\n\r\n`),
+                        first,
+                    ]),
+                );
+                upstream.once('data', (answer: Buffer) => {
+                    const end = answer.indexOf('\r\n\r\n') + 4;
+
+                    client.write(answer.subarray(end));
+                    upstream.pipe(client);
+                    client.pipe(upstream);
+                });
+            });
+        });
+
+        return { relay, port: await listen(relay) };
+    };
+
+    it('the stand: its TLS handshake is not taken for a request', async () => {
+        const local = await startLocalServer((_req, res) => res.end('page'));
+        const proxy = await startProxy({ local: local.url });
+        const { relay, port } = await eager(proxy.port, `${STAND}:443`);
+
+        try {
+            const phone = tls.connect({
+                port,
+                host: '127.0.0.1',
+                servername: STAND,
+                ca: testCa.certPem,
+            });
+
+            phone.on('error', () => undefined);
+            assert.ok(await isClosed(once(phone, 'secureConnect')), 'no handshake');
+            phone.write(`GET / HTTP/1.1\r\nhost: ${STAND}\r\nconnection: close\r\n\r\n`);
+            assert.match(String(Buffer.concat(await phone.toArray())), /^HTTP\/1\.1 200 [^]*page/);
+        } finally {
+            relay.close();
+            await proxy.close();
+            local.stop();
+        }
+    });
+
+    it('another host: the bytes go on to it', async () => {
+        const other = net.createServer((socket) => {
+            socket.on('error', () => undefined);
+            socket.once('data', (data) => socket.end(`got ${String(data)}`));
+        });
+        const proxy = await startProxy();
+        const { relay, port } = await eager(proxy.port, `127.0.0.1:${await listen(other)}`);
+
+        try {
+            const phone = await connectTo(port);
+
+            phone.write('hello');
+            assert.equal(String(Buffer.concat(await phone.toArray())), 'got hello');
+        } finally {
+            relay.close();
+            other.close();
+            await proxy.close();
+        }
+    });
+});
+
+describe('iOS proxy: hot reload of a local server with https', () => {
+    /** Whether the handshake for hot reload reached a local server at `host`, and with what. */
+    const reach = async (host: string): Promise<string[]> => {
+        const { certPem, keyPem } = generateLeafCert('localhost', generateRootCa('somebody else'));
+        const server = https.createServer({ cert: certPem, key: keyPem });
+        const seen: string[] = [];
+
+        server.on('upgrade', (request, socket) => {
+            seen.push(`${request.url} ${request.headers.host} ${request.headers.origin}`);
+            socket.on('error', () => undefined);
+            socket.end('HTTP/1.1 101 Switching Protocols\r\n\r\n');
+        });
+        server.on('tlsClientError', () => undefined);
+
+        const local = `https://${host}:${await listen(server)}`;
+        const proxy = await startProxy({ local });
+
+        try {
+            const page = await openStand(proxy.port);
+
+            page.write(upgradeRequest.replace('host:', `origin: https://${STAND}\r\nhost:`));
+            page.resume();
+            assert.ok(await isClosed(once(page, 'close')));
+
+            return seen.map((line) =>
+                line.replaceAll(local, 'LOCAL').replaceAll(local.slice(8), 'HOST'),
+            );
+        } finally {
+            await proxy.close();
+            server.close();
+        }
+    };
+
+    it('trusts its own certificate at the names of this computer', async () => {
+        for (const host of ['127.0.0.1', 'localhost']) {
+            assert.deepEqual(await reach(host), ['/hmr HOST LOCAL'], host);
+        }
+    });
+
+    it('does not trust it at any other name, also one that leads here', async () => {
+        // The same 127.0.0.1, written so that it is not one of those names.
+        assert.deepEqual(await reach('[::ffff:127.0.0.1]'), []);
     });
 });

@@ -154,6 +154,44 @@ describe('normalizeBasePath & createUrlMapper', () => {
         assert.equal(mapper.toRemote('//cdn.example.test/a'), '//cdn.example.test/a');
     });
 
+    it('takes over only what is under the base path of the stand, and opens that', () => {
+        const whole = createUrlMapper({
+            remote: 'https://stand.test/',
+            local: 'http://localhost:3000',
+        });
+        const shop = createUrlMapper({
+            remote: 'https://stand.test',
+            local: 'http://localhost:3000',
+            remoteBase: 'shop/',
+            localBase: '/app',
+        });
+
+        assert.deepEqual(
+            whole.fetchPatterns.map(({ urlPattern }) => urlPattern),
+            ['https://stand.test/*'],
+        );
+        assert.deepEqual(
+            shop.fetchPatterns.map(({ urlPattern }) => urlPattern),
+            ['https://stand.test/shop', 'https://stand.test/shop/*'],
+        );
+        assert.deepEqual(
+            [whole.entryUrl, shop.entryUrl],
+            ['https://stand.test/', 'https://stand.test/shop/'],
+        );
+        for (const url of [
+            'https://stand.test/shopping',
+            'https://stand.test/',
+            'https://stand.test',
+        ]) {
+            assert.equal(shop.matchesRemote(url), false, url);
+            assert.equal(shop.toLocal(url), url);
+        }
+        // A redirect to a path of the local server; one that is not under its base is left alone.
+        assert.equal(shop.toRemote('/app/cart'), '/shop/cart');
+        assert.equal(shop.toRemote('/application'), '/application');
+        assert.equal(shop.toRemote('//cdn.test/app/x'), '//cdn.test/app/x');
+    });
+
     it('maps remote root to local subpath', () => {
         const mapper = createUrlMapper({
             remote: REMOTE,

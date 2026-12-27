@@ -385,6 +385,42 @@ describe('createSession', () => {
         await session.close();
     });
 
+    it('a phone that was lost before it could be watched: its page is not asked for', async () => {
+        let round = 0;
+        const { session, calls, errors } = setup({
+            findDevice: async () => {
+                round += 1;
+
+                return round === 1 ? { id: 'A', lost: AbortSignal.abort() } : { id: 'A' };
+            },
+        });
+
+        await soon(session.connect());
+        assert.deepEqual([round, calls.findPage], [2, 1]);
+        assert.deepEqual(errors, []);
+        await session.close();
+    });
+
+    it('a session that goes on for days keeps no listener of the rounds before', async (t) => {
+        const { signal } = new AbortController();
+        const added = t.mock.method(signal, 'addEventListener');
+        const removed = t.mock.method(signal, 'removeEventListener');
+        const listeners = () => added.mock.callCount() - removed.mock.callCount();
+
+        const { session, pages, calls } = setup({
+            findDevice: async () => ({ id: 'A', lost: signal }),
+        });
+
+        await soon(session.connect());
+        for (let round = 1; round < 4; round += 1) {
+            pages.at(-1)?.();
+            await until(() => session.state.status === 'active' && calls.findPage === round + 1);
+        }
+        assert.equal(listeners(), 1);
+        await session.close();
+        assert.equal(listeners(), 0);
+    });
+
     it('another phone in the place of the known one ends the session, and its page is not asked for', async () => {
         const ids = ['A', 'B'];
         const { session, pages, calls, open } = setup({

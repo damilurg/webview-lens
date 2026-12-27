@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import {
+    diagnosticUrl,
     isSecretLabel,
     isSecretName,
     REDACTED,
@@ -599,6 +600,73 @@ describe('redactSecrets: what reaches a coding agent', () => {
         }
     });
 
+    it('every name on the lists cuts its value, as JSON and as a pair, in camel and snake case', () => {
+        for (const name of [
+            'token',
+            'client_secret',
+            'passwd',
+            'passcode',
+            'passphrase',
+            'userPwd',
+            'apiKey',
+            'accessKey',
+            'private_key',
+            'session',
+            'PHPSESSID',
+            'jwt',
+            'credentials',
+            'signature',
+            'csrf',
+            'X-XSRF',
+            'otpCode',
+            'one-time-code',
+            'smsCode',
+            'verification_code',
+            'confirmationCode',
+            'security-code',
+            'mfaCode',
+            'twoFaCode',
+            'cardNumber',
+            'cc_num',
+            'auth',
+            'sid',
+            'pass',
+            'mfa',
+            '2fa',
+            'pin',
+            'pincode',
+            'masked_pan',
+            'csc',
+            'totp',
+            'cardCVV',
+            'cardcvc',
+            'cardpin',
+            'userpin',
+            'user_pass',
+            'cardNo',
+            'pinCode',
+            'pin_value',
+            'pinNumber',
+            'pinInput',
+            'pin-field',
+            'pinDigit',
+            'pin-digits',
+            'pinHash',
+            'pin_new',
+            'pinOld',
+            'pinRepeat',
+            'pin_again',
+            'pinConfirm',
+            'pinConfirmation',
+        ]) {
+            assert.equal(redactSecrets(`{"${name}":"SYNTH"}`), `{"${name}":${REDACTED}}`);
+            assert.equal(redactSecrets(`a=1&${name}=77977&n=1`), `a=1&${name}=${REDACTED}&n=1`);
+        }
+        for (const label of ['PIN code', 'Card number', 'API key', 'Session id']) {
+            assert.equal(redactSecrets(`${label}: 77977 ok`), `${label}: ${REDACTED} ok`);
+        }
+    });
+
     it('a long line without an address does not hold the server up', () => {
         for (const line of ['/', '//', '?', '#', '…', '%3F', "')", 'a/', '/a?', '%25'].map((part) =>
             part.repeat(100_000),
@@ -717,6 +785,27 @@ describe('redactSecrets: what reaches a coding agent', () => {
 });
 
 describe('redactMarkup: text and attributes of a page (read_dom)', () => {
+    it('a long word is taken for a key by its digits and its case, and an ordinary one stays', () => {
+        for (const key of [
+            'abcdefghij1234klmnop',
+            'ABCDEFGHIJ1234KLMNOP',
+            'abcdefghijKlmnopqrs1',
+            '0b0cb1d2-aaaa-4000-8000-00000000abcd',
+        ]) {
+            assert.equal(redactMarkup(`x ${key} y`), `x ${REDACTED} y`);
+        }
+        for (const word of [
+            'abcdefghij123klmnopq',
+            'ABCDEFGHIJ123KLMNOPQ',
+            'abcdefghijKlmnopqrst',
+            '12345678901234567890',
+            // Shorter than a key.
+            'abcdefghij1234klmno',
+        ]) {
+            assert.equal(redactMarkup(`x ${word} y`), `x ${word} y`);
+        }
+    });
+
     it('cuts all that redactSecrets cuts', () => {
         for (const line of [
             ...LEAKY,
@@ -756,6 +845,30 @@ describe('redactMarkup: text and attributes of a page (read_dom)', () => {
 });
 
 describe('redactValue', () => {
+    it('a name in any field that names things marks the value next to it', () => {
+        for (const field of ['name', 'key', 'id', 'type']) {
+            assert.deepEqual(redactValue({ [field]: 'sessionToken', value: 'SYNTH', label: 'a' }), {
+                [field]: 'sessionToken',
+                value: REDACTED,
+                label: 'a',
+            });
+        }
+    });
+
+    it('goes a hundred levels deep; what is below is not shown, and the walk ends', () => {
+        const wrap = (levels: number): unknown => {
+            let value: unknown = 'SYNTH';
+
+            for (let i = 0; i < levels; i += 1) value = [value];
+
+            return value;
+        };
+
+        assert.deepEqual(redactValue(wrap(100)), wrap(100));
+        assert.doesNotMatch(JSON.stringify(redactValue(wrap(101))), /SYNTH/);
+        assert.match(JSON.stringify(redactValue(wrap(5000))), /nested deeper, not shown/);
+    });
+
     it('a value under a secret name is cut at any depth, its shape stays', () => {
         assert.deepEqual(
             redactValue({
@@ -1075,5 +1188,28 @@ describe('withoutSecrets', () => {
             'https://stand.example.test/a',
         );
         assert.equal(withoutSecrets('/relative?token=s3cret'), '/relative');
+    });
+});
+
+describe('diagnosticUrl: an address in the library log', () => {
+    it('keeps the origin and the path of the web, and hides the rest', () => {
+        const page = 'https://ann:SYNTH@h.example.test/a?t=SYNTH#SYNTH';
+
+        assert.equal(diagnosticUrl(page, 'page'), 'https://h.example.test/a');
+        assert.equal(diagnosticUrl('http://localhost:3000/', 'page'), 'http://localhost:3000/');
+        assert.equal(
+            diagnosticUrl('ws://127.0.0.1:9222/devtools/page/1?t=SYNTH', 'socket'),
+            'ws://127.0.0.1:9222/devtools/page/1',
+        );
+        assert.equal(diagnosticUrl('wss://h.example.test/a', 'socket'), 'wss://h.example.test/a');
+        for (const [url, kind] of [
+            ['data:text/html,SYNTH', 'page'],
+            ['javascript:SYNTH', 'page'],
+            ['SYNTH', 'page'],
+            ['ws://h.example.test/SYNTH', 'page'],
+            ['https://h.example.test/SYNTH', 'socket'],
+        ] as const) {
+            assert.equal(diagnosticUrl(url, kind), '(URL hidden)');
+        }
     });
 });

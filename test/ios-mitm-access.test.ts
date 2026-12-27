@@ -190,6 +190,40 @@ describe('iOS proxy: a device on the network does not reach the services of this
         }
     });
 
+    it('a refused tunnel is closed, and what the device sends after that reaches nobody', async () => {
+        const { proxy, service, stop } = await start({
+            internals: { lookup: resolver({ 'db.example.test': ['127.0.0.1'] }) },
+        });
+        let reached = 0;
+
+        service.server.on('connection', () => {
+            reached += 1;
+        });
+        try {
+            for (const host of ['127.0.0.1', '[::ffff:127.0.0.1]', 'db.example.test']) {
+                const phone = await connectTo(proxy.port);
+                const answer = phone.toArray();
+
+                phone.write(`CONNECT ${host}:${service.port} HTTP/1.1\r\nhost: x\r\n\r\n`);
+                for (let i = 0; i < 5 && phone.writable; i += 1) {
+                    phone.write('GET / HTTP/1.1\r\nhost: x\r\n\r\n');
+                    await sleep(10);
+                }
+
+                const all = await withTimeout(answer, 1000);
+
+                assert.ok(!all.timedOut, `${host}: the connection stays open`);
+                assert.match(
+                    String(Buffer.concat(all.value)),
+                    /^HTTP\/1\.1 403 Forbidden\r\n\r\n$/,
+                );
+            }
+            assert.equal(reached, 0);
+        } finally {
+            await stop();
+        }
+    });
+
     it('refuses the metadata address of a cloud machine, multicast and broadcast', async () => {
         const { proxy, stop } = await start();
 
@@ -506,8 +540,96 @@ describe('destination guard', () => {
         ]);
     });
 
+    it('closes the whole of each range, and nothing next to it', () => {
+        const { allows } = guard('http://localhost:3000');
+
+        for (const address of [
+            '0.255.255.255',
+            '127.255.255.255',
+            '224.0.0.0',
+            '239.255.255.255',
+            '240.0.0.0',
+            '255.255.255.254',
+            '::7f00:1',
+            '::ffff:ffff',
+            'ffff::1',
+        ]) {
+            assert.equal(allows(address, 443), false, address);
+        }
+        for (const address of [
+            '1.0.0.0',
+            '126.255.255.255',
+            '128.0.0.0',
+            '169.254.169.253',
+            '223.255.255.255',
+            'fd00:ec2::253',
+            'feff::1',
+        ]) {
+            assert.equal(allows(address, 443), true, address);
+        }
+    });
+
+    it('asks for every address of a name: one of them may lead back into this computer', async () => {
+        const { lookupFor } = createDestinationGuard({
+            localUrl: new URL('http://localhost:3000'),
+            lookup: (_hostname, { all }, callback) => {
+                const known = ['203.0.113.7', '127.0.0.1'];
+
+                callback(
+                    null,
+                    (all ? known : known.slice(0, 1)).map((address) => ({ address, family: 4 })),
+                );
+            },
+        });
+        const refused: string[] = [];
+        const error = await new Promise((resolve) => {
+            lookupFor(5432, (address) => refused.push(address))(
+                'mixed.example.test',
+                { all: false },
+                resolve,
+            );
+        });
+
+        assert.match(String(error), /mixed\.example\.test is not open to the network/);
+        assert.deepEqual(refused, ['127.0.0.1']);
+    });
+
+    it('a resolver with no address and no error, or with an error alone, ends the connection', async () => {
+        const ask = (lookup: NonNullable<ProxyInternals['lookup']>) =>
+            new Promise((resolve) => {
+                createDestinationGuard({
+                    localUrl: new URL('http://localhost:3000'),
+                    lookup,
+                }).lookupFor(443, () => assert.fail('refused'))(
+                    'nobody.example.test',
+                    { all: true },
+                    resolve,
+                );
+            });
+
+        assert.match(
+            String(await ask((_hostname, _options, callback) => callback(null, []))),
+            /nobody\.example\.test has no address/,
+        );
+        assert.match(
+            String(
+                await ask((_hostname, _options, callback) => {
+                    // What `dns.lookup` really does on an error: no list at all.
+                    Reflect.apply(callback, undefined, [new Error('ENOTFOUND')]);
+                }),
+            ),
+            /ENOTFOUND/,
+        );
+    });
+
     it('knows the programs of this computer by a loopback address', () => {
-        for (const address of ['127.0.0.1', '127.0.0.53', '::1', '::ffff:127.0.0.1']) {
+        for (const address of [
+            '127.0.0.1',
+            '127.0.0.53',
+            '127.255.255.255',
+            '::1',
+            '::ffff:127.0.0.1',
+        ]) {
             assert.equal(isThisComputer(address), true, address);
         }
         for (const address of ['192.168.1.10', '10.0.0.1', '0.0.0.0', 'fe80::1', '', undefined]) {
@@ -517,6 +639,32 @@ describe('destination guard', () => {
 });
 
 describe('client counters', () => {
+    it('a place given back is one place: not none, and not all of them', () => {
+        const share = createShare(2);
+
+        assert.deepEqual(
+            [1, 2, 3].map(() => share.take('a')),
+            [true, true, false],
+        );
+        share.giveBack('a');
+        assert.deepEqual(
+            [1, 2].map(() => share.take('a')),
+            [true, false],
+        );
+        share.giveBack('a');
+        share.giveBack('a');
+        assert.deepEqual(
+            [1, 2, 3].map(() => share.take('a')),
+            [true, true, false],
+        );
+        // One that holds nothing gains nothing by leaving.
+        share.giveBack('b');
+        assert.deepEqual(
+            [1, 2, 3].map(() => share.take('b')),
+            [true, true, false],
+        );
+    });
+
     it('each client has its own share', () => {
         const share = createShare(1);
 
@@ -666,6 +814,50 @@ describe('iOS proxy: a device is let in by the person at the terminal', () => {
         }
     });
 
+    it('a refused device is cut off, whatever else it sends', async () => {
+        const { proxy, seen, stop } = await start({
+            internals: { approve: async () => false },
+            handler: () => assert.fail('it reached the local server'),
+        });
+
+        try {
+            const phone = await connectTo(proxy.port);
+            const answer = phone.toArray();
+
+            phone.write(`CONNECT ${STAND}:443 HTTP/1.1\r\nhost: x\r\n\r\nGET / HTTP/1.1\r\n\r\n`);
+
+            const all = await withTimeout(answer, 1000);
+
+            assert.ok(!all.timedOut, 'the connection stays open');
+            assert.match(String(Buffer.concat(all.value)), /^HTTP\/1\.1 403 Forbidden\r\n\r\n$/);
+            assert.deepEqual(seen, []);
+        } finally {
+            await stop();
+        }
+    });
+
+    it('what the setup page gives away is the certificate, never its key', async () => {
+        const { proxy, stop } = await start();
+        const der = testCa.certPem.replace(/-----[^-]+-----|\s+/g, '');
+
+        try {
+            const certificate = await getPlain(proxy.port, '/ca.cer');
+            const profile = await getPlain(proxy.port, '/webview-lens.mobileconfig');
+            const page = await getPlain(proxy.port, '/');
+
+            assert.equal(certificate.body, testCa.certPem);
+            assert.match(profile.body, /^<\?xml/);
+            assert.ok(profile.body.includes(`<data>${der}</data>`));
+            assert.match(page.body, /webview-lens\.mobileconfig/);
+            for (const { body } of [certificate, profile, page]) {
+                assert.doesNotMatch(body, /PRIVATE KEY/);
+                assert.ok(!body.includes(testCa.keyPem.slice(30, 90)));
+            }
+        } finally {
+            await stop();
+        }
+    });
+
     it('programs of this computer are not asked about', async () => {
         const { asked, approve } = person();
         const { proxy, stop } = await start({ internals: { approve, isThisComputer } });
@@ -690,6 +882,54 @@ describe('iOS proxy: a device is let in by the person at the terminal', () => {
         answer(true);
         await sleep(30);
         await stop();
+    });
+
+    it('nobody could be asked: the device is refused, and stays refused', async () => {
+        let asked = 0;
+        const { proxy, seen, stop } = await start({
+            internals: {
+                approve: async () => {
+                    asked += 1;
+                    throw new Error('the terminal is gone');
+                },
+            },
+        });
+
+        try {
+            assert.match(await connectStatus(proxy.port, `${STAND}:443`), / 403 /);
+            assert.equal((await getPlain(proxy.port, 'http://webview-lens.check/')).status, 403);
+            assert.equal(asked, 1);
+            assert.deepEqual(seen, []);
+        } finally {
+            await stop();
+        }
+    });
+
+    it('an answered question makes room for the next device, whatever the answer was', async () => {
+        const admission = createAdmission(async (client) => {
+            if (client.endsWith('.7')) throw new Error('nobody to ask');
+
+            return client.endsWith('0');
+        });
+
+        for (let i = 0; i < 60; i += 1) {
+            assert.equal(await admission(`10.0.0.${i}`), i % 10 === 0, `10.0.0.${i}`);
+        }
+    });
+
+    it('while 19 questions are open one more is asked, and only one', async () => {
+        const answers: ((yes: boolean) => void)[] = [];
+        const admission = createAdmission(
+            () => new Promise<boolean>((resolve) => answers.push(resolve)),
+        );
+
+        for (let i = 0; i < 20; i += 1) void admission(`10.0.0.${i}`);
+        answers[0]?.(true);
+        assert.equal(await admission('10.0.0.0'), true);
+        void admission('10.0.1.1');
+        assert.equal(answers.length, 21);
+        assert.equal(await admission('10.0.1.2'), false);
+        assert.equal(answers.length, 21);
     });
 
     it('many addresses at once do not fill the terminal with questions', async () => {

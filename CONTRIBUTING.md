@@ -7,7 +7,11 @@ nvm use            # Node.js 26 (.nvmrc); 22.18+ works for development
 npm ci
 npm run verify     # format, types, README ↔ examples sync, tests
 npm run bench      # hot-path benchmarks with budgets
+npm run coverage   # which branches of src the tests take, next to the goals for 1.0
 ```
+
+`npm run coverage` fails only with a failed test, not below a goal. A branch that is taken is not yet checked: for a
+rule about who may connect, where a device may go, limits or redaction, break the code on purpose and see a test fail.
 
 Read [ARCHITECTURE.md](ARCHITECTURE.md) first: the rules there (pure core, factories with handles,
 dependencies as parameters, early return, zero runtime dependencies) are checked in review and partly

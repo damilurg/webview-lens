@@ -174,6 +174,31 @@ describe('ISO / RFC Conformance Suite', () => {
             assert.equal(r4.headers.get('allow'), 'GET');
         });
 
+        it('strips each header that is for one connection only, in any case; a list of values too', () => {
+            for (const name of [
+                'Connection',
+                'keep-alive',
+                'Proxy-Authenticate',
+                'proxy-authorization',
+                'Proxy-Connection',
+                'te',
+                'Trailer',
+                'transfer-encoding',
+                'UPGRADE',
+            ]) {
+                assert.deepEqual(stripHopByHopHeaders({ [name]: 'x', a: '1' }), { a: '1' }, name);
+            }
+            assert.deepEqual(
+                stripHopByHopHeaders({
+                    connection: ['X-One, ', 'x-two'],
+                    'x-one': '1',
+                    'X-Two': '2',
+                    b: '3',
+                }),
+                { b: '3' },
+            );
+        });
+
         it('strips standard hop-by-hop headers and custom headers nominated by Connection (§7.6.1)', () => {
             const cleaned = stripHopByHopHeaders({
                 Connection: 'keep-alive, X-Custom-Hop',

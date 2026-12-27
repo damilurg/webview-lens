@@ -12,7 +12,14 @@ import {
     listDirs,
     readPackageJson,
 } from '../src/node/fs-utils.ts';
-import { clip, errorMessage, isRecord, sleep, waitWithTimeout } from '../src/shared/utils.ts';
+import {
+    clip,
+    errorMessage,
+    isRecord,
+    sleep,
+    waitWithTimeout,
+    withTimeout,
+} from '../src/shared/utils.ts';
 
 describe('shared/utils (Edge-safe runtime helpers)', () => {
     it('clip keeps a short text and says how much of a long one is gone', () => {
@@ -47,6 +54,32 @@ describe('shared/utils (Edge-safe runtime helpers)', () => {
 
         // Resolves cleanly when timeout fires before a never-settling promise.
         await waitWithTimeout(new Promise(() => undefined), 10);
+    });
+});
+
+describe('withTimeout', () => {
+    it('leaves no timer behind, whether the work came in time, failed or was late', async (t) => {
+        const cleared = t.mock.method(globalThis, 'clearTimeout');
+
+        assert.deepEqual(await withTimeout(Promise.resolve(5), 60_000), {
+            timedOut: false,
+            value: 5,
+        });
+        await assert.rejects(withTimeout(Promise.reject(new Error('no')), 60_000), /no/);
+        assert.deepEqual(await withTimeout(new Promise(() => undefined), 5), { timedOut: true });
+        assert.equal(cleared.mock.callCount(), 3);
+    });
+
+    it('waitWithTimeout waits for the work', async () => {
+        let isDone = false;
+
+        await waitWithTimeout(
+            sleep(20).then(() => {
+                isDone = true;
+            }),
+            2000,
+        );
+        assert.equal(isDone, true);
     });
 });
 

@@ -6,7 +6,10 @@ import http from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 import { describe, it } from 'node:test';
 
-import { startDevtoolsHttpServer } from '../src/node/devtools-frontend.ts';
+import {
+    type DevtoolsHttpServerOptions,
+    startDevtoolsHttpServer,
+} from '../src/node/devtools-frontend.ts';
 import { startIosDevtoolsLink } from '../src/node/drivers/ios/devtools-bridge.ts';
 import { buildWebSocketAcceptResponse, encodeWsFrame } from '../src/node/ws-server.ts';
 import { sleep, withTimeout } from '../src/shared/utils.ts';
@@ -99,6 +102,92 @@ describe('DevTools server', () => {
     });
 });
 
+describe('DevTools server: its own pages', () => {
+    const serve = async (options: Partial<DevtoolsHttpServerOptions>) => {
+        const port = await freePort();
+        const lines: string[] = [];
+        const link = startDevtoolsHttpServer({
+            port,
+            label: 'DevTools link',
+            waitingPage: 'waiting',
+            resolveRedirectPath: async () => undefined,
+            onUpgrade: (_request, socket) => socket.destroy(),
+            log: (line) => lines.push(line),
+            ...options,
+        });
+
+        await sleep(50);
+
+        return { port, link, lines };
+    };
+
+    it('waits for a page, then sends the tab to it, and does not let the browser keep that', async () => {
+        let at: string | undefined;
+        const { link } = await serve({ resolveRedirectPath: async () => at });
+
+        try {
+            const waiting = await fetch(link.url);
+
+            assert.deepEqual([waiting.status, await waiting.text()], [200, 'waiting']);
+            assert.match(waiting.headers.get('content-type') ?? '', /^text\/html/);
+            at = '/serve_rev/@abc/inspector.html?ws=1';
+
+            const found = await fetch(link.url, { redirect: 'manual' });
+
+            assert.deepEqual([found.status, found.headers.get('location')], [302, at]);
+            assert.equal(found.headers.get('cache-control'), 'no-store');
+        } finally {
+            link.close();
+        }
+    });
+
+    it('serves only the files of DevTools; a phone or a mirror that fails is 502, and it goes on', async () => {
+        const asked: string[] = [];
+        const { link } = await serve({
+            loadFrontendFile: async (pathname) => {
+                asked.push(pathname);
+                if (pathname.endsWith('.js')) throw new Error('the mirror is down');
+
+                return { status: 404, type: 'text/plain', body: Buffer.from('no such file') };
+            },
+            resolveRedirectPath: async () => {
+                throw new Error('the phone is gone');
+            },
+        });
+
+        try {
+            const missing = await fetch(`${link.url}/serve_rev/@abc/x.css`);
+            const broken = await fetch(`${link.url}/serve_rev/@abc/x.js`);
+            const other = await fetch(`${link.url}/etc/passwd`);
+
+            assert.deepEqual([missing.status, await missing.text()], [404, 'no such file']);
+            assert.deepEqual(
+                [broken.status, await broken.text()],
+                [502, 'DevTools link unavailable: the mirror is down'],
+            );
+            assert.deepEqual(
+                [other.status, await other.text()],
+                [502, 'DevTools link unavailable: the phone is gone'],
+            );
+            assert.deepEqual(asked, ['/serve_rev/@abc/x.css', '/serve_rev/@abc/x.js']);
+        } finally {
+            link.close();
+        }
+    });
+
+    it('says that its port is taken', async () => {
+        const first = await serve({});
+        const second = await serve({ port: first.port });
+
+        first.link.close();
+        second.link.close();
+        assert.deepEqual(first.lines, []);
+        assert.deepEqual(second.lines, [
+            `DevTools link on :${first.port} did not start: EADDRINUSE`,
+        ]);
+    });
+});
+
 describe('DevTools server: a site open in the same browser is not DevTools', () => {
     const answerTo = async (port: number, headers: { host?: string; origin?: string }) => {
         const tab = await connectTab(port);
@@ -187,6 +276,59 @@ describe('DevTools server: a site open in the same browser is not DevTools', () 
 });
 
 describe('iOS DevTools bridge', () => {
+    it('opens no page but the one it sent the tab to', async () => {
+        const phone = http.createServer();
+        let opened = 0;
+
+        phone.on('upgrade', (_request, socket) => {
+            opened += 1;
+            socket.destroy();
+        });
+        phone.listen(0, '127.0.0.1');
+        await once(phone, 'listening');
+
+        const port = await freePort();
+        const link = startIosDevtoolsLink({
+            port,
+            log: () => undefined,
+            resolveTarget: async () => ({
+                id: 'P',
+                platform: 'ios',
+                type: 'page',
+                title: 'Page',
+                url: 'https://stand.example.test/',
+                debuggerUrl: `ws://127.0.0.1:${(phone.address() as AddressInfo).port}/devtools/page/1`,
+            }),
+        });
+        const isClosed = async (path: string) => {
+            const tab = await connectTab(port);
+            const closed = once(tab, 'close');
+
+            tab.resume();
+            tab.write(upgrade(path));
+
+            const answer = await withTimeout(closed, 2000);
+
+            tab.destroy();
+
+            return !answer.timedOut;
+        };
+
+        try {
+            await sleep(50);
+            // Nobody has opened http://localhost:<port> yet: there is no page to give.
+            assert.ok(await isClosed('/devtools/page/P'));
+            await fetch(link.url, { redirect: 'manual' });
+            for (const path of ['/devtools/page/Q', '/devtools/page/', '/devtools/browser', '/']) {
+                assert.ok(await isClosed(path), path);
+            }
+            assert.equal(opened, 0);
+        } finally {
+            link.close();
+            phone.close();
+        }
+    });
+
     it('closes a tab that does not read instead of keeping everything the page sends', async () => {
         const phone = http.createServer();
         const pages = new Set<net.Socket>();

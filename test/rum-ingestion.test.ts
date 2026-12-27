@@ -495,6 +495,30 @@ describe('RUM ingestion: a slow storage', () => {
         await assert.rejects(failing.send(), /storage down/);
     });
 
+    it('its waits share one time: quick ones pass together, two slow halves do not', async () => {
+        const options = (ms: number) => ({
+            timeout: 400,
+            rateLimit: async () => {
+                await wait(ms);
+
+                return 0;
+            },
+            authorize: async () => {
+                await wait(ms);
+
+                return true;
+            },
+            onMetric: () => wait(ms),
+        });
+
+        assert.equal(await start(options(5)).send(), 204);
+
+        const slow = start(options(250));
+
+        assert.equal(await slow.send(), 503);
+        assert.deepEqual(slow.refused, ['timeout']);
+    });
+
     it('`authorize` and `rateLimit` that hang are held to it as well', async () => {
         const never = new Promise<never>(() => undefined);
 

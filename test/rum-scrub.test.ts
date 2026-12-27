@@ -3,7 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
-import { cleanContext, toRouteTemplate } from '../src/rum/envelope.ts';
+import {
+    cleanContext,
+    cleanErrorFields,
+    parseEnvelope,
+    RUM_SCHEMA,
+    toRouteTemplate,
+} from '../src/rum/envelope.ts';
 import { scrubText } from '../src/rum/scrub.ts';
 
 /** A text of a page and what is left of it. Synthetic values. */
@@ -20,6 +26,9 @@ const TEXTS: readonly (readonly [text: string, clean: string])[] = [
     // Data.
     ['got {"a":{"b":"}"}} at step 2', 'got [redacted] at step 2'],
     ['got {"a":"cut sho', 'got [redacted]'],
+    [String.raw`got {"a":"1\"}","b":"SYNTH"} at step 2`, 'got [redacted] at step 2'],
+    [String.raw`got {"a":"1\\"} at step 2`, 'got [redacted] at step 2'],
+    ['got [1, 2]\nthen {"a":1} x', 'got [redacted]\nthen [redacted] x'],
     ["got {name: 'Ann } K'} here\nnext", 'got [redacted]\nnext'],
     ['got [1, "Ann"]', 'got [redacted]'],
     [String.raw`got {\"a\":\"Ann } K\"} x`, 'got [redacted]'],
@@ -134,6 +143,92 @@ describe('toRouteTemplate', () => {
         ] as const) {
             assert.equal(toRouteTemplate(route), template);
         }
+    });
+});
+
+describe('the envelope as the server reads it', () => {
+    const envelope = {
+        schema: RUM_SCHEMA,
+        eventId: '0123456789abcdef0123456789abcdef',
+        environment: 'production',
+        runtime: 'browser',
+    };
+
+    it('takes every environment, runtime and fidelity it knows, and only the fields it knows', () => {
+        for (const known of [
+            ...['production', 'preview', 'development', 'lab', 'synthetic'].map((environment) => ({
+                environment,
+            })),
+            ...['android-webview', 'ios-wkwebview', 'browser'].map((runtime) => ({ runtime })),
+            { fidelity: 'native' },
+            { fidelity: 'simulated' },
+            { release: '1.5.0-rc.1+build_7' },
+            { release: 'x'.repeat(64) },
+        ]) {
+            const event = { ...envelope, ...known };
+
+            assert.deepEqual(parseEnvelope({ ...event, name: 'LCP', user: 'ann' }), event);
+        }
+    });
+
+    it('a field that is not one of them makes the whole event broken, never a part of it', () => {
+        for (const broken of [
+            { schema: 'webview-lens/rum-0' },
+            { eventId: 'ann@example.test' },
+            { eventId: '0123456789ABCDEF0123456789ABCDEF' },
+            { eventId: undefined },
+            { environment: 'prod' },
+            { environment: undefined },
+            { runtime: 'webview' },
+            { runtime: undefined },
+            { fidelity: 'real' },
+            { fidelity: null },
+            { release: '' },
+            { release: '1.0 beta' },
+            { release: 'x'.repeat(65) },
+            { release: 5 },
+        ]) {
+            assert.equal(parseEnvelope({ ...envelope, ...broken }), null, JSON.stringify(broken));
+        }
+        for (const schema of [undefined, 5, 'another/rum-1']) {
+            assert.equal(parseEnvelope({ ...envelope, schema }), undefined);
+        }
+    });
+
+    it('a key in the path is one by its length: with digits from 20 characters, in mixed case from 8', () => {
+        assert.equal(toRouteTemplate('/a1b2c3d4e5f6g7h8i9jk/x'), '/:id/x');
+        assert.equal(toRouteTemplate('/a1b2c3d4e5f6g7h8i9j/x'), '/a1b2c3d4e5f6g7h8i9j/x');
+        assert.equal(toRouteTemplate('/a1B2c3D4'), '/:id');
+        assert.equal(
+            toRouteTemplate('/a1B2c3D/A1B2C3D4/a1b2c3d4/AbCdEfGh'),
+            '/a1B2c3D/A1B2C3D4/a1b2c3d4/AbCdEfGh',
+        );
+    });
+
+    it('an error keeps its known fields, each cut to its length after it is scrubbed', () => {
+        const long = 'ab '.repeat(3000);
+        const clean = cleanErrorFields({
+            source: long,
+            message: `password=SYNTH ${long}`,
+            stack: long,
+            file: long,
+            line: 10,
+            column: Number.NaN,
+            answer: { iban: 'SYNTH' },
+        });
+
+        assert.deepEqual(
+            Object.entries(clean).map(([name, value]) => [name, String(value).length]),
+            [
+                ['source', 100],
+                ['message', 1000],
+                ['stack', 4000],
+                ['file', 300],
+                ['line', 2],
+            ],
+        );
+        assert.match(String(clean.message), /^password=\[redacted\] ab /);
+        assert.deepEqual(cleanErrorFields({ message: 5, line: '10', column: Infinity }), {});
     });
 });
 

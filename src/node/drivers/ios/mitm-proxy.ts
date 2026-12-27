@@ -900,6 +900,8 @@ export const startLimitedProxy = async (
         }
 
         clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        // A client that did not wait for the answer: the start of its handshake, not of a request.
+        if (head.length > 0) clientSocket.unshift(head);
 
         const tlsSocket = new tls.TLSSocket(clientSocket, {
             isServer: true,
@@ -925,7 +927,6 @@ export const startLimitedProxy = async (
         tlsSocket.on('close', () => stopWaiting(tlsSocket));
 
         decryptedServer.emit('connection', tlsSocket);
-        if (head.length > 0) tlsSocket.unshift(head);
     });
 
     await new Promise<void>((resolve, reject) => {

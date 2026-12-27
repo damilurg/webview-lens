@@ -92,6 +92,31 @@ describe('dev --forwarded (SSR reverse-proxy mode)', () => {
         assert.equal(headers['x-forwarded-host'], 'stand.example.test');
     });
 
+    it('a stand without a base path, on http, asked by a page that sends no Origin', () => {
+        const plain = createUrlMapper({ remote: 'http://stand.example.test', local: LOCAL });
+        const forwarded = {
+            'x-forwarded-host': 'stand.example.test',
+            'x-forwarded-proto': 'http',
+            'x-forwarded-port': '80',
+            forwarded: 'host="stand.example.test";proto=http',
+        };
+
+        assert.deepEqual(forwardedHeadersFor(plain), forwarded);
+        assert.deepEqual(toLocalHeaders({ Accept: '*/*' }, [], LOCAL, plain.toLocal, forwarded), {
+            Accept: '*/*',
+            ...forwarded,
+        });
+        assert.deepEqual(
+            toLocalHeaders(
+                { origin: REMOTE, referer: `${REMOTE}/a` },
+                [],
+                LOCAL,
+                createUrlMapper({ remote: REMOTE, local: LOCAL }).toLocal,
+            ),
+            { origin: LOCAL, referer: `${LOCAL}/a` },
+        );
+    });
+
     it('iOS MITM: same headers on intercepted requests', async () => {
         let sent: Record<string, string> = {};
 
@@ -111,6 +136,60 @@ describe('dev --forwarded (SSR reverse-proxy mode)', () => {
         assert.equal(sent.origin, REMOTE);
         assert.equal(sent['x-forwarded-proto'], 'https');
         assert.equal(sent['x-forwarded-prefix'], '/shop');
+    });
+});
+
+describe('dev for iPhone: headers of the phone for the local server', () => {
+    const mapper = createUrlMapper({ remote: REMOTE, local: LOCAL });
+    const ask = async (url: string, headers: Record<string, string>) => {
+        let seen: { url: string; headers: Record<string, string> } | undefined;
+
+        await handleDecryptedRequest({
+            method: 'GET',
+            url,
+            headers,
+            mapper,
+            bypassPrefixes: ['/live'],
+            fetchImpl: async (address, init) => {
+                seen = {
+                    url: String(address),
+                    headers: init?.headers as Record<string, string>,
+                };
+
+                return new Response('');
+            },
+        });
+
+        return seen;
+    };
+
+    it('the name of the stand and what belongs to one connection stay behind', async () => {
+        // With `Host` of the stand a local server refuses the request as a foreign one (Vite does).
+        assert.deepEqual(
+            await ask('/a', {
+                host: 'stand.example.test',
+                connection: 'keep-alive',
+                'proxy-connection': 'keep-alive',
+                'keep-alive': '5',
+                'transfer-encoding': 'chunked',
+                'accept-encoding': 'br',
+                expect: '100-continue',
+                origin: REMOTE,
+                referer: `${REMOTE}/cart`,
+                cookie: 'a=1',
+            }),
+            {
+                url: `${LOCAL}/a`,
+                headers: { origin: LOCAL, referer: `${LOCAL}/cart`, cookie: 'a=1' },
+            },
+        );
+    });
+
+    it('a bypassed path goes to the stand with its own Origin and Referer', async () => {
+        assert.deepEqual(await ask('/live/x', { origin: REMOTE, referer: `${REMOTE}/cart` }), {
+            url: `${REMOTE}/live/x`,
+            headers: { origin: REMOTE, referer: `${REMOTE}/cart` },
+        });
     });
 });
 

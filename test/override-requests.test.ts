@@ -264,3 +264,78 @@ describe('resolveHmrTarget: only the configured loopback ports are bridged', () 
         assert.equal(resolveHmrTarget('http://localhost:24678/', []), null);
     });
 });
+
+describe('startOverride: what the page may ask of the bridge', () => {
+    const open = (over: Record<string, unknown> = {}) => ({
+        sid: 1,
+        type: 'open',
+        url: `${REMOTE}/_next/hmr`,
+        ...over,
+    });
+
+    it('a message that is not one opens nothing, and the page hears nothing of it', async () => {
+        const { fake, session } = await start(async () => new Response(''));
+        const before = fake.calls.length;
+
+        for (const message of [
+            'text',
+            null,
+            [open()],
+            open({ sid: '1' }),
+            open({ sid: 1.5 }),
+            open({ sid: undefined }),
+            open({ type: 'eval' }),
+            open({ data: { a: 1 } }),
+            open({ url: undefined }),
+            open({ url: 5 }),
+            { sid: 5, type: 'send', data: 'a' },
+            { sid: 5, type: 'close' },
+        ]) {
+            fake.emit('Runtime.bindingCalled', {
+                name: '__webviewLensWsSend',
+                payload: JSON.stringify(message),
+            });
+        }
+        // The binding of somebody else, with a message that would be one of ours.
+        fake.emit('Runtime.bindingCalled', { name: 'other', payload: JSON.stringify(open()) });
+        await sleep(20);
+        assert.equal(fake.calls.length, before);
+        session.close();
+    });
+
+    it('every host but the stand is refused, also one that only looks like it', async () => {
+        const { fake, session } = await start(async () => new Response(''));
+        const urls = [
+            'http://127.0.0.1:5432/',
+            'http://localhost:3000/',
+            'https://stand.example.test.evil.example.test/',
+            'https://stand.example.test:8443/',
+            'https://stand.example.test@evil.example.test/',
+            'http://stand.example.test/',
+            'file:///etc/passwd',
+        ];
+
+        urls.forEach((url, index) =>
+            fake.emit('Runtime.bindingCalled', {
+                name: '__webviewLensWsSend',
+                payload: JSON.stringify(open({ sid: index, url })),
+            }),
+        );
+        await sleep(20);
+
+        const said = fake.calls
+            .map(({ params }) => String((params as { expression?: string }).expression))
+            .filter((expression) => expression.startsWith('window.'));
+
+        for (const [index, url] of urls.entries()) {
+            assert.deepEqual(
+                said
+                    .filter((expression) => expression.includes(`(${index}, `))
+                    .map((expression) => /"(\w+)"/.exec(expression)?.[1]),
+                ['error', 'close'],
+                url,
+            );
+        }
+        session.close();
+    });
+});

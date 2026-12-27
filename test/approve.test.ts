@@ -50,6 +50,7 @@ describe('createApprover: whether a device may use the proxy', () => {
 
             await press(key);
             assert.equal(await asked, answer, key);
+            assert.equal(shown.at(-1), `192.168.1.86 is ${answer ? 'let in' : 'refused'}`);
         }
         assert.match(shown[0] ?? '', /192\.168\.1\.86.*IP Address.*y .*n /);
         // Keys come one by one only while a question is open: Ctrl+C is a signal the rest of the time.

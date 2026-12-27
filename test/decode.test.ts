@@ -5,16 +5,33 @@ import {
     decodeBindingCall,
     decodeConsoleEvent,
     decodeCookies,
+    decodeEvaluateHandle,
     decodeEvaluateResult,
     decodeExceptionEvent,
+    decodeLoadingFailed,
     decodePausedRequest,
     decodePerformanceMetrics,
+    decodeRemoteObject,
+    decodeRequestId,
+    decodeRequestWillBeSent,
+    decodeResponseReceived,
     decodeRpcMessage,
     sendDecoded,
     subscribe,
 } from '../src/node/protocol.ts';
 import { decodeLabRun } from '../src/node/vitals-lab.ts';
-import { list, num, oneOf, parseJson, someOf, str, stringMap } from '../src/shared/decode.ts';
+import {
+    bool,
+    list,
+    num,
+    oneOf,
+    parseJson,
+    readJson,
+    rec,
+    someOf,
+    str,
+    stringMap,
+} from '../src/shared/decode.ts';
 
 describe('shared decoders', () => {
     it('narrow primitives and reject other shapes', () => {
@@ -39,6 +56,25 @@ describe('shared decoders', () => {
         assert.equal(stringMap({ a: 1 }), undefined);
         assert.equal(parseJson('{'), undefined);
         assert.deepEqual(parseJson('{"a":1}'), { a: 1 });
+    });
+
+    it('a shape is taken for what it is, and never for something like it', () => {
+        for (const other of ['true', 1, 0, null, undefined, {}])
+            assert.equal(bool(other), undefined);
+        assert.equal(bool(false), false);
+        for (const other of [[], null, 'a', () => 1]) {
+            assert.equal(rec(other), undefined);
+            assert.equal(stringMap(other), undefined);
+        }
+        assert.deepEqual(rec({ a: 1 }), { a: 1 });
+    });
+
+    it('text that is not JSON says why, for a config file', () => {
+        const broken = readJson('{"a":}');
+
+        assert.equal(broken.ok, false);
+        assert.match(broken.ok ? '' : broken.error, /JSON/);
+        assert.deepEqual(readJson('null'), { ok: true, value: null });
     });
 });
 
@@ -115,6 +151,120 @@ describe('protocol decoders', () => {
             })?.get('JSHeapUsedSize'),
             2048,
         );
+    });
+
+    it('a frame without what it is about is none, whatever is wrong with it', () => {
+        const required = [
+            [decodeBindingCall, { name: 'b', payload: 'p' }],
+            [decodeConsoleEvent, { type: 'log', args: [] }],
+            [decodeRequestId, { requestId: '1' }],
+            [decodeLoadingFailed, { requestId: '1' }],
+            [decodeRequestWillBeSent, { requestId: '1', request: { url: '/a' } }],
+            [decodeResponseReceived, { requestId: '1', response: { url: '/a', status: 200 } }],
+            [
+                decodePausedRequest,
+                { requestId: '1', request: { url: '/a', method: 'GET', headers: {} } },
+            ],
+        ] as const;
+
+        for (const [decode, frame] of required) {
+            assert.deepEqual(decode(frame), frame);
+            for (const junk of [undefined, null, 'frame', 7, [], [frame], {}]) {
+                assert.equal(decode(junk), undefined);
+            }
+            for (const name of Object.keys(frame)) {
+                for (const wrong of [undefined, null, 7, true]) {
+                    assert.equal(decode({ ...frame, [name]: wrong }), undefined, name);
+                }
+            }
+        }
+        for (const decode of [
+            decodeRemoteObject,
+            decodeExceptionEvent,
+            decodeEvaluateResult,
+            decodeEvaluateHandle,
+            decodeCookies,
+            decodePerformanceMetrics,
+        ]) {
+            for (const junk of [undefined, null, 'frame', 7, []]) {
+                assert.equal(decode(junk), undefined);
+            }
+        }
+    });
+
+    it('what may be missing is left out, never filled in', () => {
+        assert.deepEqual(
+            decodeRequestWillBeSent({ requestId: '1', request: { url: '/a', method: 'PUT' } }),
+            { requestId: '1', request: { url: '/a', method: 'PUT' } },
+        );
+        assert.deepEqual(decodeResponseReceived({ requestId: '1', response: { status: 500 } }), {
+            requestId: '1',
+            response: { url: '', status: 500 },
+        });
+        assert.deepEqual(decodeLoadingFailed({ requestId: '1', errorText: 'net::ERR' }), {
+            requestId: '1',
+            errorText: 'net::ERR',
+        });
+        assert.deepEqual(
+            decodeRemoteObject({
+                value: null,
+                unserializableValue: '-0',
+                preview: {
+                    properties: [{ name: 'a', value: '1' }, { name: 'b' }, { value: '2' }, 7],
+                },
+            }),
+            {
+                type: 'object',
+                value: null,
+                unserializableValue: '-0',
+                preview: { properties: [{ name: 'a', value: '1' }, { name: 'b' }] },
+            },
+        );
+        assert.deepEqual(decodeRemoteObject({ type: 'object', preview: {} }), {
+            type: 'object',
+            preview: {},
+        });
+        assert.deepEqual(
+            decodeConsoleEvent({
+                type: 'log',
+                args: [],
+                timestamp: 5,
+                stackTrace: { callFrames: [{ url: 'a.js', lineNumber: 1, columnNumber: 2 }, 7] },
+            }),
+            {
+                type: 'log',
+                args: [],
+                timestamp: 5,
+                stackTrace: { callFrames: [{ url: 'a.js', lineNumber: 1, columnNumber: 2 }] },
+            },
+        );
+    });
+
+    it('evaluate by reference: a promise of Chrome and of WebKit, a value, and what was thrown', () => {
+        assert.deepEqual(decodeEvaluateHandle({ result: { subtype: 'promise', objectId: '1' } }), {
+            objectId: '1',
+            isPromise: true,
+            value: undefined,
+        });
+        assert.deepEqual(
+            decodeEvaluateHandle({ result: { className: 'Promise', objectId: '1' } }),
+            { objectId: '1', isPromise: true, value: undefined },
+        );
+        assert.deepEqual(decodeEvaluateHandle({ result: { value: 5 } }), {
+            isPromise: false,
+            value: 5,
+        });
+        for (const [exceptionDetails, exception] of [
+            [{ exception: { description: 'TypeError: x' }, text: 'Uncaught' }, 'TypeError: x'],
+            [{ text: 'Uncaught' }, 'Uncaught'],
+            [{}, 'evaluation failed'],
+        ] as const) {
+            assert.deepEqual(decodeEvaluateHandle({ exceptionDetails, result: { value: 5 } }), {
+                isPromise: false,
+                value: undefined,
+                exception,
+            });
+        }
     });
 
     it('subscribe skips frames that do not decode; sendDecoded rejects with the method', async () => {

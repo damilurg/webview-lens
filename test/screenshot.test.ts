@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import type { Cdp } from '../src/node/cdp.ts';
 import { createCdpInspectorSession } from '../src/node/drivers/android.ts';
 import { createIosInspectorSession } from '../src/node/drivers/ios/index.ts';
+import { takeLabPicture } from '../src/node/lab-picture.ts';
 import {
     canCaptureScreen,
     COVER_LIFETIME_MS,
@@ -278,5 +279,90 @@ describe('the picture of the page, by platform', () => {
     it('a session of another driver may not have it', () => {
         assert.equal(canCaptureScreen({}), false);
         assert.equal(canCaptureScreen({ captureScreen: true }), false);
+    });
+});
+
+describe('a picture of the page in the WebKit lab', () => {
+    const COVER = {
+        url: 'https://a.example.test/',
+        visible: true,
+        width: 1,
+        height: 1,
+        fields: 1,
+        frames: 0,
+    };
+
+    /** A page that answers the cover and the uncover script with these. */
+    const labPage = ({
+        cover = JSON.stringify(COVER),
+        uncover = async () => true,
+        fails = false,
+    }: {
+        cover?: unknown;
+        uncover?: () => Promise<unknown>;
+        fails?: boolean;
+    }) => {
+        const steps: string[] = [];
+
+        return {
+            steps,
+            page: {
+                evaluate: async (expression: string) => {
+                    if (expression === UNCOVER_SCRIPT) {
+                        steps.push('uncover');
+
+                        return uncover();
+                    }
+                    steps.push('cover');
+
+                    return cover;
+                },
+                picture: async () => {
+                    steps.push('picture');
+                    if (fails) throw new Error('no such element');
+
+                    return Buffer.from('png');
+                },
+            },
+        };
+    };
+
+    it('is taken between the cover and its removal', async () => {
+        const { page, steps } = labPage({});
+
+        assert.equal(String(await takeLabPicture({ page })), 'png');
+        assert.deepEqual(steps, ['cover', 'picture', 'uncover']);
+    });
+
+    it('is not taken at all without a cover', async () => {
+        for (const cover of [
+            null,
+            'not JSON',
+            '{}',
+            JSON.stringify({ ...COVER, visible: false }),
+            ...Object.keys(COVER).map((name) => JSON.stringify({ ...COVER, [name]: null })),
+        ]) {
+            const { page, steps } = labPage({ cover });
+
+            assert.equal(await takeLabPicture({ page }), undefined);
+            assert.deepEqual(steps, ['cover'], String(cover));
+        }
+    });
+
+    it('is thrown away when the cover did not hold, or nobody can say that it did', async () => {
+        for (const uncover of [
+            async () => false,
+            async () => undefined,
+            () => Promise.reject(new Error('the page is gone')),
+        ]) {
+            assert.equal(await takeLabPicture(labPage({ uncover })), undefined);
+        }
+    });
+
+    it('that failed still takes the cover off', async () => {
+        const { page, steps } = labPage({ fails: true });
+
+        await assert.rejects(takeLabPicture({ page }), /no such element/);
+        assert.deepEqual(steps, ['cover', 'picture', 'uncover']);
     });
 });
