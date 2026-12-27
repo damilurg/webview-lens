@@ -54,6 +54,7 @@ iPhone (WKWebView)                         │   └─ --logs:   console / exce
 A collector injected before the app's scripts records LCP (with its element), FCP, CLS (session windows,
 gap < 1 s, window < 5 s, as in `web-vitals`), INP (longest interaction) and TTFB. Each screen is opened N times
 with `Page.navigate`. The tool waits for `load` plus a settle time, reads the values and reports the medians.
+With `--budget mark:<name>=<ms>` it also observes the `performance.mark` entries of that name, after `load` too, and keeps the first.
 
 ## RUM (`src/rum`)
 

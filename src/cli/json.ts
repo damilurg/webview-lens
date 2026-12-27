@@ -4,6 +4,7 @@
 
 import type { DeviceListReport } from '../node/device-list.ts';
 import type { DoctorCheck, DoctorReport, Platform } from '../node/drivers/types.ts';
+import type { MarkCheck } from '../node/mark-budgets.ts';
 import { withoutSecrets } from '../node/redact.ts';
 import type { BudgetViolation, LabResult } from '../node/vitals-lab.ts';
 
@@ -49,26 +50,36 @@ export const doctorJson = (report: DoctorReport): DoctorJson => ({
     ...doctorDetails(report, withoutSecrets),
 });
 
+/** The budget of a mark on one screen. */
+export interface ScreenMarkCheck extends MarkCheck {
+    path: string;
+}
+
 export interface VitalsJson extends Pick<LabResult, 'origin' | 'device' | 'options' | 'rows'> {
     schemaVersion: number;
     command: 'vitals';
-    /** No budget exceeded (true without --budget). */
+    /** No budget exceeded, and every mark of the budget measured (true without --budget). */
     ok: boolean;
+    /** Of the Web Vitals. */
     violations: BudgetViolation[];
+    /** Every mark of the budget, passed or not. Only when the budget has one. */
+    markChecks?: readonly ScreenMarkCheck[];
 }
 
 export const vitalsJson = (
     { origin, device, options, rows }: LabResult,
     violations: BudgetViolation[],
+    markChecks: readonly ScreenMarkCheck[] = [],
 ): VitalsJson => ({
     schemaVersion: JSON_SCHEMA_VERSION,
     command: 'vitals',
-    ok: violations.length === 0,
+    ok: violations.length === 0 && markChecks.every(({ status }) => status === 'pass'),
     origin,
     device,
     options,
     rows,
     violations,
+    ...(markChecks.length > 0 ? { markChecks } : {}),
 });
 
 export interface DevicesJson extends DeviceListReport {

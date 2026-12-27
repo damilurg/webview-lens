@@ -39,7 +39,7 @@ iPhone (WKWebView)                         │   └─ --logs:   console / exce
 
 ## Лабораторные Web Vitals (`src/node/vitals-lab.ts`)
 
-Перед скриптами приложения внедряется коллектор, собирающий LCP (с DOM-элементом), FCP, CLS (сессионные окна: разрыв < 1 с, окно < 5 с), INP, TTFB, Long Tasks и `performance.mark`. На Android дополнительно снимается `JSHeapUsedSize` (`Performance.getMetrics`) и поддерживается эмуляция сети/CPU (`--throttle`, `--cpu`). По итогам N прогонов считаются медианы и проверяются CI-бюджеты (`--budget`).
+Перед скриптами приложения внедряется коллектор, собирающий LCP (с DOM-элементом), FCP, CLS (сессионные окна: разрыв < 1 с, окно < 5 с), INP, TTFB, Long Tasks и `performance.mark`. На Android дополнительно снимается `JSHeapUsedSize` (`Performance.getMetrics`) и поддерживается эмуляция сети/CPU (`--throttle`, `--cpu`). По итогам N прогонов считаются медианы и проверяются CI-бюджеты (`--budget`). С `--budget mark:<имя>=<мс>` коллектор следит и за `performance.mark` с этим именем, в том числе после `load`, и запоминает первую.
 
 ## iOS WKWebView (`src/node/drivers/ios/*`)
 

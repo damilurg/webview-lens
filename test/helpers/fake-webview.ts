@@ -46,14 +46,21 @@ export const freePort = async (): Promise<number> => {
     return port;
 };
 
-/** One page; `served` is what it got for its document, asked for again on every reload. */
-export const createFakeWebView = (port: number, served: string[]) => {
+/**
+ * One page; `served` is what it got for its document, asked for again on every reload; `answer` is what
+ * a script on it gives.
+ */
+export const createFakeWebView = (
+    port: number,
+    served: string[],
+    answer: () => string = () => 'ok',
+) => {
     const sockets = new Set<net.Socket>();
     let requests = 0;
 
     const replies = (method: string): object => {
         if (method === 'Network.getCookies') return { cookies: [] };
-        if (method === 'Runtime.evaluate') return { result: { type: 'string', value: 'ok' } };
+        if (method === 'Runtime.evaluate') return { result: { type: 'string', value: answer() } };
 
         return {};
     };
@@ -89,6 +96,8 @@ export const createFakeWebView = (port: number, served: string[]) => {
 
             buffer = Buffer.from(remainder);
             for (const { opcode, payload } of frames) {
+                // The answer to a close, as RFC 6455 wants it: without it the CLI would not end.
+                if (opcode === 8) socket.end(encodeWsFrame(payload, 8));
                 if (opcode !== 1) continue;
 
                 const { id, method, params } = JSON.parse(payload.toString());
@@ -97,6 +106,7 @@ export const createFakeWebView = (port: number, served: string[]) => {
                 if (method === 'Fetch.fulfillRequest') {
                     served.push(Buffer.from(params.body, 'base64').toString());
                 }
+                if (method === 'Page.navigate') send({ method: 'Page.loadEventFired', params: {} });
                 if (method !== 'Page.reload') continue;
                 requests += 1;
                 send({

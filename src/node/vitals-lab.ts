@@ -56,6 +56,26 @@ export const COLLECTOR = `(() => {
     addEventListener('load', nav);
 })();`;
 
+/**
+ * COLLECTOR, and the marks of these names when there are any: when each was set for the first time, after `load`
+ * too, in the order of the names. `marks` of COLLECTOR has what was there at `load`.
+ */
+export const collectorFor = (names: readonly string[]): string =>
+    names.length === 0
+        ? COLLECTOR
+        : `${COLLECTOR}
+(() => {
+    const names = ${JSON.stringify(names)};
+    const times = (window.__webviewLensVitals.markTimes = names.map(() => null));
+    // An observer keeps what a page takes away with clearMarks(), as Next.js does.
+    try {
+        new PerformanceObserver((l) => l.getEntries().forEach((e) => {
+            const at = names.indexOf(e.name);
+            if (at !== -1 && times[at] === null) times[at] = e.startTime;
+        })).observe({ type: 'mark', buffered: true });
+    } catch {}
+})();`;
+
 export interface LabRun {
     lcp: number | null;
     fcp: number | null;
@@ -67,6 +87,8 @@ export interface LabRun {
     longTasksCount?: number;
     longTasksTotalMs?: number;
     marks?: Record<string, number>;
+    /** The marks that were asked for, in that order: when each was set first; null: not set. */
+    markTimes?: (number | null)[];
 }
 
 /** A metric the collector reports: a number, or `null` when the page has none (CLS on iOS). */
@@ -90,6 +112,7 @@ export const decodeLabRun: Decoder<LabRun> = (input) => {
               }),
           )
         : undefined;
+    const markTimes = Array.isArray(input.markTimes) ? input.markTimes.map(metricValue) : undefined;
 
     return {
         lcp: metricValue(input.lcp),
@@ -102,6 +125,7 @@ export const decodeLabRun: Decoder<LabRun> = (input) => {
         ...(longTasksCount !== undefined ? { longTasksCount } : {}),
         ...(longTasksTotalMs !== undefined ? { longTasksTotalMs } : {}),
         ...(markValues ? { marks: markValues } : {}),
+        ...(markTimes ? { markTimes } : {}),
     };
 };
 
@@ -121,6 +145,8 @@ export type LabRow = Record<MetricName, number | null> & {
     shifts: number[];
     longTasks?: { count: number; totalMs: number };
     marks?: Record<string, number>;
+    /** Of the `marks` that were asked for: when each was set first, for every run; null: not set. */
+    markTimes?: Record<string, (number | null)[]>;
     jsHeapMb?: number;
 };
 
@@ -204,6 +230,8 @@ export interface LabOptions {
     cpu?: number;
     /** Wait after the load event for late paints and shifts. Default 4000 ms. */
     settleMs?: number;
+    /** Names of the page's own marks (`performance.mark`) to follow, after `load` too: `markTimes`. */
+    marks?: readonly string[];
     isTarget?: (target: Pick<InspectableTarget, 'id' | 'type' | 'url' | 'title'>) => boolean;
     log?: (line: string) => void;
     wait?: Omit<WaitForPageOptions, 'log'>;
@@ -225,6 +253,10 @@ export const formatMetric = (name: MetricName, value: number | null | undefined)
     return name === 'CLS' ? value.toFixed(3) : `${Math.round(value)} ms`;
 };
 
+/** When a mark was set. */
+export const formatMark = (value: number | null | undefined): string =>
+    typeof value === 'number' ? `${Math.round(value)} ms` : '—';
+
 export const rateOrNone = (name: MetricName, value: number | null): Rating | null =>
     value === null ? null : rate(name, value);
 
@@ -233,6 +265,7 @@ export const summarizeRuns = (
     path: string,
     runs: readonly LabRun[],
     heaps: readonly (number | null)[] = [],
+    marks: readonly string[] = [],
 ): LabRow => {
     const pick = (key: 'lcp' | 'fcp' | 'cls' | 'inp' | 'ttfb') => median(runs.map((r) => r[key]));
     const last = runs.at(-1);
@@ -258,6 +291,13 @@ export const summarizeRuns = (
               }
             : {}),
         ...(last?.marks && Object.keys(last.marks).length > 0 ? { marks: last.marks } : {}),
+        ...(marks.length > 0
+            ? {
+                  markTimes: Object.fromEntries(
+                      marks.map((name, at) => [name, runs.map((r) => r.markTimes?.[at] ?? null)]),
+                  ),
+              }
+            : {}),
         ...(medianHeap !== null ? { jsHeapMb: medianHeap } : {}),
     };
 };
@@ -272,6 +312,7 @@ export const measureVitals = async ({
     throttle = 'none',
     cpu = 1,
     settleMs = 4000,
+    marks = [],
     isTarget = (target) => target.type === 'page' && isHttpUrl(target.url),
     log = vitalsLog.info,
     wait,
@@ -319,7 +360,7 @@ export const measureVitals = async ({
             log(`Note: CPU throttling (${cpu}x) is not supported on ${session.platform}`);
         }
     }
-    await session.addInitScript(COLLECTOR);
+    await session.addInitScript(collectorFor(marks));
 
     log(`Measuring ${origin}: ${paths.join(', ')} × ${runs}${cold ? ', cache disabled' : ''}`);
 
@@ -358,11 +399,13 @@ export const measureVitals = async ({
                 results.push(vitals ?? { lcp: null, fcp: null, cls: null, inp: null, ttfb: null });
                 heaps.push(jsHeapMb);
                 log(
-                    `  ${pagePath} #${run}: LCP ${formatMetric('LCP', vitals?.lcp)}, CLS ${formatMetric('CLS', vitals?.cls)}`,
+                    `  ${pagePath} #${run}: LCP ${formatMetric('LCP', vitals?.lcp)}, CLS ${formatMetric('CLS', vitals?.cls)}${marks
+                        .map((name, at) => `, mark:${name} ${formatMark(vitals?.markTimes?.[at])}`)
+                        .join('')}`,
                 );
             }
 
-            rows.push(summarizeRuns(pagePath, results, heaps));
+            rows.push(summarizeRuns(pagePath, results, heaps, marks));
         }
     } finally {
         // Best-effort restore: the page may already be gone, and the measurement result stands.

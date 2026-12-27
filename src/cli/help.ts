@@ -65,7 +65,9 @@ vitals
   --interact <s>    seconds to tap around after load, for INP (0: not measured)
   --throttle <p>    network throttling on Android: none, fast-4g, slow-4g, 3g (none)
   --cpu <rate>      CPU slowdown multiplier on Android, e.g. 4 (1)
-  --budget <spec>   CI thresholds, e.g. lcp=2500,cls=0.1 (exits 1 if exceeded)
+  --budget <spec>   CI thresholds, e.g. lcp=2500,cls=0.1 (exits 1 if exceeded). mark:<name>=<ms> is for a
+                    mark that the page sets itself, performance.mark('bridge-ready'), at the latest 4 s
+                    after it has loaded; a mark that never came is not measured and exits 1 too
   --out <file>      Markdown report (webview-vitals.md)
 
 keyboard
@@ -112,7 +114,7 @@ audit screen
 
 audit [url] --budget lcp=2500
   url               page to measure; --device, --remote and --cmd as in audit keyboard
-  --budget <spec>   as in vitals; --runs and --throttle as there too, also from the config
+  --budget <spec>   as in vitals, mark:<name>=<ms> too; --runs and --throttle as there too, also from the config
   Each run is a first visit. Exits 1 when the median is over the budget or nothing was measured. What
   this WebKit does not measure (CLS; INP needs a person) is n/a, never a pass. It is the speed of this
   computer: for that of a phone use vitals.

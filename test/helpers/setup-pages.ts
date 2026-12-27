@@ -59,6 +59,12 @@ const PAGES: Readonly<Record<string, string>> = {
             document.querySelector('#root').innerHTML = '<h1>' + text + '</h1>';
         });`,
     ),
+    // One mark at once, one with the data, after the page has loaded.
+    '/marks': page(
+        '<h1>Your order</h1>',
+        `performance.mark('hydrated');
+        fetch('/data?ms=300').then(() => performance.mark('bridge-ready'));`,
+    ),
     // 30 kB, so 0.3 s at the speed of 3g.
     '/heavy': page(
         '<p>Loading</p><div id="root"></div>',

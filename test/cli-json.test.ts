@@ -96,6 +96,27 @@ describe('--json', () => {
         assert.deepEqual(report.violations, [violation]);
         assert.equal(report.rows[0]?.CLS, null);
         assert.equal(vitalsJson(LAB, []).ok, true);
+        assert.equal('markChecks' in vitalsJson(LAB, []), false);
+    });
+
+    it('vitals: the budgets of marks have a field of their own, and one that is not kept makes it not ok', () => {
+        const check = {
+            path: '/',
+            metric: 'mark:bridge-ready',
+            status: 'pass' as const,
+            value: 480,
+            limit: 500,
+            detail: '480 ms, within 500 ms',
+        };
+        const missing = { ...check, status: 'fail' as const, value: null, detail: 'not measured' };
+
+        assert.equal(vitalsJson(LAB, [], [check]).ok, true);
+
+        const report = vitalsJson(LAB, [], [check, missing]);
+
+        assert.equal(report.ok, false);
+        assert.deepEqual(report.violations, []);
+        assert.deepEqual(report.markChecks, [check, missing]);
     });
 
     it('progress goes to stderr with --json, to stdout without', () => {

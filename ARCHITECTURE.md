@@ -48,6 +48,7 @@ src/
     screen-audit.ts      `audit screen`: waits until the page is like the kept picture or has stopped changing;
                          lab-picture.ts covers what was typed, png.ts reads and writes PNG
     budget-audit.ts      `audit --budget`: first visits measured with the collector of vitals-lab.ts
+    mark-budgets.ts      budgets for the page's own marks (`mark:<name>=<ms>`), for `vitals` and `audit --budget`
     lab-setup.ts         before an audit looks: fills in fields, takes the network away, presses a button
     dom-snapshot.ts      read_dom: the page side lists nodes, this side cuts secrets and prints
     run-js.ts            run_js: wraps the agent's code so that the page answers with JSON

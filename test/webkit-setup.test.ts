@@ -14,7 +14,8 @@ import {
 } from '../src/node/drivers/playwright/lab.ts';
 import { loadPlaywright, type Playwright } from '../src/node/drivers/playwright/load.ts';
 import { isPrepared, type LabSetup, prepareLabPage } from '../src/node/lab-setup.ts';
-import { COLLECTOR, parseBudgets } from '../src/node/vitals-lab.ts';
+import { parseBudgetSpec } from '../src/node/mark-budgets.ts';
+import { COLLECTOR, collectorFor, parseBudgets } from '../src/node/vitals-lab.ts';
 import { sleep } from '../src/shared/utils.ts';
 import { createFakePlaywright, type FakePlaywrightOptions } from './helpers/fake-playwright.ts';
 import { HEAVY_BYTES, startSetupPages } from './helpers/setup-pages.ts';
@@ -217,6 +218,33 @@ const itPrepares = (name: string, load: () => Playwright, skip: false | string):
             assert.equal(lcp?.status, 'fail');
             assert.ok((row.LCP ?? 0) >= 600);
             assert.equal(ok, false);
+        });
+
+        it('a mark of the page counts, also one after it has loaded; one that never comes is no pass', async () => {
+            const { metrics, marks } = parseBudgetSpec(
+                'fcp=20000,mark:hydrated=20000,mark:bridge-ready=100,mark:bridge-raedy=20000',
+            );
+            const { ok, checks, row } = await measure(
+                '/marks',
+                '',
+                { initScripts: [collectorFor([...marks.keys()])] },
+                { budgets: metrics, marks, runs: 2 },
+            );
+
+            assert.equal(ok, false);
+            assert.deepEqual(
+                checks.map(({ metric, status }) => [metric, status]),
+                [
+                    ['FCP', 'pass'],
+                    ['mark:hydrated', 'pass'],
+                    ['mark:bridge-ready', 'fail'],
+                    ['mark:bridge-raedy', 'fail'],
+                ],
+            );
+            assert.ok((checks[2]?.value ?? 0) >= 300, String(checks[2]?.value));
+            assert.equal(checks[3]?.value, null);
+            assert.match(checks[3]?.detail ?? '', /not measured/);
+            assert.deepEqual(row.markTimes?.['bridge-raedy'], [null, null]);
         });
 
         it('a slow network counts: the latency, and the bytes of what is loaded', async (t) => {

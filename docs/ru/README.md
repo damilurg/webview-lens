@@ -172,6 +172,7 @@ npx webview-lens vitals / /events "/event/42" \
 
 - Снимает медианы **LCP** (с DOM-элементом), **FCP**, **CLS** (со сдвигами ≥ 0.01), **INP** (при `--interact <s>`), **TTFB**, **Long Tasks**, **JS Heap** (Android) и кастомные `performance.mark`.
 - При превышении любого порога `--budget` завершается с кодом выхода `1` — готово для CI и ферм устройств.
+- `--budget mark:bridge-ready=500` задаёт бюджет для метки, которую ставит сама страница (`performance.mark('bridge-ready')`). Метка, которая не появилась, считается неизмеренной, и сборка падает. [Рецепты](recipes.md#в-ci-бюджет-для-метки-вашей-страницы)
 - На iOS WKWebView неподдерживаемые движком WebKit метрики честно помечаются как `n/a`.
 - Для реальных цифр замеряйте production-сборку (`npm run build && npm start`), а не dev-сервер.
 

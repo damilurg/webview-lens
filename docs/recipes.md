@@ -257,6 +257,33 @@ Exits 1 when it is over a budget.
 - Measure a production build: a dev server is slower.
 - With `--throttle` or `--remote`, TTFB is `n/a`, and a page that redirects is not measured: give the address it ends at.
 
+### In CI: a budget for a mark of your page
+
+LCP does not tell when the app can be used: when its bridge has answered, when the user is signed in, when the page
+reacts to taps. Set a mark there, `performance.mark('bridge-ready')`, and give it a budget in ms:
+
+```bash
+npx webview-lens vitals / --budget lcp=2500,mark:bridge-ready=500
+npx webview-lens audit http://localhost:4173/checkout --budget mark:hydrated=1500 --cmd "npm run preview"
+```
+
+- The number is the time from the start of the page to the first `performance.mark` with this name, whatever comes later.
+  The name counts to the letter; it cannot have a comma. Without `mark:` a name is that of a Web Vital, so `lpc=2500` is an
+  error at once.
+- **A mark that never came is not measured**: `not measured` in the terminal, `value: null` in the JSON, exit code 1. Never 0
+  and never a pass. The page is watched until 4 s after it has loaded, a little longer in `audit`.
+- The median of the `--runs` is compared, and a run without the mark counts as the slowest. So a mark that came in one run
+  of three is not measured either.
+- `audit` opens the page in WebKit on this computer, without the app. A mark that waits for the native bridge does not come
+  there: measure it with `vitals` on a phone.
+- The names in the budget go into the log of the job, the JSON and `junit.xml`: no names or numbers of users in them.
+
+`vitals --json` has them in `markChecks`, `audit` in `checks`, and `markTimes` in a row has the time of each run. The prefix
+and these fields may still change before 1.0. `parseBudgets` and `checkBudgets` of the library know the Web Vitals only.
+
+Covered by tests: the script of the page with the User Timing of Node.js, the commands with stand-ins for the phone and for
+Playwright. Not yet run on a phone or in a real WebKit.
+
 ### In CI: after a form, on a slow network, without one
 
 `audit keyboard` and `audit screen` can bring the page to a state before they look:

@@ -2,8 +2,9 @@
 
 import { findProfile } from '../core/device-profile.ts';
 import { auditBudget, type BudgetCheck } from '../node/budget-audit.ts';
+import { parseBudgetSpec } from '../node/mark-budgets.ts';
 import { withoutSecrets } from '../node/redact.ts';
-import { COLLECTOR, parseBudgets } from '../node/vitals-lab.ts';
+import { collectorFor } from '../node/vitals-lab.ts';
 import { describeLab, withLab } from './audit-lab.ts';
 import { pageName, reportAudit } from './audit-report.ts';
 import type { CliContext } from './context.ts';
@@ -42,7 +43,8 @@ export const auditSpeed = async (
 
     refuseForeign(values);
 
-    const budgets = parseBudgets(spec);
+    const { metrics, marks } = parseBudgetSpec(spec);
+    const initScripts = [collectorFor([...marks.keys()])];
     const opening = openingOf(address, ctx);
     const profile = findProfile(values.device ?? DEFAULT_DEVICE);
     const throttle = cfg.throttle ?? 'none';
@@ -52,12 +54,12 @@ export const auditSpeed = async (
         .filter(Boolean)
         .join('-');
 
-    if (Object.keys(budgets).length === 0) {
+    if (Object.keys(metrics).length === 0 && marks.size === 0) {
         throw new Error('Expected --budget with a metric and its limit, such as lcp=2500');
     }
 
     return reportAudit({ ctx, subject: 'budget', name, url: opening.url }, () =>
-        withLab(opening, { ctx, profile, throttle, initScripts: [COLLECTOR] }, async (work) => {
+        withLab(opening, { ctx, profile, throttle, initScripts }, async (work) => {
             const lab = describeLab(profile, work.lab);
             const network = throttle === 'none' ? '' : `, ${throttle} simulated`;
 
@@ -71,7 +73,8 @@ export const auditSpeed = async (
             const { ok, row, checks } = await auditBudget({
                 url: opening.url,
                 open: work.open,
-                budgets,
+                budgets: metrics,
+                marks,
                 runs,
                 log: progress,
                 signal: work.signal,

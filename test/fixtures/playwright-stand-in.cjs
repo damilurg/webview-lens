@@ -481,6 +481,7 @@ class Page extends EventEmitter {
         return {
             performance: {
                 now,
+                mark: (name) => report({ entryType: 'mark', name, startTime: now() }),
                 getEntriesByType: (type) => seen.filter(({ entryType }) => entryType === type),
             },
             PerformanceObserver: class {

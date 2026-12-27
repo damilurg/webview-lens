@@ -1,5 +1,5 @@
-// `audit --budget`: the Web Vitals of a page in the WebKit lab against the budgets of `vitals`, with
-// its collector. Each run is a first visit: a context of its own, without cache or cookies. What this
+// `audit --budget`: the Web Vitals and marks of a page in the WebKit lab against the budgets of `vitals`,
+// with its collector. Each run is a first visit: a context of its own, without cache or cookies. What this
 // WebKit does not measure is `n/a`: never 0, and never a pass.
 
 import { type Decoder, parseJson, rec, str } from '../shared/decode.ts';
@@ -7,9 +7,11 @@ import { METRIC_NAMES, type MetricName } from '../shared/thresholds.ts';
 import { sleep } from '../shared/utils.ts';
 import type { LabPage } from './drivers/playwright/lab.ts';
 import { whenLoaded } from './lab-setup.ts';
+import { judgeMarks, type MarkBudgets } from './mark-budgets.ts';
 import {
     type BudgetThresholds,
     decodeLabRun,
+    formatMark,
     formatMetric,
     type LabRow,
     type LabRun,
@@ -66,7 +68,8 @@ export interface Measured {
 }
 
 export interface BudgetCheck {
-    readonly metric: MetricName;
+    /** A Web Vital, or `mark:` and the name of a mark. */
+    readonly metric: string;
     readonly status: 'pass' | 'fail' | 'n/a';
     /** null: not measured. */
     readonly value: number | null;
@@ -139,6 +142,8 @@ export interface AuditBudgetOptions {
         Pick<LabPage, 'evaluate' | 'quiet' | 'status' | 'closed' | 'isRouted' | 'close'>
     >;
     budgets: BudgetThresholds;
+    /** Of the page's own marks. The page has to be opened with `collectorFor` their names. */
+    marks?: MarkBudgets;
     /** The median counts. */
     runs: number;
     /** After the page is quiet, for late paints and shifts. Default: 4000, as in `vitals`. */
@@ -166,6 +171,7 @@ export const auditBudget = async ({
     url,
     open,
     budgets,
+    marks = new Map(),
     runs,
     settleMs = 4000,
     log,
@@ -173,6 +179,7 @@ export const auditBudget = async ({
 }: AuditBudgetOptions): Promise<BudgetAudit> => {
     const path = new URL(url).pathname;
     const readings: Reading[] = [];
+    const names = [...marks.keys()];
     let isRouted = false;
 
     for (let turn = 1; turn <= runs; turn += 1) {
@@ -205,14 +212,15 @@ export const auditBudget = async ({
             const run = isRouted ? { ...reading.run, ttfb: null } : reading.run;
 
             readings.push({ ...reading, run });
-            log?.(
-                `  #${turn}: ${METRIC_NAMES.filter((metric) => budgets[metric] !== undefined)
-                    .map(
-                        (metric) =>
-                            `${metric} ${formatMetric(metric, summarizeRuns(path, [run])[metric])}`,
-                    )
-                    .join(', ')}`,
-            );
+            const seen = [
+                ...METRIC_NAMES.filter((metric) => budgets[metric] !== undefined).map(
+                    (metric) =>
+                        `${metric} ${formatMetric(metric, summarizeRuns(path, [run])[metric])}`,
+                ),
+                ...names.map((name, at) => `mark:${name} ${formatMark(run.markTimes?.[at])}`),
+            ];
+
+            log?.(`  #${turn}: ${seen.join(', ')}`);
         } finally {
             await page.close();
         }
@@ -221,9 +229,14 @@ export const auditBudget = async ({
     const row = summarizeRuns(
         path,
         readings.map(({ run }) => run),
+        [],
+        names,
     );
     const supported = readings[0]?.supported ?? [];
-    const checks = judgeBudgets({ values: row, supported, isRouted }, budgets);
+    const checks: readonly BudgetCheck[] = [
+        ...judgeBudgets({ values: row, supported, isRouted }, budgets),
+        ...judgeMarks(row.markTimes, marks),
+    ];
 
     if (checks.every(({ status }) => status === 'n/a')) {
         throw new Error(

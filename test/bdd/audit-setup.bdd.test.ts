@@ -98,6 +98,44 @@ describe('Feature: a CI job fails on a page that is too slow', { concurrency: 3 
         });
     });
 
+    it('Given a budget for a mark of the page, When the mark comes in time, late or never, Then only the first is a pass, and the reports name it', async () => {
+        await inProject(async (project, origin, read) => {
+            const audit = (spec: string, name: string) =>
+                run(
+                    [
+                        `${origin}/marks`,
+                        ...['--budget', spec, '--runs', '1', '--name', name],
+                        ...['--json', '--artifacts', 'out'],
+                    ],
+                    project,
+                );
+            const [inTime, late] = await Promise.all([
+                audit('mark:bridge-ready=20000', 'in time'),
+                audit('mark:bridge-ready=100,mark:auth-ready=20000', 'late'),
+            ]);
+            const checksOf = (stdout: string) =>
+                list(rec)(rec(parseJson(stdout))?.checks)?.map(({ metric, status }) => [
+                    metric,
+                    status,
+                ]);
+            const xml = read('budget-late-iphone-16-pro', 'junit.xml');
+
+            assert.equal(inTime.code, 0, inTime.stderr);
+            assert.deepEqual(checksOf(inTime.stdout), [['mark:bridge-ready', 'pass']]);
+            assert.match(inTime.stderr, /#1: mark:bridge-ready \d+ ms/);
+            assert.match(inTime.stderr, /✓ mark:bridge-ready: \d+ ms, within 20000 ms/);
+
+            assert.equal(late.code, 1, late.stderr);
+            assert.deepEqual(checksOf(late.stdout), [
+                ['mark:bridge-ready', 'fail'],
+                ['mark:auth-ready', 'fail'],
+            ]);
+            assert.match(late.stderr, /✗ mark:auth-ready: not measured/);
+            assert.match(xml, /tests="2" failures="2" errors="0" skipped="0"/);
+            assert.match(xml, /name="mark:bridge-ready"><failure message="\d+ ms, over the budget/);
+        });
+    });
+
     it('Given the budget and the network of the config, Then they count as for vitals, and the report says that the network is simulated', async () => {
         await inProject(async (project, origin, read) => {
             fs.writeFileSync(
@@ -286,7 +324,8 @@ describe('The flags of a prepared page', () => {
                         [[...budget, '--element', '#a'], /--element is for audit screen/],
                         [[...budget, '--cpu', '4'], /--cpu is not supported here/],
                         [[...budget, '--interact', '5'], /--interact is not supported here/],
-                        [['--budget', 'speed=1'], /Unknown budget metric "speed"/],
+                        [['--budget', 'speed=1'], /Unknown budget metric "speed".*mark:speed/],
+                        [['--budget', 'mark:speed'], /Invalid budget value "" for mark:speed/],
                         [['--budget', ','], /Expected --budget with a metric/],
                         [['screen', '--throttle', 'slow'], /--throttle "slow"/],
                         [['screen', '--press', ''], /Expected --press/],

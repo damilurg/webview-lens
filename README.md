@@ -173,6 +173,7 @@ npx webview-lens vitals / /events "/event/42" \
 
 - Measures median **LCP** (with element), **FCP**, **CLS** (with shifts ≥ 0.01), **INP** (with `--interact <s>`), **TTFB**, **Long Tasks**, **JS Heap** (Android), and custom `performance.mark` entries.
 - Exits with code `1` when any `--budget` threshold is exceeded — ready for CI and device farms.
+- `--budget mark:bridge-ready=500` is for a mark that your page sets itself (`performance.mark('bridge-ready')`). One that never came is not measured, and the job fails. [Recipes](docs/recipes.md#in-ci-a-budget-for-a-mark-of-your-page)
 - On iOS WKWebView, metrics unsupported by WebKit are honestly marked as `n/a`.
 - Measure a production build (`npm run build && npm start`), not a dev server.
 

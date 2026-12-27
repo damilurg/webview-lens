@@ -92,6 +92,32 @@ describe('measureVitals', () => {
         assert.equal(result.origin, 'https://stand.example.test');
     });
 
+    it('follows the marks it is asked for, with the script of the page, and says in the row what each run gave', async () => {
+        const scripts: string[] = [];
+        const lines: string[] = [];
+        const { driver } = fakeDriver(
+            [
+                JSON.stringify({ lcp: 1, fcp: 1, cls: 0, inp: null, ttfb: 1, markTimes: [480] }),
+                'null',
+            ],
+            { addInitScript: async (source) => void scripts.push(source) },
+        );
+        const { rows } = await measureVitals({
+            driver,
+            paths: ['/'],
+            runs: 2,
+            settleMs: 0,
+            marks: ['bridge-ready'],
+            log: (line) => lines.push(line),
+        });
+
+        assert.equal(scripts.length, 1);
+        assert.match(scripts[0] ?? '', /\["bridge-ready"\]/);
+        assert.deepEqual(rows[0]?.markTimes, { 'bridge-ready': [480, null] });
+        assert.ok(lines.includes('  / #1: LCP 1 ms, CLS 0.000, mark:bridge-ready 480 ms'));
+        assert.ok(lines.includes('  / #2: LCP —, CLS —, mark:bridge-ready —'));
+    });
+
     it('tells in the log when the platform cannot throttle, and still measures', async () => {
         const lines: string[] = [];
         const { driver } = fakeDriver([run(100)], {}, 'ios');
