@@ -24,11 +24,7 @@ const batches = { batch: true, onDropped: metrics.recordDropped };
 
 const routes: Record<string, ReturnType<typeof toNodeHandler>> = {
     '/api/vitals': toNodeHandler(
-        createVitalsHandler({
-            ...batches,
-            recalculateRating: true,
-            onMetric: metrics.recordVital,
-        }),
+        createVitalsHandler({ ...batches, onMetric: metrics.recordVital }),
     ),
     '/api/timings': toNodeHandler(
         createTimingsHandler({ ...batches, onTiming: metrics.recordTiming }),

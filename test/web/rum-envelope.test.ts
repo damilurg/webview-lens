@@ -21,11 +21,12 @@ import {
     createVitalsHandler,
     parseTiming,
     parseVital,
-    type ParseOptions,
     type RejectReason,
+    type RumAggregatorOptions,
     type TimingMetric,
     toPrometheusText,
     type VitalMetric,
+    type VitalParseOptions,
 } from '../../src/rum/server.ts';
 import recorded from '../fixtures/rum-0.4.2.json' with { type: 'json' };
 
@@ -44,15 +45,21 @@ const spy = () => {
     };
 };
 
+type ServerOptions = VitalParseOptions & Pick<RumAggregatorOptions, 'totals'>;
+
+/** What the guide tells to set for a server that stores and shows what 0.4.2 did. */
+const AS_IN_0_4_2: ServerOptions = { scrubLegacy: false, recalculateRating: false, totals: false };
+
 /** A server with an aggregator, as in examples/rum/server.ts, that also keeps what its callbacks got. */
-const createServer = (options: ParseOptions = {}) => {
+const createServer = ({ totals, recalculateRating, ...options }: ServerOptions = {}) => {
     const stored: (VitalMetric | TimingMetric | ClientLogEntry)[] = [];
     const rejected: RejectReason[] = [];
-    const rum = createRumAggregator();
+    const rum = createRumAggregator(totals === undefined ? {} : { totals });
     const onReject = (reason: RejectReason) => void rejected.push(reason);
     const routes: Record<string, (request: Request) => Promise<Response>> = {
         '/api/vitals': createVitalsHandler({
             ...options,
+            ...(recalculateRating === undefined ? {} : { recalculateRating }),
             onReject,
             onMetric: (metric) => {
                 stored.push(metric);
@@ -178,13 +185,77 @@ describe('RUM envelope: 0.4.2 on either side', () => {
         assert.deepEqual(reportAsRecorded(), recorded.sent);
     });
 
-    it('bodies of a 0.4.2 client: the same answers, callbacks, snapshot and /metrics', async () => {
-        const server = createServer();
+    it('bodies of a 0.4.2 client, the defaults switched off: the same answers, callbacks, snapshot and /metrics', async () => {
+        const server = createServer(AS_IN_0_4_2);
 
         assert.deepEqual(await server.post(recorded.sent, HEADERS), recorded.statuses);
         assert.deepEqual(server.stored, recorded.received);
         assert.deepEqual(server.snapshot(), recorded.snapshot);
         assert.equal(toPrometheusText(server.snapshot()), recorded.metrics.join('\n'));
+    });
+
+    it('bodies of a 0.4.2 client by default: cleaned, rated here and with sums', async () => {
+        const server = createServer();
+        const wrong = {
+            endpoint: '/api/vitals',
+            body: { name: 'LCP', value: 9000, rating: 'good', path: '/' },
+        };
+        const statuses = await server.post([...recorded.sent, wrong], HEADERS);
+        const page = { path: '/user/:id/a_b', context: { env: 'android-webview', release: '1.0' } };
+        const headers = { userAgent: 'UA/1.0', referer: 'https://a.example.test/user/:id' };
+        // An e-mail in a tag is cut, a tag that names the user is dropped.
+        const context = { ...page.context, plan: '[redacted]' };
+
+        // The name of the fifth has a phone number in it.
+        assert.deepEqual(statuses, [204, 204, 204, 204, 400, 204, 204, 204]);
+        assert.deepEqual(server.stored, [
+            {
+                ...page,
+                context,
+                name: 'LCP',
+                value: 1234.5,
+                rating: 'good',
+                navigationType: 'navigate',
+            },
+            { ...page, context, name: 'CLS', value: 0, rating: 'good' },
+            { ...page, context, name: 'TTFB', value: 900, rating: 'needs-improvement' },
+            { ...page, context, name: 'bridge.init', duration: 42.5 },
+            {
+                ...headers,
+                message: 'token=[redacted] https://a.example.test/p',
+                fields: {
+                    ...page,
+                    context,
+                    source: 'window.error',
+                    stack: 'Error\n    at f (https://a.example.test/a.js:1:2)',
+                    file: 'https://a.example.test/a.js',
+                    line: 1,
+                    column: 2,
+                },
+            },
+            // Fields of its own are not in the schema.
+            { ...headers, message: 'own fields', fields: { ...page, context } },
+            { name: 'LCP', value: 9000, rating: 'poor', path: '/' },
+        ]);
+
+        const { vitals, overflow } = server.snapshot();
+
+        assert.deepEqual(
+            vitals.map(({ name, sum, good }) => [name, sum, good]),
+            [
+                ['LCP', 1234.5, 1],
+                ['CLS', 0, 1],
+                ['TTFB', 900, 0],
+                ['LCP', 9000, 0],
+            ],
+        );
+        assert.deepEqual(overflow, {
+            vitals: 0,
+            timings: 0,
+            errors: 0,
+            unsupported: 0,
+            dropped: 0,
+        });
     });
 
     it('bodies with an envelope pass the checks of 0.4.2: its fields are all there, within its limits', () => {
@@ -232,7 +303,7 @@ describe('RUM envelope: 0.4.2 on either side', () => {
     });
 
     it("an error report's own `schema`, `release` or `unsupported` is not taken for an envelope", async () => {
-        const server = createServer();
+        const server = createServer({ scrubLegacy: false });
         const own = {
             message: 'm',
             schema: 'shop/2',
@@ -245,6 +316,17 @@ describe('RUM envelope: 0.4.2 on either side', () => {
         const { message, ...fields } = own;
 
         assert.deepEqual(server.stored, [{ message, fields, userAgent: null, referer: null }]);
+    });
+
+    it('an error of other code than ours that names no page gets none', async () => {
+        const server = createServer();
+        const body = { message: 'm', line: 7, path: 5, context: 'none', extra: 'x' };
+
+        assert.deepEqual(await server.post([{ endpoint: '/api/client-log', body }]), [204]);
+        assert.deepEqual(server.stored, [
+            { message: 'm', fields: { line: 7 }, userAgent: null, referer: null },
+        ]);
+        assert.deepEqual(server.snapshot().errors, [{ path: '/', env: 'unknown', count: 1 }]);
     });
 });
 
@@ -597,7 +679,7 @@ describe('RUM envelope: no personal data, query, token or bridge data is stored'
         );
     });
 
-    it('scrubLegacy does the same for a client without an envelope, and is off by default', async () => {
+    it('the same by default for a client without an envelope; `scrubLegacy: false` takes it as it is', async () => {
         const legacy = [
             ...recorded.sent,
             ...LEAKY_ERRORS.map((report) => ({
@@ -606,7 +688,7 @@ describe('RUM envelope: no personal data, query, token or bridge data is stored'
                 body: { ...report, path: '/u/anna@example.test?x', context: { deep: { a: 1 } } },
             })),
         ];
-        const server = createServer({ scrubLegacy: true });
+        const server = createServer();
         const statuses = await server.post(legacy, HEADERS);
 
         // Only the timing with a phone number in its name is refused.
@@ -615,9 +697,31 @@ describe('RUM envelope: no personal data, query, token or bridge data is stored'
             [4],
         );
         assert.doesNotMatch(JSON.stringify(server.stored), LEAKS);
-        assert.equal(
-            parseTiming({ name: '4111111111', duration: 1, path: '/' })?.name,
-            '4111111111',
+
+        const named = { name: '4111111111', duration: 1, path: '/' };
+
+        assert.equal(parseTiming(named), null);
+        assert.equal(parseTiming(named, { scrubLegacy: false })?.name, '4111111111');
+    });
+
+    it('the user agents of phones pass whole', async () => {
+        const agents = [
+            'Mozilla/5.0 (Linux; Android 14; SM-S918B Build/UP1A.231005.007; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/126.0.6478.122 Mobile Safari/537.36',
+            'Mozilla/5.0 (Linux; Android 11; M2101K7AG Build/RKQ1.201022.002; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.6099.230 Mobile Safari/537.36 Shop/5.12.0 (build 51200)',
+            'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Shop/5.12.0',
+            'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/21F79 Instagram 334.0.4.32.98 (iPhone14,5; iOS 17_5; en_US; en; scale=3.00; 1170x2532)',
+            'Dalvik/2.1.0 (Linux; U; Android 13; 2201116SG Build/TKQ1.221114.001)',
+        ];
+        const server = createServer();
+
+        for (const agent of agents) {
+            await server.post([{ endpoint: '/api/client-log', body: { message: 'm' } }], {
+                'user-agent': agent,
+            });
+        }
+        assert.deepEqual(
+            server.stored.map((entry) => ('userAgent' in entry ? entry.userAgent : undefined)),
+            agents,
         );
     });
 

@@ -109,11 +109,11 @@ export const server = http.createServer((req, res) => {
 
 <!-- /example -->
 
-Exported series (default prefix `webview_lens`): `webview_lens_vital_samples_total` (counter), `webview_lens_vital_good_rate`, `webview_lens_vital_quantile` and `webview_lens_timing_quantile` (gauges with a `quantile` label), `webview_lens_client_errors_total` (counter). Events with an [envelope](#envelope-versioned-events-without-personal-data) add an `environment` label and `webview_lens_vital_unsupported_total` (counter). For several servers, releases and sums see [below](#several-servers-releases-and-windows-of-time).
+Exported series (default prefix `webview_lens`): `webview_lens_vital_samples_total` (counter), `webview_lens_vital_good_rate`, `webview_lens_vital_quantile` and `webview_lens_timing_quantile` (gauges with a `quantile` label), `webview_lens_client_errors_total` (counter), and the [counters that add up over servers](#with-prometheus). Events with an [envelope](#envelope-versioned-events-without-personal-data) add an `environment` label and `webview_lens_vital_unsupported_total` (counter). For several servers, releases and sums see [below](#several-servers-releases-and-windows-of-time).
 
 ## Envelope: versioned events without personal data
 
-`envelope` is optional. Without it a reporter sends exactly what it always did. With it every event says where it comes from, and carries only the fields of its schema.
+`envelope` is optional, because only you know your `environment` and `release`. Without it a reporter sends exactly what it always did. With it every event says where it comes from, and carries only the fields of its schema.
 
 | Field         | Value                                                                                                                                                                                                                                                     |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -129,7 +129,7 @@ The aggregator keeps the numbers of each `environment` apart, and `/metrics` get
 
 ### What is cut
 
-In the page before sending, and again on the server, because anyone can post to the endpoint:
+With an envelope in the page before sending, and always on the server, because anyone can post to the endpoint:
 
 - **Path:** the query and hash; parts that look like values (numbers, keys, e-mails, encoded names) become `:id`. Your own template (`path: () => '/event/:id'`) stays as it is.
 - **Errors:** only `source`, `message`, `stack`, `file`, `line` and `column` are sent. Other fields, a bridge's answer for one, are dropped: put tags into `context`.
@@ -142,7 +142,7 @@ It cannot recognise a person's name or an address in plain words (`Bridge: Anna 
 
 ### Old clients and servers
 
-- A client without an envelope and a newer server: as before. `scrubLegacy: true` on `createVitalsHandler`, `createTimingsHandler` and `createClientLogHandler` cleans such bodies the same way; it is off by default, because it changes what you store.
+- A client without an envelope and a newer server: accepted, and cleaned on the server the same way. `scrubLegacy: false` on `createVitalsHandler`, `createTimingsHandler` and `createClientLogHandler` stores such bodies as they are, which 0.4.2 did; see [Moving from 0.4.2](#moving-from-042).
 - A client with an envelope and an older server: accepted, the vitals and timings without the new fields. Such a server does not know `environment`, so **update the server first** if you send `lab` or `synthetic`.
 - An envelope adds about 150 bytes to an event. With ten long `context` tags the body may pass the default `maxBytes` of 2 KiB: raise it on the handler.
 
@@ -215,7 +215,7 @@ About 1.8 KB gzipped, only for a page that uses it. Covered by tests with a stan
 
 ## Ingestion: what the server turns away
 
-The endpoints are public: anyone can post to them. The handlers always check the method (`405`), the size (`413`) and every field (`400`). The options below are for the rest. Each is off by default and works on its own, on `createVitalsHandler`, `createTimingsHandler` and `createClientLogHandler`:
+The endpoints are public: anyone can post to them. The handlers always check the method (`405`), the size (`413`) and every field (`400`). Vitals are rated by their value, not by what the body says. The options below are for the rest. The limits are off by default, and each works on its own, on `createVitalsHandler`, `createTimingsHandler` and `createClientLogHandler`:
 
 ```ts
 import { createRateLimiter, createVitalsHandler } from 'webview-lens/rum/server';
@@ -230,18 +230,17 @@ const guard = {
 
 export const POST = createVitalsHandler({
     ...guard,
-    recalculateRating: true,
     onMetric: (metric) => store(metric, { signal: AbortSignal.timeout(4000) }),
 });
 ```
 
-| Option              | Answer                   | `onRefused`    | What it does                                                                                                     |
-| ------------------- | ------------------------ | -------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `onlyFrom`          | `403`                    | `origin`       | Takes events only from pages of these origins: one, a list, a predicate, or `*` for any that names itself        |
-| `rateLimit`         | `429` with `Retry-After` | `rate-limit`   | Limits requests of one sender                                                                                    |
-| `authorize`         | `403`                    | `unauthorized` | Your own check of the request: anything but `true` is a no                                                       |
-| `timeout`           | `503`                    | `timeout`      | Milliseconds one request may wait for your callbacks in all, a whole batch, `authorize` and `rateLimit` included |
-| `recalculateRating` |                          |                | Vitals only: the rating comes from the value and the web.dev thresholds, not from the body                       |
+| Option              | Answer                   | `onRefused`    | What it does                                                                                                              |
+| ------------------- | ------------------------ | -------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `onlyFrom`          | `403`                    | `origin`       | Takes events only from pages of these origins: one, a list, a predicate, or `*` for any that names itself                 |
+| `rateLimit`         | `429` with `Retry-After` | `rate-limit`   | Limits requests of one sender                                                                                             |
+| `authorize`         | `403`                    | `unauthorized` | Your own check of the request: anything but `true` is a no                                                                |
+| `timeout`           | `503`                    | `timeout`      | Milliseconds one request may wait for your callbacks in all, a whole batch, `authorize` and `rateLimit` included          |
+| `recalculateRating` |                          |                | Vitals only, on by default: the rating comes from the value and the web.dev thresholds. `false` keeps the one in the body |
 
 The first three are asked in this order, before the body is read. A request that is turned away reaches no `onMetric`, `onTiming`, `onLog` or `onDropped`, and its events are not remembered as received. After a `503` the callback may already be at work; [see below](#a-slow-storage). `onReject` still gets the broken bodies.
 
@@ -258,7 +257,7 @@ It stops other sites, not scripts: `curl` writes any `Origin` it likes.
 `createRateLimiter({ max, windowMs, key, maxKeys })`: a sender may make `max` requests at once, and what was used comes back evenly over `windowMs` (a minute by default). Broken bodies count, a batch counts as one request.
 
 - **Who is a sender** is up to `key`. Without it everyone shares one limit. Behind a proxy take the header that the proxy itself sets; a client can write `X-Forwarded-For` as it likes. Without a proxy, `toNodeHandler(handler, { addressHeader: 'x-client-address' })` puts the address of the connection under that name and replaces what the client sent.
-- **Start high.** Phones of one mobile operator often share an address. Look at `onRefused` before you lower the number.
+- **Start high.** Phones of one mobile operator often share an address, which is why there is no limit by default. Look at `onRefused` before you lower the number.
 - **It lives in the memory of one process** and remembers 10 000 senders. With several instances, or serverless, give your own function over a shared storage: `rateLimit: async (request) => secondsToWait`, 0 lets the request through.
 
 `createDelivery` waits as long as `Retry-After` asks (an hour at most) and then a pause of its own, and sends the same batch again. Reporters without the queue send an event once, so with `429` it is lost.
@@ -282,11 +281,10 @@ Covered by tests: 8000 random and broken bodies, and 3000 requests over 50 conne
 
 ## Several servers, releases and windows of time
 
-`webview_lens_vital_quantile` is the p75 of one process, over the last `maxSamplesPerSeries` values of a series. With several servers it cannot be put together: **the average of their p75 is not the p75 of all users**. What can be added up is counts, sums and histograms, and the options below give them. Each is off by default, and without them `snapshot()` and `/metrics` are what they were:
+`webview_lens_vital_quantile` is the p75 of one process, over the last `maxSamplesPerSeries` values of a series. With several servers it cannot be put together: **the average of their p75 is not the p75 of all users**. What can be added up is counts, sums and histograms. Counts and sums are there by default, the rest is asked for:
 
 ```ts
 const rum = createRumAggregator({
-    totals: true,
     histogram: true,
     maxPaths: 30,
     maxReleases: 5,
@@ -296,7 +294,7 @@ const rum = createRumAggregator({
 
 | Option        | Default  | What it does                                                                                                                                                                                                               |
 | ------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `totals`      | `false`  | `sum` of the values and the number of `good` ones for each series, and `overflow`: events that found no room under `maxSeries`                                                                                             |
+| `totals`      | `true`   | `sum` of the values and the number of `good` ones for each series, and `overflow`: events that found no room under `maxSeries`                                                                                             |
 | `histogram`   | `false`  | Counts values by [buckets](#the-p75-of-all-users) as well, for a p75 over several servers. Gives `sum` too                                                                                                                 |
 | `maxPaths`    | no limit | Paths that keep their names. Events of any further path are counted under `path="other"`, so numbers for all pages stay whole                                                                                              |
 | `maxReleases` | 0        | Tells releases apart, with a `release` label, for this many of them. One more removes the release not heard from for the longest time. Needs `release` in the [envelope](#envelope-versioned-events-without-personal-data) |
@@ -305,7 +303,7 @@ const rum = createRumAggregator({
 
 ### With Prometheus
 
-`totals: true` adds counters: `webview_lens_vital_sum` and `_count`, `webview_lens_vital_good_total`, `webview_lens_timing_sum` and `_count`, `webview_lens_series_overflow_total{family}`. Prometheus adds them up over servers and cuts time itself, so `windowMs` is not needed for it. The share of good LCP over the last hour, for each release:
+By default there are counters: `webview_lens_vital_sum` and `_count`, `webview_lens_vital_good_total`, `webview_lens_timing_sum` and `_count`, `webview_lens_series_overflow_total{family}`. Prometheus adds them up over servers and cuts time itself, so `windowMs` is not needed for it. The share of good LCP over the last hour, for each release:
 
 ```text
   sum by (release) (rate(webview_lens_vital_good_total{name="LCP",environment="production"}[1h]))
@@ -430,7 +428,7 @@ Covered by tests with synthetic visits and stand-ins for adb and the page; not r
 ### What the numbers cannot say
 
 - A p75 of a few dozen events jumps by itself. Look at `count` before you compare releases, or let [`rum compare`](#is-the-new-release-slower-rum-compare) do it.
-- `good` is the rating of the page; `recalculateRating: true` on `createVitalsHandler` takes it from the value.
+- `good` is by the web.dev thresholds, from the value. With `recalculateRating: false` on `createVitalsHandler` it is what the page said.
 - One absurd value from a stranger spoils a sum and the mean, but moves the share of good ones and the p75 by one event.
 
 Covered by tests: events spread at random over three aggregators give the same numbers as one that got them all, and every quantile is within the error above, with the rule of `histogram_quantile` written out in the test. Not checked with a real Prometheus, on separate machines or under production load.
@@ -465,11 +463,7 @@ const batches = { batch: true, onDropped: metrics.recordDropped };
 
 const routes: Record<string, ReturnType<typeof toNodeHandler>> = {
     '/api/vitals': toNodeHandler(
-        createVitalsHandler({
-            ...batches,
-            recalculateRating: true,
-            onMetric: metrics.recordVital,
-        }),
+        createVitalsHandler({ ...batches, onMetric: metrics.recordVital }),
     ),
     '/api/timings': toNodeHandler(
         createTimingsHandler({ ...batches, onTiming: metrics.recordTiming }),
@@ -501,13 +495,13 @@ export const metricsServer = http.createServer((req, res) => void scrape(req, re
 ### Whose numbers are kept
 
 - Only `production`, `lab` and `synthetic` by default. Events of `preview` and `development` are left out even when a page sends them; `collect: ['production', 'preview']` changes that.
-- An event without an [envelope](#envelope-versioned-events-without-personal-data) does not say where it was measured, so it is left out too. `defaultEnvironment: 'production'` takes such events as real users; set `scrubLegacy: true` on the handlers with it.
+- An event without an [envelope](#envelope-versioned-events-without-personal-data) does not say where it was measured, so it is left out too. `defaultEnvironment: 'production'` takes such events as real users.
 - What was left out is counted: `stats().skipped`, `webview_lens_events_skipped_total{environment}`. If nothing arrives, look there first.
 - In Prometheus each environment has metric names and `maxSeries` of its own: `webview_lens_vital_bucket` for real users, `webview_lens_lab_vital_bucket`, `webview_lens_synthetic_vital_bucket`. A query that forgets the environment cannot mix them.
 
 ### Prometheus
 
-`createPrometheusSink` takes `prefix` and the [options of the aggregator](#several-servers-releases-and-windows-of-time) without the windows; `totals` and `histogram` are on. Set `maxPaths`: each series is about 130 in Prometheus. `handler` answers `GET /metrics`, `text()` gives the same as text.
+`createPrometheusSink` takes `prefix` and the [options of the aggregator](#several-servers-releases-and-windows-of-time) without the windows; `histogram` is on. Set `maxPaths`: each series is about 130 in Prometheus. `handler` answers `GET /metrics`, `text()` gives the same as text.
 
 - **Keep `/metrics` to yourself.** Your pages and traffic are in it. The example has it on a port of its own.
 - **It needs a process that stays.** Where each request may get a new one (serverless, edge), the counters begin from nothing every time: use a sink that is pushed to.
@@ -558,6 +552,35 @@ const storage: MetricsSink = {
 - Where a process sleeps between requests, give `flush()` to `waitUntil`.
 
 Covered by tests: pages, two servers, a storage and the scrape over local HTTP, with the storage down, silent and losing its answers; 20 000 events while a storage is silent; the text of `/metrics` against the rules of the format; the module with nothing but the globals of the web; and that every metric and label of the dashboard is in `/metrics`. Not checked: a real Prometheus and Grafana, a real edge runtime, production load.
+
+## Moving from 0.4.2
+
+Pages need no change: what the reporters of 0.4.2 send is taken as before. On the server three things are now on by default. Each has a switch, and with all three set as below the server stores and shows what 0.4.2 did:
+
+```ts
+const rum = createRumAggregator({ totals: false });
+
+const vitals = createVitalsHandler({ scrubLegacy: false, recalculateRating: false, onMetric });
+const timings = createTimingsHandler({ scrubLegacy: false, onTiming });
+const clientLog = createClientLogHandler({ scrubLegacy: false, onLog });
+```
+
+**Personal data is cut** from every event, also from pages without an [envelope](#envelope-versioned-events-without-personal-data) (`scrubLegacy`). [What is cut](#what-is-cut) has the rules. Look at these before you update:
+
+- **The error log** keeps `message`, `source`, `stack`, `file`, `line`, `column`, `path` and `context`. Other fields of your own are gone: put the short ones into `context`. A message is cut at 1000 characters and a stack at 4000, also with a higher `maxValueLength`.
+- **Paths:** `/event/12345` becomes `/event/:id`, in your callback and in the `path` label of `/metrics`. If your pages report real paths and not a template, a dashboard gets new series and the old ones end.
+- **Tags** such as `userId`, `email` or `phone` are left out of `context`. If you need to tell users apart, that is a decision to make with `scrubLegacy: false`, not a default.
+- **A timing** with a long number, an e-mail or a token in its name is answered `400` and goes to `onReject`.
+
+**The rating comes from the value** (`recalculateRating`). Pages with `web-vitals` or the reporters rate by the same thresholds, so for them nothing changes; a rating that does not fit its value is replaced.
+
+**`/metrics` and `snapshot()` have more in them** (`totals`), and what was there stays as it was: three more lines for each Web Vital of a page, two for each timing, and five of `webview_lens_series_overflow_total`, which are there from the start. A test of your own that compares a whole `snapshot()` or an empty `/metrics` will notice.
+
+`parseVital` and `parseTiming` have the same defaults and switches as the handlers.
+
+Off as before, because only you can choose them: the [limits](#ingestion-what-the-server-turns-away) on who may post and how often, histograms, and `environment` and `release` of the envelope.
+
+Covered by tests with bodies, answers and `/metrics` recorded from 0.4.2; not tried on a server with real users.
 
 ## Note on iOS WKWebView Metrics
 

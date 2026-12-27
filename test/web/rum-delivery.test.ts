@@ -28,6 +28,7 @@ import {
     createTimingsHandler,
     createVitalsHandler,
     type DroppedEvents,
+    type ParseOptions,
     type RejectReason,
     type TimingMetric,
     toPrometheusText,
@@ -42,7 +43,10 @@ const envelope: EnvelopeOptions = { environment: 'production', release: '1.4.0' 
 type Stored = VitalMetric | TimingMetric | ClientLogEntry;
 
 /** The three handlers with an aggregator, and what their callbacks got. */
-const createServer = ({ batch = true }: Pick<BatchOptions, 'batch'> = {}) => {
+const createServer = ({
+    batch = true,
+    scrubLegacy = true,
+}: Pick<BatchOptions, 'batch'> & ParseOptions = {}) => {
     const stored: Stored[] = [];
     const dropped: DroppedEvents[] = [];
     const rejected: RejectReason[] = [];
@@ -57,6 +61,7 @@ const createServer = ({ batch = true }: Pick<BatchOptions, 'batch'> = {}) => {
     };
     const options = {
         batch,
+        scrubLegacy,
         onReject: (reason: RejectReason) => void rejected.push(reason),
         onDropped: (lost: DroppedEvents) => {
             dropped.push(lost);
@@ -372,7 +377,7 @@ describe('RUM delivery: what was given up is counted, on the page and on the ser
 
         rum.recordDropped({ counts: {} });
         assert.equal('dropped' in rum.snapshot(), false);
-        assert.equal(toPrometheusText(rum.snapshot()), '');
+        assert.doesNotMatch(toPrometheusText(rum.snapshot()), /_dropped_total/);
         rum.recordDropped({ counts: { refused: 2 } });
         rum.recordDropped({ counts: { refused: 3 } });
         assert.deepEqual(rum.snapshot().dropped, [{ reason: 'refused', env: 'unknown', count: 5 }]);
@@ -936,7 +941,7 @@ describe('RUM delivery: servers and clients of 0.4.2', () => {
     });
 
     it('a server with `batch` answers clients of 0.4.2 as it always did', async () => {
-        const server = createServer();
+        const server = createServer({ scrubLegacy: false });
         const headers = {
             referer: 'https://a.example.test/user/12345?t=1',
             'user-agent': 'UA/1.0',

@@ -31,15 +31,14 @@ describe('createRumAggregator ring buffer & Prometheus escaping', () => {
         assert.equal(agg.snapshot().vitals.length, 0);
     });
 
-    it('escapes Prometheus label values; an empty aggregator renders nothing', () => {
+    it('escapes Prometheus label values', () => {
         assert.equal(escapePromLabel('a"b\\c\nd'), 'a\\"b\\\\c\\nd');
-        assert.equal(toPrometheusText(createRumAggregator().snapshot()), '');
     });
 });
 
 describe('Prometheus counter naming', () => {
     it('exposes the vital sample counter with the _total suffix', () => {
-        const aggregator = createRumAggregator();
+        const aggregator = createRumAggregator({ totals: false });
 
         aggregator.recordVital({ name: 'LCP', value: 1000, rating: 'good', path: '/' });
 

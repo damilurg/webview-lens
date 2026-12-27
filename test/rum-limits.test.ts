@@ -5,11 +5,17 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { createRumAggregator, parseTiming, parseVital } from '../src/rum/server.ts';
+import {
+    createRumAggregator,
+    type ParseOptions,
+    parseTiming,
+    parseVital,
+} from '../src/rum/server.ts';
 
-const vital = (over: Record<string, unknown>) =>
+const vital = (over: Record<string, unknown>, options?: ParseOptions) =>
     parseVital(
         JSON.parse(JSON.stringify({ name: 'LCP', value: 1, rating: 'good', path: '/', ...over })),
+        options,
     );
 
 describe('RUM parsers: what is refused', () => {
@@ -56,7 +62,13 @@ describe('RUM parsers: what is refused', () => {
     });
 
     it('a navigation type over 40 characters or of the wrong type refuses the report', () => {
-        assert.equal(vital({ navigationType: 'n'.repeat(40) })?.navigationType, 'n'.repeat(40));
+        assert.equal(vital({ navigationType: 'reload' })?.navigationType, 'reload');
+        // One the schema does not know is left out, and kept only for a body taken as it is.
+        assert.equal(vital({ navigationType: 'n'.repeat(40) })?.navigationType, undefined);
+        assert.equal(
+            vital({ navigationType: 'n'.repeat(40) }, { scrubLegacy: false })?.navigationType,
+            'n'.repeat(40),
+        );
         assert.equal(vital({ navigationType: 'n'.repeat(41) }), null);
         assert.equal(vital({ navigationType: 5 }), null);
     });

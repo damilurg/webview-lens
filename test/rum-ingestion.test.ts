@@ -72,18 +72,17 @@ afterEach(() => {
     mock.restoreAll();
 });
 
-describe('RUM ingestion: without the options nothing changes', () => {
-    it('any origin, any rate, a slow callback and the rating of the page are taken', async () => {
+describe('RUM ingestion: the limits are off by default', () => {
+    it('any origin, any rate and a slow callback are taken', async () => {
         const { handler, stored, rejected, refused } = start({
             onMetric: async (metric) => {
                 await wait(20);
                 stored.push(metric);
             },
         });
-        const wrong = JSON.stringify({ ...lcp, value: 9000, rating: 'good' });
         const answers = await Promise.all(
             Array.from({ length: 200 }, () =>
-                handler(post(wrong, { origin: 'https://evil.example.test' })),
+                handler(post(LCP, { origin: 'https://evil.example.test' })),
             ),
         );
 
@@ -92,11 +91,10 @@ describe('RUM ingestion: without the options nothing changes', () => {
             assert.deepEqual([...answer.headers], []);
         }
         assert.equal(stored.length, 200);
-        assert.equal(stored[0]?.rating, 'good');
         assert.deepEqual([rejected, refused], [[], []]);
     });
 
-    it('clients of 0.4.2 are taken as before by handlers with every option on', async () => {
+    it('clients of 0.4.2 are taken as before by handlers with every limit on', async () => {
         const stored: unknown[] = [];
         const keep = (event: unknown) => void stored.push(event);
         const guard: GuardOptions = {
@@ -105,10 +103,16 @@ describe('RUM ingestion: without the options nothing changes', () => {
             authorize: (request) => request.headers.get('cookie') === 'sid=1',
             timeout: 1000,
         };
+        const asSent = { scrubLegacy: false };
         const routes: Record<string, (request: Request) => Promise<Response>> = {
-            '/api/vitals': createVitalsHandler({ ...guard, onMetric: keep }),
-            '/api/timings': createTimingsHandler({ ...guard, onTiming: keep }),
-            '/api/client-log': createClientLogHandler({ ...guard, onLog: keep }),
+            '/api/vitals': createVitalsHandler({
+                ...guard,
+                ...asSent,
+                recalculateRating: false,
+                onMetric: keep,
+            }),
+            '/api/timings': createTimingsHandler({ ...guard, ...asSent, onTiming: keep }),
+            '/api/client-log': createClientLogHandler({ ...guard, ...asSent, onLog: keep }),
         };
         const headers = {
             origin: SITE,
@@ -587,8 +591,8 @@ describe('RUM ingestion: a slow storage', () => {
 });
 
 describe('RUM ingestion: the rating', () => {
-    it('`recalculateRating`: by the value, at and around each threshold, in a batch too', async () => {
-        const { send, stored } = start({ recalculateRating: true, batch: true });
+    it('is that of the value, at and around each threshold, in a batch too', async () => {
+        const { send, stored } = start({ batch: true });
         const values = METRIC_NAMES.flatMap((name) => {
             const [good, poor] = THRESHOLDS[name];
 
@@ -616,13 +620,18 @@ describe('RUM ingestion: the rating', () => {
         const { rating: _rating, ...rest } = lcp;
 
         for (const body of [rest, { ...rest, rating: 'great' }]) {
-            assert.equal(parseVital(body, { recalculateRating: true }), null);
+            assert.equal(parseVital(body), null);
         }
-        assert.equal(parseVital({ ...lcp, value: 9000 })?.rating, 'good');
-        assert.equal(
-            parseVital({ ...lcp, value: 9000 }, { recalculateRating: true })?.rating,
-            'poor',
-        );
+    });
+
+    it('`recalculateRating: false` keeps the rating of the page', async () => {
+        const slow = { ...lcp, value: 9000, rating: 'good' };
+        const { send, stored } = start({ recalculateRating: false });
+
+        assert.equal(await send(JSON.stringify(slow)), 204);
+        assert.equal(stored[0]?.rating, 'good');
+        assert.equal(parseVital(slow, { recalculateRating: false })?.rating, 'good');
+        assert.equal(parseVital(slow)?.rating, 'poor');
     });
 });
 

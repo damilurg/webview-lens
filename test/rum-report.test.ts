@@ -105,9 +105,9 @@ const at = (now: number) => mock.timers.enable({ apis: ['Date'], now });
 
 afterEach(() => mock.timers.reset());
 
-describe('an aggregator without the new options', () => {
-    it('gives what it gave: no sums, no releases, no word about series without room', () => {
-        const rum = createRumAggregator({ maxSeries: 1 });
+describe('an aggregator with `totals: false` and no other option', () => {
+    it('gives what 0.4.2 gave: no sums, no releases, no word about series without room', () => {
+        const rum = createRumAggregator({ totals: false, maxSeries: 1 });
 
         rum.recordVital(ofRelease('1.4.0'));
         rum.recordVital(ofRelease('1.5.0', { value: 3000, rating: 'needs-improvement' }));
@@ -155,8 +155,39 @@ describe('an aggregator without the new options', () => {
 });
 
 describe('totals', () => {
+    it('are on by default and only add lines: those of 0.4.2 stay as they were, in their order', () => {
+        const record = (rum: RumAggregator): string => {
+            const dice = createDice(5);
+
+            for (let event = 0; event < 200; event += 1) recordRandom(dice, [rum]);
+
+            return toPrometheusText(rum.snapshot());
+        };
+        const isAdded = (line: string): boolean =>
+            /webview_lens_(?:(?:vital|timing)(?:_sum|_count)?[ {]|vital_good_total|series_overflow_total)/.test(
+                line,
+            );
+        const lines = record(createRumAggregator()).split('\n');
+
+        assert.equal(
+            lines.filter((line) => !isAdded(line)).join('\n'),
+            record(createRumAggregator({ totals: false })),
+        );
+        assert.ok(lines.some(isAdded));
+        // Histograms are 130 lines for each series, so they are asked for.
+        assert.ok(!lines.some((line) => line.includes('_bucket')));
+    });
+
+    it('a server that got nothing yet says so, so that Prometheus sees the counters start at 0', () => {
+        assert.match(
+            toPrometheusText(createRumAggregator().snapshot()),
+            /^webview_lens_series_overflow_total\{family="vitals"\} 0$/m,
+        );
+        assert.equal(toPrometheusText(createRumAggregator({ totals: false }).snapshot()), '');
+    });
+
     it('adds sums, good ones and what found no room to the snapshot', () => {
-        const rum = createRumAggregator({ totals: true, maxSeries: 1 });
+        const rum = createRumAggregator({ maxSeries: 1 });
 
         rum.recordVital(vital({ value: 1000 }));
         rum.recordVital(vital({ value: 5000, rating: 'poor' }));
@@ -185,7 +216,7 @@ describe('totals', () => {
     });
 
     it('/metrics has counters that Prometheus can add up over servers', async () => {
-        const rum = createRumAggregator({ totals: true, maxSeries: 1, maxReleases: 2 });
+        const rum = createRumAggregator({ maxSeries: 1, maxReleases: 2 });
 
         rum.recordVital(ofRelease('1.5.0', { value: 1200 }));
         rum.recordVital(ofRelease('1.5.0', { value: 4800, rating: 'poor' }));

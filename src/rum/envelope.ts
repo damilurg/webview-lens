@@ -1,8 +1,8 @@
 // The versioned envelope of a RUM event: where it comes from, and what may be in it at all. Built in
 // the page, checked again on the server. Pure, no DOM and no Node APIs.
 //
-// It is opt-in: a reporter without `envelope` sends what it always sent, and a body without `schema`
-// is read as before.
+// It is opt-in: a reporter without `envelope` sends what it always sent, and the server takes a body
+// without `schema` too. It cleans both, unless `scrubLegacy: false` says otherwise.
 
 import {
     CONTEXT_KEY_PATTERN,

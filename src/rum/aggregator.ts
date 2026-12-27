@@ -29,7 +29,7 @@ export interface RumAggregatorOptions {
     /**
      * Adds to `snapshot()` and `/metrics` what can be added up over several servers: the sum of the
      * values and the number of good ones; and how many events found no room under `maxSeries`.
-     * Default false.
+     * Default true.
      */
     totals?: boolean;
     /**
@@ -68,9 +68,9 @@ export interface VitalSummary extends SeriesPlace {
     p50: number;
     p75: number;
     p95: number;
-    /** Only with `totals` or `histogram`. */
+    /** Not with `totals: false` unless there is a `histogram`. */
     sum?: number;
-    /** Only with `totals`: events rated good. */
+    /** Events rated good. Not with `totals: false`. */
     good?: number;
     /** Only with `histogram`. */
     buckets?: HistogramBuckets;
@@ -82,7 +82,7 @@ export interface TimingSummary extends SeriesPlace {
     p50: number;
     p75: number;
     p95: number;
-    /** Only with `totals` or `histogram`. */
+    /** Not with `totals: false` unless there is a `histogram`. */
     sum?: number;
     /** Only with `histogram`. */
     buckets?: HistogramBuckets;
@@ -96,7 +96,7 @@ export interface RumSnapshot {
     unsupported?: UnsupportedCounter[];
     /** Only when a queue of a page (`createDelivery`) told that it gave up events. */
     dropped?: DroppedCounter[];
-    /** Only with `totals`. */
+    /** Not with `totals: false`. */
     overflow?: SeriesOverflow;
 }
 
@@ -204,7 +204,7 @@ const isAtLeastOne = (value: number): boolean => Number.isFinite(value) && value
 export const createRumAggregator = ({
     maxSamplesPerSeries = 1000,
     maxSeries = 200,
-    totals = false,
+    totals = true,
     histogram = false,
     maxPaths = Infinity,
     maxReleases = 0,
@@ -518,7 +518,7 @@ const pushBuckets = (
 
 /**
  * Counters, so unlike the quantiles they can be added up over servers and over time. Nothing for a
- * snapshot without `totals` and `histogram`.
+ * snapshot without `totals` and `histogram`, one of 0.4.2 too.
  */
 const pushTotals = (
     lines: string[],

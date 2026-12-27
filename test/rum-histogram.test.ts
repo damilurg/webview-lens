@@ -183,22 +183,23 @@ describe('buckets', () => {
     });
 
     it('are in reports and the snapshot only with `histogram`', () => {
-        const [off, on] = [createRumAggregator({ totals: true }), ...createServers(1)];
+        const on = createRumAggregator({ histogram: true, totals: false });
+        const off = createRumAggregator();
 
         for (const rum of [off, on]) {
-            rum?.recordVital(vital({ value: 1000 }));
-            rum?.recordVital(vital({ value: 1001 }));
-            rum?.recordVital(vital({ value: 5000 }));
-            rum?.recordTiming({ name: 'bridge_init', duration: 40, path: '/' });
+            rum.recordVital(vital({ value: 1000 }));
+            rum.recordVital(vital({ value: 1001 }));
+            rum.recordVital(vital({ value: 5000 }));
+            rum.recordTiming({ name: 'bridge_init', duration: 40, path: '/' });
         }
 
         assert.doesNotMatch(JSON.stringify([off.report(), off.snapshot()]), /buckets/);
-        assert.deepEqual(on?.report().vitals[0]?.buckets, { '1024': 2, '5311.85': 1 });
-        assert.deepEqual(on?.snapshot().vitals[0]?.buckets, { '1024': 2, '5311.85': 1 });
-        assert.deepEqual(on?.snapshot().timings[0]?.buckets, { '41.4989': 1 });
-        assert.equal(on?.snapshot().vitals[0]?.sum, 7001);
-        assert.equal(on?.snapshot().vitals[0]?.good, undefined);
-        assert.equal(on?.snapshot().overflow, undefined);
+        assert.deepEqual(on.report().vitals[0]?.buckets, { '1024': 2, '5311.85': 1 });
+        assert.deepEqual(on.snapshot().vitals[0]?.buckets, { '1024': 2, '5311.85': 1 });
+        assert.deepEqual(on.snapshot().timings[0]?.buckets, { '41.4989': 1 });
+        assert.equal(on.snapshot().vitals[0]?.sum, 7001);
+        assert.equal(on.snapshot().vitals[0]?.good, undefined);
+        assert.equal(on.snapshot().overflow, undefined);
     });
 
     it('a report, a snapshot and a merged report are not changed by what comes later', () => {

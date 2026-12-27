@@ -175,8 +175,8 @@ export const parseContext = (input: unknown): Record<string, string> | undefined
 
 export interface ParseOptions {
     /**
-     * Also clean bodies without an envelope, from clients that do not send one. Default false: they
-     * are read as before.
+     * Also clean bodies without an envelope, from clients that do not send one. Default true: false
+     * takes them as they are, as 0.4.2 did.
      */
     scrubLegacy?: boolean;
 }
@@ -184,7 +184,7 @@ export interface ParseOptions {
 export interface VitalParseOptions extends ParseOptions {
     /**
      * Rates the value here, by the thresholds of web.dev, and does not trust the rating in the body.
-     * Default false: the rating of the page is kept.
+     * Default true: false keeps the rating of the page, as 0.4.2 did.
      */
     recalculateRating?: boolean;
 }
@@ -200,7 +200,7 @@ interface PageFields extends Partial<RumEnvelope> {
 /** The common part of a body, and whether it is held to the schema. null: broken. */
 const parsePage = (
     input: Record<string, unknown>,
-    { scrubLegacy = false }: ParseOptions,
+    { scrubLegacy = true }: ParseOptions = {},
 ): { page: PageFields; isClean: boolean } | null => {
     const { path } = input;
     const envelope = parseEnvelope(input);
@@ -240,7 +240,7 @@ const parseUnsupported = (
 /** A metric from `createVitalsReporter`, or null for anything else. */
 export const parseVital = (
     input: unknown,
-    { recalculateRating = false, ...options }: VitalParseOptions = {},
+    { recalculateRating = true, ...options }: VitalParseOptions = {},
 ): VitalMetric | null => {
     if (!isRecord(input)) return null;
 
@@ -563,8 +563,8 @@ export const createVitalsHandler = ({
     onMetric,
     onReject,
     allowOrigin,
-    scrubLegacy = false,
-    recalculateRating = false,
+    scrubLegacy = true,
+    recalculateRating = true,
     batch = false,
     onDropped,
     maxBytes = 2 * 1024,
@@ -598,7 +598,7 @@ export const createTimingsHandler = ({
     onTiming,
     onReject,
     allowOrigin,
-    scrubLegacy = false,
+    scrubLegacy = true,
     batch = false,
     onDropped,
     maxBytes = 2 * 1024,
@@ -625,22 +625,24 @@ const cleanAddress = (address: string): string => {
 };
 
 /** The fields of an error report that is held to the schema, as in the page; null: broken. */
-const parseErrorReport = (
-    body: Record<string, unknown>,
-    options: ParseOptions,
-): Record<string, unknown> | null => {
+const parseErrorReport = (body: Record<string, unknown>): Record<string, unknown> | null => {
     const { path } = body;
-    // Without an envelope it may come from other code than ours: what does not fit is left out.
-    const page =
-        parseEnvelope(body) === undefined
-            ? {
-                  path: sanitizePath(typeof path === 'string' ? toRouteTemplate(path) : '/'),
-                  context: parseContext(body.context) ?? undefined,
-              }
-            : {};
-    const parsed = parsePage({ ...body, ...page }, options);
+    const fields = cleanErrorFields(body, scrubOnServer);
 
-    return parsed && { ...parsed.page, ...cleanErrorFields(body, scrubOnServer) };
+    if (parseEnvelope(body) !== undefined) {
+        const parsed = parsePage(body);
+
+        return parsed && { ...parsed.page, ...fields };
+    }
+
+    // It may come from other code than ours: what does not fit is left out, and no page is made up.
+    const context = cleanContext(parseContext(body.context) ?? undefined, scrubOnServer);
+
+    return {
+        ...(typeof path === 'string' ? { path: sanitizePath(toRouteTemplate(path)) } : {}),
+        ...(context ? { context } : {}),
+        ...fields,
+    };
 };
 
 export interface ClientLogEntry {
@@ -671,7 +673,7 @@ export const createClientLogHandler = ({
     onLog,
     onReject,
     allowOrigin,
-    scrubLegacy = false,
+    scrubLegacy = true,
     batch = false,
     onDropped,
     maxBytes = 16 * 1024,
@@ -696,7 +698,7 @@ export const createClientLogHandler = ({
             if (!isRecord(body) || Object.keys(body).length > maxFields) return null;
 
             const isClean = scrubLegacy || parseEnvelope(body) !== undefined;
-            const report = isClean ? parseErrorReport(body, { scrubLegacy }) : body;
+            const report = isClean ? parseErrorReport(body) : body;
 
             if (report === null) return null;
 
