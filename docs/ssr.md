@@ -31,7 +31,9 @@ What this gives an SSR app for free:
   iOS), so session-dependent rendering works as on the stand.
 - **`Set-Cookie` from your server** lands on the stand's domain: login flows rendered locally keep
   working in the app.
-- **Redirects** (`Location: http://localhost:3000/login`) are rewritten back to the stand origin.
+- **Redirects** to the local server itself are rewritten back to the stand origin, by either scheme and any name of
+  this computer on that port: `http://localhost:3000/login`, and `https://localhost:3000/login`, as Next.js writes it
+  with `--forwarded`. A redirect to any other address stays as it is.
 - **Native bridge, User-Agent, safe areas and app-injected scripts** stay real: the WebView never
   leaves the stand origin.
 

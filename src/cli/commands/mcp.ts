@@ -624,6 +624,8 @@ export const createJsRunner = ({
 
 export const mcp = async (ctx: CliContext): Promise<void> => {
     releaseForwardsOnExit();
+    // The agent may close its end before it has read everything: that is how it stops the server.
+    terminal.onReaderGone(() => process.exit(0));
 
     const inspect = async () => {
         const driver = await ctx.selectDriver();

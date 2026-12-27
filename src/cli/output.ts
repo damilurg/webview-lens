@@ -13,9 +13,17 @@ export interface Output {
     json(value: object): void;
     /** Resolves once everything written to stdout has left the process. */
     flush(): Promise<void>;
+    /**
+     * For a program that reads this one: `leave` runs when it stopped reading stdout. A closed stderr
+     * is no reason to end. Any other failure of the two is an error, as it is without this call.
+     */
+    onReaderGone(leave: () => void): void;
     /** A table on stdout (vitals results). */
     table(rows: Record<string, Record<string, string>>): void;
 }
+
+/** How a pipe with nobody at its other end answers a write; Windows may say EOF. */
+const READER_GONE: ReadonlySet<string | undefined> = new Set(['EPIPE', 'EOF']);
 
 export const terminal: Output = {
     line: (text = '') => {
@@ -34,6 +42,17 @@ export const terminal: Output = {
         new Promise((resolve) => {
             process.stdout.write('', () => resolve());
         }),
+    onReaderGone: (leave) => {
+        const throwOther = (error: NodeJS.ErrnoException) => {
+            if (!READER_GONE.has(error.code)) throw error;
+        };
+
+        process.stderr.on('error', throwOther);
+        process.stdout.on('error', (error) => {
+            throwOther(error);
+            leave();
+        });
+    },
     table: (rows) => {
         console.table(rows);
     },

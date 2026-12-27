@@ -105,7 +105,7 @@ export const serveOrigin = async (
 ): Promise<void> => {
     const mapper = createUrlMapper({ remote, local, remoteBase, localBase });
     const forwarded = forwardedHeaders ? forwardedHeadersFor(mapper) : undefined;
-    const { host: localHost, protocol: localProtocol, port: localPort } = new URL(local);
+    const { port: localPort } = new URL(local);
     const socketPorts = [...hmrPorts, Number(localPort)];
     const cookies = createLabCookies(context);
     let isLocalDownReported = false;
@@ -150,12 +150,7 @@ export const serveOrigin = async (
 
         if (!location) return { refused: `answered ${status} without a Location` };
 
-        const target = new URL(mapper.toRemote(location), url);
-
-        // Next.js with X-Forwarded-Proto names its own host with the scheme of the stand.
-        if (target.host === localHost) target.protocol = localProtocol;
-
-        const to = mapper.toRemote(target.href);
+        const to = mapper.toRemote(new URL(mapper.toRemote(location), url).href);
 
         if (!isHttpUrl(to)) {
             return {

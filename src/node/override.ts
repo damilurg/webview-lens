@@ -13,6 +13,7 @@ import { bool, type Decoder, num, oneOf, parseJson, someOf, str } from '../share
 import {
     bestEffort,
     errorMessage,
+    isHttpUrl,
     isRecord,
     stripTrailingSlashes,
     toWebSocketUrl,
@@ -210,6 +211,28 @@ const joinWithBoundary = (prefix: string, rest: string, hasBase: boolean): strin
     return prefix + rest;
 };
 
+/** How a server on this computer names itself: with `0.0.0.0` or `[::]` when told to listen on every address. */
+const THIS_COMPUTER: ReadonlySet<string> = new Set([
+    'localhost',
+    '127.0.0.1',
+    '[::1]',
+    '0.0.0.0',
+    '[::]',
+]);
+
+const effectivePort = ({ port, protocol }: URL): string =>
+    port || (protocol === 'https:' ? '443' : '80');
+
+/**
+ * Whether an address is that of the local server, whatever scheme and name it gives itself: Next.js
+ * with X-Forwarded-Proto redirects to https://localhost:3000, where nothing answers a phone.
+ */
+const isSameServer = (target: URL, local: URL): boolean =>
+    isHttpUrl(target.href) &&
+    (target.hostname === local.hostname ||
+        (THIS_COMPUTER.has(target.hostname) && THIS_COMPUTER.has(local.hostname))) &&
+    (target.port === local.port || effectivePort(target) === effectivePort(local));
+
 /** Maps URLs and redirect Locations between remote (+ optional subpath) and local (+ optional subpath). */
 export const createUrlMapper = ({
     remote,
@@ -223,6 +246,7 @@ export const createUrlMapper = ({
     const lBase = normalizeBasePath(localBase);
     const remotePrefix = remoteOrigin + rBase;
     const localPrefix = localOrigin + lBase;
+    const localUrl = URL.parse(localOrigin);
 
     const matchesRemote = (url: string): boolean => hasBoundary(url, remotePrefix);
 
@@ -232,9 +256,23 @@ export const createUrlMapper = ({
         return joinWithBoundary(localPrefix, url.slice(remotePrefix.length), Boolean(lBase));
     };
 
+    /** An absolute address of the local server as `local` writes it; anything else as it is. */
+    const asLocal = (url: string): string => {
+        // Both can have one name, with different schemes.
+        if (hasBoundary(url, remoteOrigin)) return url;
+
+        const target = URL.parse(url);
+
+        return target && localUrl && isSameServer(target, localUrl)
+            ? localOrigin + target.pathname + target.search + target.hash
+            : url;
+    };
+
     const toRemote = (url: string): string => {
-        if (hasBoundary(url, localPrefix)) {
-            return joinWithBoundary(remotePrefix, url.slice(localPrefix.length), Boolean(rBase));
+        const own = hasBoundary(url, localPrefix) ? url : asLocal(url);
+
+        if (hasBoundary(own, localPrefix)) {
+            return joinWithBoundary(remotePrefix, own.slice(localPrefix.length), Boolean(rBase));
         }
         if (rBase !== lBase && url.startsWith('/') && !url.startsWith('//')) {
             if (!lBase) return rBase + url;

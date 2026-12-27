@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 
@@ -1001,23 +1003,24 @@ describe('run_js', () => {
 });
 
 /** `webview-lens mcp` as a process without adb anywhere: tools must still answer, with what is missing. */
+const mcpArgs = (flags: readonly string[]) => [
+    path.resolve(import.meta.dirname, '../src/cli.ts'),
+    'mcp',
+    '--platform',
+    'android',
+    ...flags,
+];
+const MCP_PROCESS = {
+    timeout: 30_000,
+    env: { HOME: import.meta.dirname, USERPROFILE: import.meta.dirname, PATH: '' },
+};
+const startMcp = (flags: readonly string[]) => spawn(process.execPath, mcpArgs(flags), MCP_PROCESS);
 const runMcp = (flags: readonly string[], lines: readonly string[]) => {
-    const { status, stdout, stderr } = spawnSync(
-        process.execPath,
-        [
-            path.resolve(import.meta.dirname, '../src/cli.ts'),
-            'mcp',
-            '--platform',
-            'android',
-            ...flags,
-        ],
-        {
-            encoding: 'utf8',
-            timeout: 30_000,
-            env: { HOME: import.meta.dirname, USERPROFILE: import.meta.dirname, PATH: '' },
-            input: [...lines, ''].join('\n'),
-        },
-    );
+    const { status, stdout, stderr } = spawnSync(process.execPath, mcpArgs(flags), {
+        ...MCP_PROCESS,
+        encoding: 'utf8',
+        input: [...lines, ''].join('\n'),
+    });
     const replies = stdout
         .trim()
         .split('\n')
@@ -1059,6 +1062,100 @@ describe('webview-lens mcp as a process', () => {
             assert.equal(reply.result.content.length, 1);
         }
     });
+
+    /** The agent goes away in the way `leave` does it, after the first answer. */
+    const leftBy = async (
+        leave: (server: ReturnType<typeof startMcp>) => void,
+        flags: readonly string[] = [],
+    ) => {
+        const server = startMcp(flags);
+        const errors: Buffer[] = [];
+
+        // The server may be gone before it has read everything.
+        server.stdin.on('error', () => undefined);
+        server.stderr.on('data', (chunk: Buffer) => errors.push(chunk));
+        server.stdin.write(`${request(1, 'tools/list')}\n`);
+        await once(server.stdout, 'data');
+        leave(server);
+
+        const [code, signal] = await once(server, 'exit');
+
+        return { code, signal, stderr: Buffer.concat(errors).toString() };
+    };
+
+    it('the agent closes every pipe: it ends with 0 and prints nothing', async () => {
+        const quiet = { code: 0, signal: null, stderr: '' };
+
+        assert.deepEqual(
+            await leftBy(({ stdin, stdout }) => {
+                stdout.destroy();
+                stdin.end();
+            }),
+            quiet,
+            'nothing asked',
+        );
+        assert.deepEqual(
+            await leftBy(({ stdin, stdout }) => {
+                stdin.end(`${request(2, 'tools/call', { name: 'doctor' })}\n`);
+                stdout.destroy();
+            }),
+            quiet,
+            'an answer under way',
+        );
+        assert.deepEqual(
+            await leftBy(({ stdin, stdout }) => {
+                // More than a pipe holds, and nobody reads it.
+                stdout.pause();
+                stdin.write(`${request(2, 'tools/list')}\n`.repeat(500));
+                setTimeout(() => {
+                    stdout.destroy();
+                    stdin.end();
+                }, 300);
+            }),
+            quiet,
+            'answers that were not read',
+        );
+    });
+
+    it('the agent stops reading and leaves stdin open: it does not stay behind', async () => {
+        assert.deepEqual(
+            await leftBy(({ stdin, stdout }) => {
+                stdout.destroy();
+                stdin.write(`${request(2, 'tools/list')}\n`);
+            }),
+            { code: 0, signal: null, stderr: '' },
+        );
+    });
+
+    it('nobody reads stderr: the tools go on answering', async () => {
+        const server = startMcp(['--allow-js']);
+
+        server.stderr.destroy();
+        server.stdin.end(`${request(1, 'tools/list')}\n${request(2, 'tools/list')}\n`);
+
+        const [chunks, [code]] = await Promise.all([server.stdout.toArray(), once(server, 'exit')]);
+
+        assert.equal(Buffer.concat(chunks).toString().trim().split('\n').length, 2);
+        assert.equal(code, 0);
+    });
+
+    it(
+        'an answer that cannot be written for another reason is still an error',
+        { skip: !fs.existsSync('/dev/full') },
+        () => {
+            const full = fs.openSync('/dev/full', 'w');
+            const { status, stderr } = spawnSync(process.execPath, mcpArgs([]), {
+                ...MCP_PROCESS,
+                encoding: 'utf8',
+                input: `${request(1, 'tools/list')}\n`,
+                stdio: ['pipe', full, 'pipe'],
+            });
+
+            fs.closeSync(full);
+            assert.equal(status, 1);
+            assert.match(stderr, /ENOSPC/);
+        },
+    );
 
     it('without --allow-js there is no tool that runs code', () => {
         const { replies } = runMcp(
