@@ -87,7 +87,7 @@ describe('iOS MITM proxy plain HTTP', () => {
             local: 'http://127.0.0.1:1',
             port: 0,
             host: '127.0.0.1',
-            ca: generateRootCa(),
+            ca: generateRootCa({ host: 'stand.example.test' }),
             logger: { request: () => undefined, error: () => undefined },
         });
 
@@ -181,7 +181,7 @@ describe('iOS proxy self-checks', () => {
             local: 'http://127.0.0.1:1',
             port: 0,
             host: '127.0.0.1',
-            ca: generateRootCa(),
+            ca: generateRootCa({ host: 'stand.example.test' }),
             logger: { request: () => undefined, error: () => undefined },
         });
 

@@ -16,7 +16,7 @@ Usage
   webview-lens audit [url] --budget <spec>  whether the page shows itself in time in that WebKit
   webview-lens rum compare <file…>         whether a release is slower for real users than another
   webview-lens reproduce <file…>           a page that got slower for real users, measured on your phone
-  webview-lens cert [options]              serve local Root CA profile (.mobileconfig) for iOS setup
+  webview-lens cert [remove] [options]     the certificate of a stand for dev on an iPhone: install or remove it
   webview-lens doctor                      what blocks the connection to the phone; exits 1 when something does
   webview-lens mcp [options]               MCP server for coding agents, over stdin and stdout
 
@@ -60,6 +60,13 @@ dev
   --proxy-port <n>        HTTPS MITM proxy port for iOS dev / cert (8888)
   --link-port <n>         port of the DevTools link (3300, env DEVTOOLS_LINK_PORT)
   Enter reloads the page on the phone, Ctrl+C exits.
+
+cert
+  --remote <url>    the stand it is for (or "remote" of the config): good for that host only, for a year
+  Serves the profile (.mobileconfig) for the iPhone until Ctrl+C. dev makes the certificate too and says when
+  it is about to end.
+  cert remove       deletes it with its key from this computer; --all: those of all stands. The profile on the
+                    iPhone is removed there: Settings → General → VPN & Device Management
 
 vitals
   paths             screens to open (default: /)

@@ -18,7 +18,7 @@ import { createUrlMapper } from '../../src/node/override.ts';
 describe('Feature: iOS Selective HTTPS MITM dev override (macOS + Windows)', () => {
     describe('Scenario: Zero-dependency X.509 v3 Root CA and SAN leaf certificate generation', () => {
         it('Given a remote host stand.example.test, When Root CA and leaf cert are generated, Then Node X509Certificate verifies chain, CA flag, SAN host match and iOS mobileconfig XML', () => {
-            const ca = generateRootCa('webview-lens Test CA');
+            const ca = generateRootCa({ host: 'stand.example.test' });
             const leaf = generateLeafCert('stand.example.test', ca);
 
             const caCert = new crypto.X509Certificate(ca.certPem);

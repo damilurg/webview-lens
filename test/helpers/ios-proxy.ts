@@ -9,7 +9,7 @@ import { type CertPair, generateRootCa } from '../../src/node/drivers/ios/certs.
 export const STAND = 'stand.example.test';
 
 /** One CA for all tests of a file: generating a key takes longer than most of them. */
-export const testCa: CertPair = generateRootCa('webview-lens Test CA');
+export const testCa: CertPair = generateRootCa({ host: STAND });
 
 export const listen = async (server: net.Server): Promise<number> => {
     server.listen(0, '127.0.0.1');

@@ -107,6 +107,11 @@ export {
     ensureRootCa,
     generateLeafCert,
     generateRootCa,
+    listRootCas,
+    removeRootCas,
+    type RootCaOptions,
+    type StoredRootCa,
+    type EnsureRootCaOptions,
 } from './drivers/ios/certs.ts';
 export {
     type ClientFrameResult,

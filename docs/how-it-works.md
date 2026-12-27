@@ -78,6 +78,6 @@ With `--budget mark:<name>=<ms>` it also observes the `performance.mark` entries
 - **Inspector & DevTools (`iwdp.ts`, `wip-cdp-bridge.ts`, `devtools-bridge.ts`)**: discovers or auto-starts
   `ios_webkit_debug_proxy`, accepts Chrome DevTools WebSocket connections over an RFC 6455 codec (`src/node/ws-server.ts`),
   and translates CDP ↔ WebKit Inspector Protocol (WIP) bidirectionally.
-- **Selective HTTPS MITM (`certs.ts`, `mitm-proxy.ts`)**: generates a local ECDSA P-256 X.509 v3 Root CA and per-host
+- **Selective HTTPS MITM (`certs.ts`, `mitm-proxy.ts`)**: generates a local ECDSA P-256 X.509 v3 Root CA for each stand (a year, that host only) and
   SAN leaf certificates with zero external binaries, serves an Apple `.mobileconfig` profile with a terminal QR code
   (`src/node/qr.ts`), and intercepts only the configured `--remote` hostname while passing all other traffic through raw TCP `CONNECT`. Answers are streamed; what it takes on at once is limited (`mitm-limits.ts`, [the numbers](ios.md#what-the-proxy-takes-on-at-once)).

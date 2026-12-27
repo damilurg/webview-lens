@@ -20,7 +20,15 @@ import {
     type OverrideLogger,
     type UrlMapper,
 } from '../../override.ts';
-import { buildIosMobileConfig, type CertPair, ensureRootCa, generateLeafCert } from './certs.ts';
+import {
+    buildIosMobileConfig,
+    type CertPair,
+    ensureRootCa,
+    generateLeafCert,
+    hasUntiedCa,
+    nameOfCa,
+    rootCaNotes,
+} from './certs.ts';
 import {
     createAdmission,
     createDestinationGuard,
@@ -130,7 +138,10 @@ export const shouldInterceptHost = (host: string, targetHost: string): boolean =
     host.toLowerCase() === targetHost.toLowerCase();
 
 /** Classifies TLS handshake errors into actionable iOS certificate/pinning diagnostics. */
-export const classifyTlsError = (error: Error): string => {
+export const classifyTlsError = (
+    error: Error,
+    caName = 'the webview-lens certificate of this stand',
+): string => {
     const msg = error.message || String(error);
 
     if (
@@ -140,7 +151,7 @@ export const classifyTlsError = (error: Error): string => {
         // little to a person; name the alert and the fix instead.
         const alert = msg.match(/alert ([a-z ]+?)(?::|$)/i)?.[1]?.trim() ?? 'certificate rejected';
 
-        return `iOS does not trust the proxy certificate (TLS alert: ${alert}). On the iPhone: Settings → General → About → Certificate Trust Settings → turn on "webview-lens Local CA" (install it first from http://<mac-ip>:<proxy-port>/). An app with SSL pinning rejects it too: use a test build without pinning.`;
+        return `iOS does not trust the proxy certificate (TLS alert: ${alert}). On the iPhone: Settings → General → About → Certificate Trust Settings → turn on "${caName}" (install it first from http://<mac-ip>:<proxy-port>/). An app with SSL pinning rejects it too: use a test build without pinning.`;
     }
     if (/ECONNRESET|socket hang up/i.test(msg)) {
         return `iOS closed the TLS handshake (${msg}). Check Certificate Trust Settings and verify SSL Pinning is disabled in the test build.`;
@@ -355,7 +366,9 @@ export interface IosMitmProxyOptions {
     forwardedHeaders?: boolean;
     /** Cookies and tokens for a `local` on another computer (see `OverrideOptions.allowCredentials`). */
     allowCredentials?: boolean;
+    /** A CA of your own. Default: the one of this stand in `certDir`, made when there is none. */
     ca?: CertPair;
+    /** Where the CAs of the stands are. Default: `~/.webview-lens/certs`. */
     certDir?: string;
     fetchImpl?: typeof fetch;
     logger?: OverrideLogger;
@@ -453,6 +466,25 @@ export interface ProxyInternals {
     lookup?: LookupAll;
 }
 
+/** The CA of the stand, and a word to the person when the iPhone needs something for it. */
+const loadRootCa = (
+    host: string,
+    origin: string,
+    dir: string | undefined,
+    logger: OverrideLogger,
+): CertPair => {
+    const rootCa = ensureRootCa({ host, ...(dir === undefined ? {} : { dir }) });
+
+    for (const note of rootCaNotes(rootCa, origin)) logger.error(note);
+    if (hasUntiedCa(dir)) {
+        logger.error(
+            `The certificate of an earlier version is still on this computer. It is tied to no stand and not used any more. Remove it: webview-lens cert remove --remote ${origin}, then start this command again; and on the iPhone: Settings → General → VPN & Device Management → "webview-lens Local CA" → Remove Profile`,
+        );
+    }
+
+    return rootCa;
+};
+
 /** `startIosMitmProxy` for the commands, which ask about a device, and for tests with other limits. */
 export const startLimitedProxy = async (
     {
@@ -478,7 +510,8 @@ export const startLimitedProxy = async (
     const mapper = createUrlMapper({ remote, local, remoteBase, localBase });
     const targetHost = new URL(mapper.remoteOrigin).hostname;
     const localUrl = new URL(mapper.localOrigin);
-    const rootCa = ca ?? ensureRootCa(certDir);
+    const rootCa = ca ?? loadRootCa(targetHost, mapper.remoteOrigin, certDir, logger);
+    const caName = nameOfCa(rootCa.certPem);
     const leafCert = generateLeafCert(targetHost, rootCa);
     const mobileConfig = buildIosMobileConfig(rootCa.certPem);
     const sockets = createSocketSet();
@@ -813,7 +846,7 @@ export const startLimitedProxy = async (
         const hostHint = detectLanAddresses()[0] ?? 'localhost';
 
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-        res.end(certLandingPage(hostHint, port, mapper.remoteOrigin));
+        res.end(certLandingPage(hostHint, port, mapper.remoteOrigin, caName));
     });
 
     let connections = 0;
@@ -938,7 +971,7 @@ export const startLimitedProxy = async (
 
         tlsSocket.on('error', (error) => {
             // One rejected handshake per connection: Safari retries a lot, say it once a minute.
-            const message = classifyTlsError(error);
+            const message = classifyTlsError(error, caName);
             const now = Date.now();
 
             if (message !== lastTlsError || now - lastTlsErrorAt > 60_000) logger.error(message);

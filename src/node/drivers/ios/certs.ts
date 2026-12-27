@@ -1,11 +1,16 @@
 // Zero-dependency X.509 v3 Root CA and SAN leaf certificate generator (ECDSA P-256 + SHA-256)
 // for the iOS selective HTTPS MITM proxy, plus Apple .mobileconfig profile builder.
+//
+// Each stand has a CA of its own: it lasts a year and says that it is good for that host only (Name
+// Constraints, RFC 5280 §4.2.1.10), so its key is of no use for any other site.
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+
+import { isFile, listDirs } from '../../fs-utils.ts';
 
 export interface CertPair {
     certPem: string;
@@ -18,6 +23,7 @@ const OID_SKI = '2.5.29.14';
 const OID_KEY_USAGE = '2.5.29.15';
 const OID_SAN = '2.5.29.17';
 const OID_BASIC_CONSTRAINTS = '2.5.29.19';
+const OID_NAME_CONSTRAINTS = '2.5.29.30';
 const OID_AKI = '2.5.29.35';
 const OID_EXT_KEY_USAGE = '2.5.29.37';
 const OID_SERVER_AUTH = '1.3.6.1.5.5.7.3.1';
@@ -161,19 +167,17 @@ const signCertificate = ({
     issuerCn,
     subjectPublicKeyDer,
     issuerPrivateKey,
-    daysValid,
+    notAfter,
     extensions,
 }: {
     subjectCn: string;
     issuerCn: string;
     subjectPublicKeyDer: Buffer;
     issuerPrivateKey: crypto.KeyObject;
-    daysValid: number;
+    notAfter: Date;
     extensions: Buffer[];
 }): string => {
-    const now = Date.now();
-    const notBefore = new Date(now - 5 * 60 * 1000);
-    const notAfter = new Date(now + daysValid * 24 * 60 * 60 * 1000);
+    const notBefore = new Date(Date.now() - 5 * 60 * 1000);
     const algId = derSequence(derOid(OID_ECDSA_SHA256));
 
     const tbs = derSequence(
@@ -221,30 +225,108 @@ const computeSubjectKeyId = (spkiDer: Buffer): Buffer => {
     return crypto.createHash('sha1').update(pubKeyBytes).digest();
 };
 
-/** Generates a self-signed X.509 v3 Root CA certificate (ECDSA P-256, RFC 5280 / 5480 / 5758). */
-export const generateRootCa = (commonName = 'webview-lens Local CA'): CertPair => {
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** For the CA, and for the certificate it signs: Apple takes at most 398 days there. */
+const VALID_DAYS = 365;
+
+/** `dNSName` [2] or `iPAddress` [7] of a GeneralName; in a constraint an address comes with its mask. */
+const generalName = (host: string, isRange = false): Buffer => {
+    if (net.isIP(host) === 0) return derImplicit(2, Buffer.from(host, 'ascii'));
+
+    const bytes = net.isIPv4(host) ? ipv4ToBytes(host) : ipv6ToBytes(host);
+
+    return derImplicit(
+        7,
+        isRange ? Buffer.concat([bytes, Buffer.alloc(bytes.length, 0xff)]) : bytes,
+    );
+};
+
+/** Every address: the address 0 with the mask 0. */
+const ALL_IPV4 = derImplicit(7, Buffer.alloc(8));
+const ALL_IPV6 = derImplicit(7, Buffer.alloc(32));
+
+/**
+ * Good for `host` only. A constraint speaks of its own kind of name and leaves the other kinds open, so
+ * those are closed as well: no address for a name, and for an address no name but one that cannot exist.
+ */
+const nameConstraints = (host: string): Buffer => {
+    const subtrees = (names: Buffer[]) => Buffer.concat(names.map((name) => derSequence(name)));
+    const [permitted, excluded] =
+        net.isIP(host) === 0
+            ? [[generalName(host)], [ALL_IPV4, ALL_IPV6]]
+            : [[generalName(host, true), generalName('webview-lens.invalid')], []];
+
+    return derExtension(
+        OID_NAME_CONSTRAINTS,
+        derSequence(
+            derExplicit(0, subtrees(permitted)),
+            ...(excluded.length > 0 ? [derExplicit(1, subtrees(excluded))] : []),
+        ),
+        true,
+    );
+};
+
+/** A common name holds 64 characters (RFC 5280, ub-common-name). */
+const MAX_NAME = 64;
+
+/** What the iPhone calls the profile and the certificate of a stand. */
+export const rootCaName = (host: string): string => `webview-lens ${host}`.slice(0, MAX_NAME);
+
+export interface RootCaOptions {
+    /** The host of the stand, the only one that the CA is good for: a name or an IP address. */
+    host: string;
+    /** Default: `webview-lens <host>`. */
+    commonName?: string;
+}
+
+/** A CA for any site is not made any more: a script written for 0.4 gets told what to pass. */
+const requireHost = (host: unknown): string => {
+    if (typeof host === 'string' && host !== '') return host.toLowerCase();
+
+    throw new Error('The CA is made for one stand: pass { host: "stand.example.com" }');
+};
+
+/**
+ * Generates a self-signed X.509 v3 Root CA certificate (ECDSA P-256, RFC 5280 / 5480 / 5758) that is good
+ * for one host, for a year.
+ */
+export const generateRootCa = ({ host, commonName }: RootCaOptions): CertPair => {
+    const standHost = requireHost(host);
+    const name = commonName ?? rootCaName(standHost);
     const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', {
         namedCurve: 'prime256v1',
     });
     const spki = publicKey.export({ type: 'spki', format: 'der' });
     const ski = computeSubjectKeyId(spki);
     const certPem = signCertificate({
-        subjectCn: commonName,
-        issuerCn: commonName,
+        subjectCn: name,
+        issuerCn: name,
         subjectPublicKeyDer: spki,
         issuerPrivateKey: privateKey,
-        daysValid: 820,
+        notAfter: new Date(Date.now() + VALID_DAYS * DAY_MS),
         extensions: [
-            derExtension(OID_BASIC_CONSTRAINTS, derSequence(derBoolean(true)), true),
+            // Path length 0: it signs the certificates of the stand and no other CA.
+            derExtension(OID_BASIC_CONSTRAINTS, derSequence(derBoolean(true), derInteger(0)), true),
             derExtension(OID_KEY_USAGE, derBitString(Buffer.from([0x06]), 1), true),
             derExtension(OID_SKI, derOctetString(ski)),
             derExtension(OID_AKI, derSequence(derImplicit(0, ski))),
+            nameConstraints(standHost),
         ],
     });
     const keyPem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
 
     return { certPem, keyPem };
 };
+
+const commonNameOf = ({ subject }: crypto.X509Certificate): string | undefined =>
+    subject.match(/CN=([^\n]+)/)?.[1];
+
+/** The name of a CA as the iPhone shows it. */
+export const nameOfCa = (certPem: string): string =>
+    commonNameOf(new crypto.X509Certificate(certPem)) ?? 'webview-lens Local CA';
+
+const expiryOf = (certificate: crypto.X509Certificate): Date => new Date(certificate.validTo);
 
 /** Generates a SAN leaf certificate for `host` (DNS or IP) signed by the given Root CA. */
 export const generateLeafCert = (host: string, ca: CertPair): CertPair => {
@@ -256,22 +338,18 @@ export const generateLeafCert = (host: string, ca: CertPair): CertPair => {
     const caCert = new crypto.X509Certificate(ca.certPem);
     const caSpki = caCert.publicKey.export({ type: 'spki', format: 'der' });
     const caSki = computeSubjectKeyId(caSpki);
-    const issuerCn = caCert.subject.match(/CN=([^\n]+)/)?.[1] ?? 'webview-lens Local CA';
+    const issuerCn = nameOfCa(ca.certPem);
     const caKey = crypto.createPrivateKey(ca.keyPem);
-
-    const sanEntry = net.isIPv4(host)
-        ? derImplicit(7, ipv4ToBytes(host))
-        : net.isIPv6(host)
-          ? derImplicit(7, ipv6ToBytes(host))
-          : derImplicit(2, Buffer.from(host, 'ascii'));
+    const inOneYear = Date.now() + VALID_DAYS * DAY_MS;
 
     const certPem = signCertificate({
-        subjectCn: host,
+        // Some verifiers read an address in the common name as a host name, which the CA is not good for.
+        subjectCn: net.isIP(host) === 0 ? host.slice(0, MAX_NAME) : rootCaName(host),
         issuerCn,
         subjectPublicKeyDer: spki,
         issuerPrivateKey: caKey,
-        // Apple requires leaf certificates to have validity <= 398 days.
-        daysValid: 365,
+        // Not longer than its CA, which would end it anyway.
+        notAfter: new Date(Math.min(inOneYear, expiryOf(caCert).getTime())),
         extensions: [
             derExtension(OID_BASIC_CONSTRAINTS, derSequence(), true),
             // RFC 5480 §3: ECDSA TLS server leaf uses digitalSignature (0x80, 7 unused bits).
@@ -279,7 +357,7 @@ export const generateLeafCert = (host: string, ca: CertPair): CertPair => {
             derExtension(OID_EXT_KEY_USAGE, derSequence(derOid(OID_SERVER_AUTH))),
             derExtension(OID_SKI, derOctetString(leafSki)),
             derExtension(OID_AKI, derSequence(derImplicit(0, caSki))),
-            derExtension(OID_SAN, derSequence(sanEntry)),
+            derExtension(OID_SAN, derSequence(generalName(host))),
         ],
     });
     const keyPem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
@@ -290,32 +368,203 @@ export const generateLeafCert = (host: string, ca: CertPair): CertPair => {
 export const defaultCertDir = (home = os.homedir()): string =>
     path.join(home, '.webview-lens', 'certs');
 
-/** Loads an existing Root CA from `dir`, or generates and persists a new one. */
-export const ensureRootCa = (dir = defaultCertDir()): CertPair => {
-    const certPath = path.join(dir, 'root-ca.pem');
-    const keyPath = path.join(dir, 'root-ca-key.pem');
+const CERT_FILE = 'root-ca.pem';
+const KEY_FILE = 'root-ca-key.pem';
 
-    if (fs.existsSync(certPath) && fs.existsSync(keyPath)) {
-        return {
-            certPem: fs.readFileSync(certPath, 'utf8'),
-            keyPem: fs.readFileSync(keyPath, 'utf8'),
-        };
-    }
+/** The folder of a stand's CA: its name to read, and a hash, since a file system takes fewer names than DNS. */
+const standDir = (dir: string, host: string): string => {
+    const hash = crypto.createHash('sha256').update(host).digest('hex').slice(0, 8);
 
-    fs.mkdirSync(dir, { recursive: true });
-    const ca = generateRootCa();
-
-    fs.writeFileSync(certPath, ca.certPem, { mode: 0o644 });
-    fs.writeFileSync(keyPath, ca.keyPem, { mode: 0o600 });
-
-    return ca;
+    return path.join(dir, `${host.replace(/[^a-z\d.-]/g, '_').slice(0, MAX_NAME)}-${hash}`);
 };
 
-/** Builds an Apple `.mobileconfig` XML profile so iOS Safari can install the Root CA in one tap. */
+/** The pair in `dir`, or undefined when there is none. The key is for this user only, whoever put it there. */
+const readPair = (dir: string): CertPair | undefined => {
+    const keyPath = path.join(dir, KEY_FILE);
+
+    if (!isFile(path.join(dir, CERT_FILE)) || !isFile(keyPath)) return undefined;
+    if ((fs.statSync(keyPath).mode & 0o077) !== 0 && process.platform !== 'win32') {
+        fs.chmodSync(keyPath, 0o600);
+    }
+
+    return {
+        certPem: fs.readFileSync(path.join(dir, CERT_FILE), 'utf8'),
+        keyPem: fs.readFileSync(keyPath, 'utf8'),
+    };
+};
+
+/** Whether a pair still signs for `host`: whole, not over, and good for that host only. */
+const isUsable = ({ certPem, keyPem }: CertPair, host: string): boolean => {
+    try {
+        const certificate = new crypto.X509Certificate(certPem);
+
+        return (
+            certificate.ca &&
+            certificate.checkPrivateKey(crypto.createPrivateKey(keyPem)) &&
+            certificate.raw.includes(nameConstraints(host)) &&
+            expiryOf(certificate).getTime() > Date.now()
+        );
+    } catch {
+        // A file cut short or written over: a new pair is made.
+        return false;
+    }
+};
+
+const deletePair = (dir: string): void => {
+    for (const file of [KEY_FILE, CERT_FILE]) fs.rmSync(path.join(dir, file), { force: true });
+};
+
+/** Deletes the pair and the folder that was made for it; what somebody else put there stays. */
+const deleteStandDir = (dir: string): void => {
+    deletePair(dir);
+    // The Finder leaves one in every folder it has shown.
+    fs.rmSync(path.join(dir, '.DS_Store'), { force: true });
+    if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+};
+
+/** Puts a pair at `target` whole or not at all: another command may do the same at this moment. */
+const writePair = (target: string, { certPem, keyPem }: CertPair): void => {
+    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
+
+    const draft = fs.mkdtempSync(`${target}.`);
+
+    try {
+        fs.writeFileSync(path.join(draft, CERT_FILE), certPem, { mode: 0o644 });
+        fs.writeFileSync(path.join(draft, KEY_FILE), keyPem, { mode: 0o600 });
+        fs.renameSync(draft, target);
+    } finally {
+        fs.rmSync(draft, { recursive: true, force: true });
+    }
+};
+
+export interface StoredRootCa extends CertPair {
+    validTo: Date;
+    /** `new`: made now. `renewed`: made now in place of one that ended. The iPhone needs the profile of both. */
+    state: 'kept' | 'new' | 'renewed';
+}
+
+export interface EnsureRootCaOptions extends Pick<RootCaOptions, 'host'> {
+    /** Where the CAs of all stands are. Default: `~/.webview-lens/certs`. */
+    dir?: string;
+}
+
+/** Loads the Root CA of a stand from its folder in `dir`, or makes one there: when there is none, or it is over. */
+export const ensureRootCa = ({
+    host,
+    dir = defaultCertDir(),
+}: EnsureRootCaOptions): StoredRootCa => {
+    const standHost = requireHost(host);
+    const target = standDir(dir, standHost);
+    const stored = (pair: CertPair, state: StoredRootCa['state']): StoredRootCa => ({
+        ...pair,
+        validTo: expiryOf(new crypto.X509Certificate(pair.certPem)),
+        state,
+    });
+    const found = readPair(target);
+
+    if (found && isUsable(found, standHost)) return stored(found, 'kept');
+    if (fs.existsSync(target)) deleteStandDir(target);
+
+    const made = generateRootCa({ host: standHost });
+
+    try {
+        writePair(target, made);
+    } catch (error) {
+        const other = readPair(target);
+
+        // Another command was first: both have to sign with the one CA that the iPhone gets.
+        if (other && isUsable(other, standHost)) return stored(other, 'new');
+        throw error;
+    }
+
+    return stored(made, found ? 'renewed' : 'new');
+};
+
+/** Whether the CA of version 0.4 and before is still in `dir`. It is tied to no stand, and nothing uses it now. */
+export const hasUntiedCa = (dir = defaultCertDir()): boolean => isFile(path.join(dir, KEY_FILE));
+
+/** The folders in `dir` with a CA, and the names of those. */
+const storedCas = (dir: string): { folder: string; name: string }[] =>
+    [dir, ...listDirs(dir)]
+        .filter((folder) => isFile(path.join(folder, KEY_FILE)))
+        .map((folder) => {
+            try {
+                return {
+                    folder,
+                    name: nameOfCa(fs.readFileSync(path.join(folder, CERT_FILE), 'utf8')),
+                };
+            } catch {
+                return { folder, name: path.basename(folder) };
+            }
+        });
+
+/** The names of the CAs in `dir`, as the iPhone shows them. */
+export const listRootCas = (dir = defaultCertDir()): string[] =>
+    storedCas(dir).map(({ name }) => name);
+
+/**
+ * Deletes the CA of a stand with its key, or without `host` those of all stands. The one that is tied to no
+ * stand goes in both cases. Returns their names: the iPhone keeps the profiles until they are removed there.
+ */
+export const removeRootCas = ({
+    host,
+    dir = defaultCertDir(),
+}: Partial<EnsureRootCaOptions> = {}): string[] => {
+    const wanted = host === undefined ? undefined : [dir, standDir(dir, host.toLowerCase())];
+
+    return storedCas(dir)
+        .filter(({ folder }) => wanted?.includes(folder) ?? true)
+        .map(({ folder, name }) => {
+            if (folder === dir) deletePair(folder);
+            if (folder !== dir) deleteStandDir(folder);
+
+            return name;
+        });
+};
+
+const WARN_DAYS = 30;
+
+const dayOf = (date: Date): string => date.toISOString().slice(0, 10);
+
+/** What the person at the terminal has to know about the CA of a stand; empty when all is well. */
+export const rootCaNotes = (
+    { state, validTo }: Pick<StoredRootCa, 'state' | 'validTo'>,
+    origin: string,
+    now = Date.now(),
+): string[] => {
+    const days = Math.floor((validTo.getTime() - now) / DAY_MS);
+
+    if (state === 'renewed') {
+        return [
+            `The certificate for ${origin} could not be used any more: there is a new one, valid until ${dayOf(validTo)}. Install its profile on the iPhone and turn on trust in it again`,
+        ];
+    }
+    if (state === 'new') {
+        return [
+            `New certificate for ${origin}, valid until ${dayOf(validTo)}. Install its profile on the iPhone and turn on trust in it, once for this stand`,
+        ];
+    }
+    if (days >= WARN_DAYS) return [];
+
+    return [
+        `The certificate for ${origin} ends on ${dayOf(validTo)}, in ${days} days. For a new one: stop this command, run webview-lens cert remove --remote ${origin}, start it again and install the new profile on the iPhone`,
+    ];
+};
+
+/** What XML and HTML would take for markup. */
+export const escapeMarkup = (text: string): string =>
+    text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+/**
+ * Builds an Apple `.mobileconfig` XML profile so iOS Safari can install the Root CA in one tap. Each name is a
+ * profile of its own: that of another stand stays on the iPhone, a newer one of the same stand replaces it.
+ */
 export const buildIosMobileConfig = (
     caCertPem: string,
-    displayName = 'webview-lens Local CA',
+    displayName = nameOfCa(caCertPem),
 ): string => {
+    const name = escapeMarkup(displayName);
+    const id = crypto.createHash('sha256').update(displayName).digest('hex').slice(0, 16);
     const derBase64 = pemToDer(caCertPem).toString('base64');
     const rootUuid = crypto.randomUUID().toUpperCase();
     const certUuid = crypto.randomUUID().toUpperCase();
@@ -331,16 +580,16 @@ export const buildIosMobileConfig = (
         '      <key>PayloadCertificateFileName</key><string>webview-lens-ca.cer</string>',
         `      <key>PayloadContent</key><data>${derBase64}</data>`,
         '      <key>PayloadDescription</key><string>Local dev Root CA for webview-lens iOS override</string>',
-        `      <key>PayloadDisplayName</key><string>${displayName}</string>`,
-        '      <key>PayloadIdentifier</key><string>dev.webview-lens.ca.cert</string>',
+        `      <key>PayloadDisplayName</key><string>${name}</string>`,
+        `      <key>PayloadIdentifier</key><string>dev.webview-lens.ca.cert.${id}</string>`,
         '      <key>PayloadType</key><string>com.apple.security.root</string>',
         `      <key>PayloadUUID</key><string>${certUuid}</string>`,
         '      <key>PayloadVersion</key><integer>1</integer>',
         '    </dict>',
         '  </array>',
         '  <key>PayloadDescription</key><string>Install and trust this profile in Settings → General → About → Certificate Trust Settings to enable webview-lens local dev override on iOS.</string>',
-        `  <key>PayloadDisplayName</key><string>${displayName}</string>`,
-        '  <key>PayloadIdentifier</key><string>dev.webview-lens.ca.profile</string>',
+        `  <key>PayloadDisplayName</key><string>${name}</string>`,
+        `  <key>PayloadIdentifier</key><string>dev.webview-lens.ca.profile.${id}</string>`,
         '  <key>PayloadOrganization</key><string>webview-lens</string>',
         '  <key>PayloadRemovalDisallowed</key><false/>',
         '  <key>PayloadType</key><string>Configuration</string>',

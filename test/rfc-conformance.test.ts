@@ -25,7 +25,7 @@ import {
 describe('ISO / RFC Conformance Suite', () => {
     describe('RFC 5280 / 5480 / 5758 — X.509 v3 Certificates (SKI, AKI, ECDSA KeyUsage)', () => {
         it('includes SubjectKeyIdentifier on CA and AuthorityKeyIdentifier matching CA SKI on leaf', () => {
-            const ca = generateRootCa('RFC Test CA');
+            const ca = generateRootCa({ host: 'stand.example.test' });
             const leaf = generateLeafCert('stand.example.test', ca);
 
             const caX509 = new crypto.X509Certificate(ca.certPem);

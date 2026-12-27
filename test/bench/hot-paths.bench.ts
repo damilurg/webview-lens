@@ -91,7 +91,7 @@ const errorInput = {
     message: 'GET /api/me?ticket=1 failed for ann@example.test',
     stack: `Error\n${'    at f (https://a.example.test/assets/app.js?v=1:12:5678)\n'.repeat(30)}`,
 };
-const rootCa = generateRootCa('bench CA');
+const rootCa = generateRootCa({ host: 'stand.example.test' });
 const benchAggregator = createRumAggregator({ maxSamplesPerSeries: 256 });
 const benchMetrics = createMetricsPipeline({
     sinks: [createPrometheusSink(), { name: 'pushed', write: async () => undefined }],

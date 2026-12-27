@@ -35,14 +35,38 @@ Because WebKit Inspector Protocol has no equivalent to Chromium's `Fetch.fulfill
 ### One-time certificate setup on the test iPhone
 
 ```bash
-npx webview-lens cert
+npx webview-lens cert --remote https://stand.example.com
 ```
+
+Without `--remote` the stand comes from `webview-lens.config.json`. `dev` makes the certificate as well, so this command is only for
+setting up the iPhone beforehand.
 
 1. Open the printed `http://<your-lan-ip>:8888/` URL in Safari on the iPhone.
 2. Tap **Download iOS Profile (.mobileconfig)**.
-3. Install it in **Settings → General → VPN & Device Management**.
-4. Enable full trust in **Settings → General → About → Certificate Trust Settings**.
+3. Install _webview-lens stand.example.com_ in **Settings → General → VPN & Device Management**.
+4. Enable full trust for it in **Settings → General → About → Certificate Trust Settings**.
 5. Make sure **SSL Pinning is disabled** in your debug/test iOS build.
+
+### The certificate: how long, for what, and how to remove it
+
+- **For one stand.** Each `--remote` host has a certificate and a profile of its own, so another stand needs these steps once more. The
+  certificate says that it is good for that host (and names under it) and for no other site or address.
+- **For a year.** In its last 30 days `dev` and `cert` say so. When it is over, `dev` makes a new one by itself, and the profile has to be
+  installed again; until then the iPhone refuses the page.
+- **Its key** is on this computer only, in `~/.webview-lens/certs`, readable by you alone. It is in no profile, log or report.
+- **Remove it** when you are done, here and on the iPhone:
+
+```bash
+npx webview-lens cert remove --remote https://stand.example.com    # or --all, for every stand
+```
+
+On the iPhone: **Settings → General → VPN & Device Management → webview-lens stand.example.com → Remove Profile**.
+
+- **After an update from 0.4** the profile _webview-lens Local CA_ is not used any more: install the new one, remove the old one on the
+  iPhone, and `cert remove` deletes its file here.
+- `startIosMitmProxy({ ca })` takes a certificate authority of your own instead.
+
+OpenSSL and Go refuse this certificate for any other site. Whether iOS does the same is **not checked on an iPhone yet**.
 
 ### Start local override
 
@@ -112,8 +136,8 @@ it from your local dev server, and tunnels every other host untouched.
 | Step | On the iPhone                                                                         | You should see                                                     |
 | ---- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | 1    | Safari: **`http://<mac-ip>:8888/`** (http, not https)                                 | "webview-lens iOS setup" with a profile button                     |
-| 2    | Download the profile, then Settings → General → VPN & Device Management → install     | "webview-lens Local CA" installed                                  |
-| 3    | Settings → General → About → Certificate Trust Settings → enable full trust           | the switch for "webview-lens Local CA" is on                       |
+| 2    | Download the profile, then Settings → General → VPN & Device Management → install     | "webview-lens stand.example.com" installed                         |
+| 3    | Settings → General → About → Certificate Trust Settings → enable full trust           | the switch for "webview-lens stand.example.com" is on              |
 | 4    | Settings → Wi-Fi → (i) → Configure Proxy → **Manual**: Server `<mac-ip>`, Port `8888` | the terminal asks about the phone: press **`y`**                   |
 | 5    | Safari: **`http://webview-lens.check/`**                                              | **Proxy: OK** (and `proxy check OK` in the terminal)               |
 | 6    | Safari: **`https://<remote-host>/__webview-lens/ok`**                                 | **Interception: OK** (and `interception check OK` in the terminal) |

@@ -323,6 +323,13 @@ const REGISTRY: Readonly<Record<string, Entry>> = {
         negative: [no('537.36'), no('')],
         edge: [yes('@a', { groups: ['a'] }), no('@G12')],
     },
+    [String.raw`node/drivers/ios/certs.ts /[^a-z\d.-]/g`]: {
+        purpose:
+            'what does not go into the name of a folder: all but letters, digits, dots, dashes',
+        positive: [yes('2001:db8::1', { count: 3 }), yes('a/../b', { count: 2 })],
+        negative: [no('stand.example.test'), no('xn--80ak6aa92e.test')],
+        edge: [no(''), no('..'), yes('a_b', { count: 1 }), yes('A', { count: 1 })],
+    },
     [String.raw`node/drivers/ios/certs.ts /.{1,64}/g`]: {
         purpose: 'wraps base64 into 64-character PEM lines',
         positive: [yes('a'.repeat(64), { count: 1 }), yes('a'.repeat(130), { count: 3 })],

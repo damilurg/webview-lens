@@ -1,12 +1,13 @@
 // Setup commands: `doctor` (what blocks the connection), `cert` (iOS Root CA profile), `init`.
 
 import { describeMissingAdb, findAdb, type FindAdbResult } from '../../node/adb.ts';
-import { defaultCertDir, ensureRootCa } from '../../node/drivers/ios/certs.ts';
+import { defaultCertDir, listRootCas, removeRootCas } from '../../node/drivers/ios/certs.ts';
 import { writeStarterConfig } from '../../node/config.ts';
 import { detectLanAddresses } from '../../node/drivers/ios/network.ts';
 import type { DoctorReport, Platform, PlatformSelection } from '../../node/drivers/types.ts';
 import { renderQrTerminal } from '../../node/qr.ts';
 import { diagnosticUrl } from '../../node/redact.ts';
+import { unbracketHost } from '../../shared/utils.ts';
 import type { CliContext } from '../context.ts';
 import { startAskingProxy } from '../ios-proxy.ts';
 import { doctorDetails, doctorJson } from '../json.ts';
@@ -71,14 +72,55 @@ export const doctor = async (
     if (otherPlatform) ctx.progress(otherPlatform);
 };
 
-export const cert = async (ctx: CliContext): Promise<void> => {
-    const certDir = defaultCertDir();
+/** `cert remove`: the certificate of one stand, or with --all of every one, and its key off this computer. */
+const removeCert = ({ remoteOrigin, values }: CliContext, dir: string): void => {
+    if (!values.all && !remoteOrigin) {
+        const names = listRootCas(dir);
+
+        throw new Error(
+            `Which certificate? cert remove --remote <https://stand.example.com>, or --all. On this computer: ${names.join(', ') || 'none'}`,
+        );
+    }
+
+    const removed = removeRootCas({
+        dir,
+        ...(values.all || !remoteOrigin
+            ? {}
+            : { host: unbracketHost(new URL(remoteOrigin).hostname) }),
+    });
+
+    if (removed.length === 0) {
+        terminal.line(`Nothing to remove in ${dir}`);
+
+        return;
+    }
+    terminal.line(`Removed from this computer, with the key: ${removed.join(', ')}`);
+    terminal.line(
+        'The iPhone keeps its profile until you remove it there: Settings → General → VPN & Device Management → the profile with that name → Remove Profile.',
+    );
+};
+
+export const cert = async (ctx: CliContext, certDir = defaultCertDir()): Promise<void> => {
+    const [action] = ctx.args;
+
+    if (action === 'remove') {
+        removeCert(ctx, certDir);
+
+        return;
+    }
+    if (action !== undefined) throw new Error(`Unknown: cert ${action}. There is cert remove`);
+    if (!ctx.remoteOrigin) {
+        throw new Error(
+            'The certificate is made for one stand: cert --remote <https://stand.example.com>, or "remote" in webview-lens.config.json',
+        );
+    }
+
     const proxy = await startAskingProxy({
-        remote: ctx.remoteOrigin ?? 'https://webview-lens.local',
+        remote: ctx.remoteOrigin,
         local: 'http://127.0.0.1:3000',
         port: ctx.proxyPort,
         logger: requestLog,
-        ca: ensureRootCa(certDir),
+        certDir,
     });
 
     registerCleanup(() => {
@@ -88,7 +130,7 @@ export const cert = async (ctx: CliContext): Promise<void> => {
     const lanIp = detectLanAddresses()[0] ?? 'localhost';
     const profileUrl = `http://${lanIp}:${proxy.port}/webview-lens.mobileconfig`;
 
-    terminal.line(`Root CA stored in: ${certDir}`);
+    terminal.line(`The certificate for ${ctx.remoteOrigin} and its key are in: ${certDir}`);
     terminal.line(`Open on your iPhone in Safari: http://${lanIp}:${proxy.port}/`);
     terminal.line(`Direct profile URL:            ${profileUrl}`);
     terminal.line('');

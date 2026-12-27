@@ -510,7 +510,10 @@ describe('iOS proxy: a client that does not wait for the answer to its CONNECT',
 describe('iOS proxy: hot reload of a local server with https', () => {
     /** Whether the handshake for hot reload reached a local server at `host`, and with what. */
     const reach = async (host: string): Promise<string[]> => {
-        const { certPem, keyPem } = generateLeafCert('localhost', generateRootCa('somebody else'));
+        const { certPem, keyPem } = generateLeafCert(
+            'localhost',
+            generateRootCa({ host: 'localhost' }),
+        );
         const server = https.createServer({ cert: certPem, key: keyPem });
         const seen: string[] = [];
 

@@ -78,7 +78,7 @@ const ios: AppOverrides['ios'] = ({ ctx, driver }) => {
             const lines = [
                 `iOS selective MITM proxy listening on ${host}:${port}`,
                 `Intercepting ONLY ${targetHost} → ${local} (other domains pass through)`,
-                `Install CA on iPhone (once): http://${host}:${port}/`,
+                `Certificate for the iPhone (once for this stand): http://${host}:${port}/`,
                 renderQrTerminal(`http://${host}:${port}/webview-lens.mobileconfig`),
                 `Set iPhone Wi-Fi HTTP Proxy → Manual: Server ${host}, Port ${port}. Ctrl+C exits.`,
                 'The iPhone and this computer must be on the same Wi-Fi (USB carries only the inspector).',

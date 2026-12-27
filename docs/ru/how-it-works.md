@@ -46,7 +46,7 @@ iPhone (WKWebView)                         │   └─ --logs:   console / exce
 
 - **USB discovery (`usbmux.ts`)**: общается напрямую по протоколу v1 XML plist с `/var/run/usbmuxd` (macOS/Linux) или `127.0.0.1:27015` (Apple Mobile Device Support на Windows).
 - **Инспектор и DevTools (`iwdp.ts`, `wip-cdp-bridge.ts`, `devtools-bridge.ts`)**: находит или сам запускает `ios_webkit_debug_proxy`, поднимает локальный RFC 6455 WebSocket-сервер (`src/node/ws-server.ts`) и двунаправленно транслирует CDP ↔ WebKit Inspector Protocol (WIP).
-- **Selective HTTPS MITM (`certs.ts`, `mitm-proxy.ts`)**: генерирует локальный ECDSA P-256 X.509 v3 Root CA и SAN leaf-сертификаты без `openssl` и внешних пакетов, отдаёт профиль `.mobileconfig` с QR-кодом в терминале (`src/node/qr.ts`) и перехватывает только целевой хост `--remote` (HTTP + нативный WebSocket HMR), пропуская остальной трафик сырым TCP `CONNECT`. Ответы передаются потоком, а то, что прокси берёт на себя сразу, ограничено (`mitm-limits.ts`, [числа](ios.md#сколько-прокси-берёт-на-себя-сразу)).
+- **Selective HTTPS MITM (`certs.ts`, `mitm-proxy.ts`)**: генерирует для каждого стенда свой локальный ECDSA P-256 X.509 v3 Root CA (на год, только для этого хоста) и SAN leaf-сертификаты без `openssl` и внешних пакетов, отдаёт профиль `.mobileconfig` с QR-кодом в терминале (`src/node/qr.ts`) и перехватывает только целевой хост `--remote` (HTTP + нативный WebSocket HMR), пропуская остальной трафик сырым TCP `CONNECT`. Ответы передаются потоком, а то, что прокси берёт на себя сразу, ограничено (`mitm-limits.ts`, [числа](ios.md#сколько-прокси-берёт-на-себя-сразу)).
 
 ## RUM (`src/rum`)
 

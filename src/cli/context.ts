@@ -81,6 +81,7 @@ export const parseCliArgs = (argv: string[] = process.argv.slice(2)) =>
             fill: { type: 'string', multiple: true },
             press: { type: 'string' },
             offline: { type: 'boolean' },
+            all: { type: 'boolean', default: false },
             // Not a config key: the person decides this where they start the server.
             'allow-js': { type: 'boolean', default: false },
             // The same: a config that came with a project must not send a sign-in to another computer.
@@ -203,6 +204,7 @@ const checkFlags = (values: CliValues, command: string): void => {
     if (values['allow-credentials'] && command !== 'dev') {
         throw new Error('--allow-credentials works with: dev');
     }
+    if (values.all && command !== 'cert') throw new Error('--all works with: cert remove');
     if (values.device !== undefined && command !== 'emulate' && command !== 'audit') {
         throw new Error('--device works with: emulate, audit');
     }
