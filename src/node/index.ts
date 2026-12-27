@@ -15,6 +15,8 @@ export {
     parsePackagesByPid,
     parseWebViewSockets,
     pickWebViewSocket,
+    PortTakenError,
+    releaseForwards,
     removeReversePort,
     resolveAdb,
     reversePort,
@@ -105,6 +107,11 @@ export {
     ensureRootCa,
     generateLeafCert,
     generateRootCa,
+    listRootCas,
+    removeRootCas,
+    type RootCaOptions,
+    type StoredRootCa,
+    type EnsureRootCaOptions,
 } from './drivers/ios/certs.ts';
 export {
     type ClientFrameResult,

@@ -5,7 +5,8 @@ import http from 'node:http';
 import net from 'node:net';
 
 import { errorMessage, stripTrailingSlashes } from '../shared/utils.ts';
-import { createLogger } from './logger.ts';
+import { createSocketSet } from './fs-utils.ts';
+import { createLogger, createReporter } from './logger.ts';
 
 // Silent unless logging is configured (--verbose); callers pass their own callbacks to show it.
 const frontendLog = createLogger('devtools');
@@ -60,6 +61,30 @@ export const createFrontendLoader = ({
     };
 };
 
+const LOOPBACK_NAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * Why a request to the DevTools server is not from its own tab, or undefined. Any site open in the
+ * same browser can send requests to localhost, and DevTools of the phone reads its cookies and runs
+ * code in the page. The browser names the site in `Origin`; under a name that only points here (DNS
+ * rebinding) the name is in `Host`. Programs send no `Origin`; `devtools:` is chrome://inspect.
+ */
+const foreignRequest = ({ host = '', origin }: http.IncomingHttpHeaders): string | undefined => {
+    const own = `http://${host}`;
+
+    if (!URL.canParse(own) || !LOOPBACK_NAMES.has(new URL(own).hostname)) {
+        return 'a request for another host';
+    }
+    if (origin === undefined) return undefined;
+    if (!URL.canParse(origin)) return 'a page without an address';
+
+    const { protocol, hostname, port, host: site } = new URL(origin);
+    const isOwnTab =
+        protocol === 'http:' && LOOPBACK_NAMES.has(hostname) && port === new URL(own).port;
+
+    return isOwnTab || protocol === 'devtools:' ? undefined : `${protocol}//${site}`;
+};
+
 export interface DevtoolsHttpServerOptions {
     port: string | number;
     label: string;
@@ -91,7 +116,20 @@ export const startDevtoolsHttpServer = ({
     loadFrontendFile = sharedFrontendLoader,
     log = frontendLog.warn,
 }: DevtoolsHttpServerOptions): DevtoolsServerHandle => {
+    const sockets = createSocketSet();
+    const report = createReporter(log);
     const server = http.createServer(async (request, response) => {
+        if (foreignRequest(request.headers)) {
+            response.writeHead(403).end();
+
+            return;
+        }
+        if (!URL.canParse(request.url ?? '/', 'http://localhost')) {
+            response.writeHead(400).end();
+
+            return;
+        }
+
         const url = new URL(request.url ?? '/', 'http://localhost');
 
         try {
@@ -124,10 +162,25 @@ export const startDevtoolsHttpServer = ({
         }
     });
 
+    server.on('connection', (socket: net.Socket) => sockets.add(socket));
     server.on('upgrade', (request, socket, head) => {
+        // The tab may close before the phone answers, when nothing else listens yet.
+        socket.on('error', () => socket.destroy());
+
         // An HTTP server hands upgrades a net.Socket; the type says only Duplex.
         if (!(socket instanceof net.Socket)) {
             socket.destroy();
+
+            return;
+        }
+
+        const foreign = foreignRequest(request.headers);
+
+        if (foreign) {
+            report(
+                `${label} refused ${foreign}: only the tab opened at http://localhost:${port} may connect`,
+            );
+            socket.end('HTTP/1.1 403 Forbidden\r\nconnection: close\r\n\r\n');
 
             return;
         }
@@ -138,5 +191,12 @@ export const startDevtoolsHttpServer = ({
     });
     server.listen(Number(port), 'localhost');
 
-    return { url: `http://localhost:${port}`, close: () => server.close() };
+    return {
+        url: `http://localhost:${port}`,
+        close: () => {
+            server.close();
+            // An open DevTools tab would otherwise keep the process running.
+            sockets.destroyAll();
+        },
+    };
 };

@@ -56,6 +56,26 @@ export const COLLECTOR = `(() => {
     addEventListener('load', nav);
 })();`;
 
+/**
+ * COLLECTOR, and the marks of these names when there are any: when each was set for the first time, after `load`
+ * too, in the order of the names. `marks` of COLLECTOR has what was there at `load`.
+ */
+export const collectorFor = (names: readonly string[]): string =>
+    names.length === 0
+        ? COLLECTOR
+        : `${COLLECTOR}
+(() => {
+    const names = ${JSON.stringify(names)};
+    const times = (window.__webviewLensVitals.markTimes = names.map(() => null));
+    // An observer keeps what a page takes away with clearMarks(), as Next.js does.
+    try {
+        new PerformanceObserver((l) => l.getEntries().forEach((e) => {
+            const at = names.indexOf(e.name);
+            if (at !== -1 && times[at] === null) times[at] = e.startTime;
+        })).observe({ type: 'mark', buffered: true });
+    } catch {}
+})();`;
+
 export interface LabRun {
     lcp: number | null;
     fcp: number | null;
@@ -67,6 +87,8 @@ export interface LabRun {
     longTasksCount?: number;
     longTasksTotalMs?: number;
     marks?: Record<string, number>;
+    /** The marks that were asked for, in that order: when each was set first; null: not set. */
+    markTimes?: (number | null)[];
 }
 
 /** A metric the collector reports: a number, or `null` when the page has none (CLS on iOS). */
@@ -90,6 +112,7 @@ export const decodeLabRun: Decoder<LabRun> = (input) => {
               }),
           )
         : undefined;
+    const markTimes = Array.isArray(input.markTimes) ? input.markTimes.map(metricValue) : undefined;
 
     return {
         lcp: metricValue(input.lcp),
@@ -102,6 +125,7 @@ export const decodeLabRun: Decoder<LabRun> = (input) => {
         ...(longTasksCount !== undefined ? { longTasksCount } : {}),
         ...(longTasksTotalMs !== undefined ? { longTasksTotalMs } : {}),
         ...(markValues ? { marks: markValues } : {}),
+        ...(markTimes ? { markTimes } : {}),
     };
 };
 
@@ -121,6 +145,8 @@ export type LabRow = Record<MetricName, number | null> & {
     shifts: number[];
     longTasks?: { count: number; totalMs: number };
     marks?: Record<string, number>;
+    /** Of the `marks` that were asked for: when each was set first, for every run; null: not set. */
+    markTimes?: Record<string, (number | null)[]>;
     jsHeapMb?: number;
 };
 
@@ -169,7 +195,10 @@ export const parseBudgets = (spec: string): BudgetThresholds => {
     return budgets;
 };
 
-/** Checks measured lab rows against performance budgets; returns every exceeded metric. */
+/**
+ * Checks measured lab rows against performance budgets; returns every exceeded metric. One without a value
+ * (`null` in the row: this phone did not measure it) is not among them, and that is no pass.
+ */
 export const checkBudgets = (result: LabResult, budgets: BudgetThresholds): BudgetViolation[] => {
     const violations: BudgetViolation[] = [];
 
@@ -185,6 +214,52 @@ export const checkBudgets = (result: LabResult, budgets: BudgetThresholds): Budg
     }
 
     return violations;
+};
+
+/** A budget that says nothing, because its metric has no value on this phone. */
+export interface UnmeasuredBudget {
+    path: string;
+    metric: MetricName;
+    limit: number;
+    /** Why, and what can be done. */
+    detail: string;
+}
+
+const unmeasuredReason = (
+    metric: MetricName,
+    { capabilities, options: { interact } }: LabResult,
+): string => {
+    if (metric === 'INP' && interact === 0) {
+        return 'INP needs taps: add --interact 20 and tap around on the phone, or leave INP out of the budget';
+    }
+    if (isMetricUnsupported(metric, capabilities)) {
+        return `not every WebView can measure ${metric}, and this one gave none. Leave ${metric} out of the budget for this phone`;
+    }
+    if (metric === 'INP') return `no tap was measured in ${interact} s`;
+
+    return `the page gave no ${metric}: did it load and show anything?`;
+};
+
+/** The metrics of the budgets that a screen has no value for. Internal: `vitals` fails on them. */
+export const findUnmeasured = (
+    result: LabResult,
+    budgets: BudgetThresholds,
+): UnmeasuredBudget[] => {
+    const { rows } = result;
+
+    return rows.flatMap((row) =>
+        METRIC_NAMES.flatMap((metric) => {
+            const limit = budgets[metric];
+            // 0 is how a browser says that it has no time of the server.
+            const isMeasured = row[metric] !== null && !(metric === 'TTFB' && row[metric] === 0);
+
+            if (limit === undefined || isMeasured) return [];
+
+            const detail = `not measured: ${unmeasuredReason(metric, result)}`;
+
+            return [{ path: row.path, metric, limit, detail }];
+        }),
+    );
 };
 
 export interface LabOptions {
@@ -204,6 +279,8 @@ export interface LabOptions {
     cpu?: number;
     /** Wait after the load event for late paints and shifts. Default 4000 ms. */
     settleMs?: number;
+    /** Names of the page's own marks (`performance.mark`) to follow, after `load` too: `markTimes`. */
+    marks?: readonly string[];
     isTarget?: (target: Pick<InspectableTarget, 'id' | 'type' | 'url' | 'title'>) => boolean;
     log?: (line: string) => void;
     wait?: Omit<WaitForPageOptions, 'log'>;
@@ -225,8 +302,54 @@ export const formatMetric = (name: MetricName, value: number | null | undefined)
     return name === 'CLS' ? value.toFixed(3) : `${Math.round(value)} ms`;
 };
 
+/** When a mark was set. */
+export const formatMark = (value: number | null | undefined): string =>
+    typeof value === 'number' ? `${Math.round(value)} ms` : '—';
+
 export const rateOrNone = (name: MetricName, value: number | null): Rating | null =>
     value === null ? null : rate(name, value);
+
+/** The medians of the runs of one screen; the rest is that of the last run. */
+export const summarizeRuns = (
+    path: string,
+    runs: readonly LabRun[],
+    heaps: readonly (number | null)[] = [],
+    marks: readonly string[] = [],
+): LabRow => {
+    const pick = (key: 'lcp' | 'fcp' | 'cls' | 'inp' | 'ttfb') => median(runs.map((r) => r[key]));
+    const last = runs.at(-1);
+    const ltCount = median(runs.map((r) => r.longTasksCount));
+    const ltTotal = median(runs.map((r) => r.longTasksTotalMs));
+    const medianHeap = median(heaps);
+
+    return {
+        path,
+        LCP: pick('lcp'),
+        FCP: pick('fcp'),
+        CLS: pick('cls'),
+        INP: pick('inp'),
+        TTFB: pick('ttfb'),
+        lcpElement: last?.lcpElement ?? null,
+        shifts: last?.shifts ?? [],
+        ...(ltCount !== null || ltTotal !== null
+            ? {
+                  longTasks: {
+                      count: Math.round(ltCount ?? 0),
+                      totalMs: Math.round(ltTotal ?? 0),
+                  },
+              }
+            : {}),
+        ...(last?.marks && Object.keys(last.marks).length > 0 ? { marks: last.marks } : {}),
+        ...(marks.length > 0
+            ? {
+                  markTimes: Object.fromEntries(
+                      marks.map((name, at) => [name, runs.map((r) => r.markTimes?.[at] ?? null)]),
+                  ),
+              }
+            : {}),
+        ...(medianHeap !== null ? { jsHeapMb: medianHeap } : {}),
+    };
+};
 
 export const measureVitals = async ({
     devtoolsPort,
@@ -238,6 +361,7 @@ export const measureVitals = async ({
     throttle = 'none',
     cpu = 1,
     settleMs = 4000,
+    marks = [],
     isTarget = (target) => target.type === 'page' && isHttpUrl(target.url),
     log = vitalsLog.info,
     wait,
@@ -285,7 +409,7 @@ export const measureVitals = async ({
             log(`Note: CPU throttling (${cpu}x) is not supported on ${session.platform}`);
         }
     }
-    await session.addInitScript(COLLECTOR);
+    await session.addInitScript(collectorFor(marks));
 
     log(`Measuring ${origin}: ${paths.join(', ')} × ${runs}${cold ? ', cache disabled' : ''}`);
 
@@ -324,37 +448,13 @@ export const measureVitals = async ({
                 results.push(vitals ?? { lcp: null, fcp: null, cls: null, inp: null, ttfb: null });
                 heaps.push(jsHeapMb);
                 log(
-                    `  ${pagePath} #${run}: LCP ${formatMetric('LCP', vitals?.lcp)}, CLS ${formatMetric('CLS', vitals?.cls)}`,
+                    `  ${pagePath} #${run}: LCP ${formatMetric('LCP', vitals?.lcp)}, CLS ${formatMetric('CLS', vitals?.cls)}${marks
+                        .map((name, at) => `, mark:${name} ${formatMark(vitals?.markTimes?.[at])}`)
+                        .join('')}`,
                 );
             }
 
-            const pick = (key: 'lcp' | 'fcp' | 'cls' | 'inp' | 'ttfb') =>
-                median(results.map((r) => r[key]));
-            const last = results.at(-1);
-            const ltCount = median(results.map((r) => r.longTasksCount));
-            const ltTotal = median(results.map((r) => r.longTasksTotalMs));
-            const medianHeap = median(heaps);
-
-            rows.push({
-                path: pagePath,
-                LCP: pick('lcp'),
-                FCP: pick('fcp'),
-                CLS: pick('cls'),
-                INP: pick('inp'),
-                TTFB: pick('ttfb'),
-                lcpElement: last?.lcpElement ?? null,
-                shifts: last?.shifts ?? [],
-                ...(ltCount !== null || ltTotal !== null
-                    ? {
-                          longTasks: {
-                              count: Math.round(ltCount ?? 0),
-                              totalMs: Math.round(ltTotal ?? 0),
-                          },
-                      }
-                    : {}),
-                ...(last?.marks && Object.keys(last.marks).length > 0 ? { marks: last.marks } : {}),
-                ...(medianHeap !== null ? { jsHeapMb: medianHeap } : {}),
-            });
+            rows.push(summarizeRuns(pagePath, results, heaps, marks));
         }
     } finally {
         // Best-effort restore: the page may already be gone, and the measurement result stands.
@@ -393,7 +493,23 @@ const isMetricUnsupported = (name: MetricName, capabilities?: InspectorCapabilit
     return false;
 };
 
-/** Markdown report with ratings, WebKit `n/a` annotations, Long Tasks and custom marks. */
+// The collector's LCP label can contain an app-controlled CSS class or custom tag.
+const REPORT_LCP_TAGS: ReadonlySet<string> = new Set([
+    'img',
+    'image',
+    'video',
+    'p',
+    'div',
+    'span',
+    'h1',
+    'h2',
+    'h3',
+    'h4',
+    'h5',
+    'h6',
+]);
+
+/** Markdown report with numbered screens, WebKit `n/a` annotations and mark counts. */
 export const toMarkdown = (
     { origin, device, capabilities, options, rows }: LabResult,
     date = new Date(),
@@ -409,7 +525,7 @@ export const toMarkdown = (
     const extraHeaders = [
         ...(hasLongTasks ? ['Long Tasks'] : []),
         ...(hasHeap ? ['JS Heap'] : []),
-        ...(hasMarks ? ['Marks'] : []),
+        ...(hasMarks ? ['Mark count'] : []),
     ];
 
     const extraCells = (row: LabRow): string[] => [
@@ -417,15 +533,7 @@ export const toMarkdown = (
             ? [row.longTasks ? `${row.longTasks.count} (${row.longTasks.totalMs} ms)` : '—']
             : []),
         ...(hasHeap ? [row.jsHeapMb !== undefined ? `${row.jsHeapMb.toFixed(1)} MB` : '—'] : []),
-        ...(hasMarks
-            ? [
-                  row.marks && Object.keys(row.marks).length > 0
-                      ? Object.entries(row.marks)
-                            .map(([k, v]) => `${k}=${v} ms`)
-                            .join(', ')
-                      : '—',
-              ]
-            : []),
+        ...(hasMarks ? [row.marks ? String(Object.keys(row.marks).length) : '—'] : []),
     ];
 
     return [
@@ -438,10 +546,14 @@ export const toMarkdown = (
         '',
         `| Screen | ${METRIC_NAMES.join(' | ')} | LCP element | Shifts ≥ 0.01 |${extraHeaders.length ? ` ${extraHeaders.join(' | ')} |` : ''}`,
         `| --- | ${METRIC_NAMES.map(() => '---').join(' | ')} | --- | --- |${extraHeaders.length ? ` ${extraHeaders.map(() => '---').join(' | ')} |` : ''}`,
-        ...rows.map((row) => {
+        ...rows.map((row, index) => {
             const tail = extraCells(row);
+            // Number rows in input order; path segments can also contain identifiers.
+            const screen = `Screen ${index + 1}`;
+            const lcpTag = row.lcpElement?.split('.', 1)[0] ?? '';
+            const lcpLabel = REPORT_LCP_TAGS.has(lcpTag) ? lcpTag : '—';
 
-            return `| \`${row.path}\` | ${METRIC_NAMES.map((m) => cell(m, row[m])).join(' | ')} | ${row.lcpElement ?? '—'} | ${row.shifts.join(', ') || '—'} |${tail.length ? ` ${tail.join(' | ')} |` : ''}`;
+            return `| \`${screen}\` | ${METRIC_NAMES.map((m) => cell(m, row[m])).join(' | ')} | ${lcpLabel} | ${row.shifts.join(', ') || '—'} |${tail.length ? ` ${tail.join(' | ')} |` : ''}`;
         }),
         '',
         'web.dev thresholds: LCP ≤ 2.5 s, FCP ≤ 1.8 s, CLS ≤ 0.1, INP ≤ 200 ms, TTFB ≤ 0.8 s are 🟢; up to 4 s, 3 s, 0.25, 500 ms, 1.8 s are 🟡; above is 🔴.',

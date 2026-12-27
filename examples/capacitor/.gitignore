@@ -1,0 +1,6 @@
+# Made by `npx cap add`. Commit these folders in an app of your own.
+android/
+ios/
+
+node_modules/
+dist/

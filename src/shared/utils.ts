@@ -18,6 +18,12 @@ export const bestEffort = (promise: Promise<unknown> | undefined): Promise<void>
         () => undefined,
     );
 
+/** The first `maxLength` characters, and how many more there are. */
+export const clip = (text: string, maxLength: number): string =>
+    text.length > maxLength
+        ? `${text.slice(0, maxLength)}… (${text.length - maxLength} more characters)`
+        : text;
+
 /** Async delay helper. */
 export const sleep = (ms: number): Promise<void> =>
     new Promise((resolve) => setTimeout(resolve, ms));

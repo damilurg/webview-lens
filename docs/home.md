@@ -6,7 +6,8 @@ none of that. `chrome://inspect` loses the page every time the app restarts, Saf
 needs a Mac, the app cannot load your `localhost`, and the logs stay on the phone.
 
 webview-lens is a command-line tool and three small browser modules for that page. It works from
-macOS, Windows and Linux with an Android phone or an iPhone on USB.
+macOS, Windows and Linux with an Android phone or an iPhone on USB. An iPhone from
+[Windows](ios.md#windows-not-checked-with-an-iphone-yet) or [Linux](ios.md#linux-not-checked-with-an-iphone-yet) is not checked yet.
 
 ```bash
 npm i -D webview-lens
@@ -50,7 +51,7 @@ with the session cookie from the app's native sign-in, so you test it as a signe
 **Fintech and banking.** Onboarding, loan applications, payment forms and statements often ship as
 web screens in a native app that forbids plain `http://` and talks to the page through a JS bridge.
 `dev` keeps the real HTTPS origin, the cookies and the bridge, so the flow runs as it does in the
-app. DevTools and logs work on an iPhone from Windows too. `webview-lens/rum` sends Web Vitals and
+app. DevTools and logs work with an iPhone too. `webview-lens/rum` sends Web Vitals and
 errors of real users to your own server and Prometheus, with no third-party service in between.
 
 **Super-apps and in-app browsers.** Mini-apps built by different teams open in one WebView; DevTools
@@ -75,7 +76,8 @@ Open `http://localhost:3300` in Chrome. For an iPhone add `--platform ios`; the 
 
 ## Checked on real phones
 
-Every feature on this site was run on a Redmi Note 8 Pro (Android 11) and an iPhone 17 Pro
+Every feature on this site, except the [tools for coding agents](agents.md) that are covered by tests
+only so far, was run on a Redmi Note 8 Pro (Android 11) and an iPhone 17 Pro
 (iOS 26.6.1), in a Kotlin app and a Flutter app with a native sign-in, against Vite, Next.js 16,
 Nuxt 4, SvelteKit 3 and Angular 22. What was checked, what was measured and what was found on the
 phones is listed in [How it was verified](verification.md).

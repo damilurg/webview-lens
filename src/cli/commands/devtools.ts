@@ -1,20 +1,29 @@
 // `webview-lens devtools`: Chrome DevTools of the WebView page at a fixed http://localhost:3300.
 
-import { connectCdp } from '../../node/cdp.ts';
-import { waitForPage } from '../../node/device.ts';
+import { openCdp } from '../../node/cdp.ts';
 import { startDevtoolsLink } from '../../node/devtools-link.ts';
 import { startIosDevtoolsLink } from '../../node/drivers/ios/devtools-bridge.ts';
 import type { DeviceDriver } from '../../node/drivers/types.ts';
-import { findVisibleTarget, waitForVisibleTarget } from '../../node/drivers/visible-target.ts';
+import { findVisibleTarget } from '../../node/drivers/visible-target.ts';
 import { attachTelemetry } from '../../node/telemetry.ts';
 import type { CliContext } from '../context.ts';
-import { ensureIosProxy, logAdbPath, runTelemetryLoop } from '../runtime.ts';
+import {
+    attachLogs,
+    ensureIosProxy,
+    logAdbPath,
+    releaseForwardsOnExit,
+    runTelemetryLoop,
+} from '../runtime.ts';
 import { pageLog, terminal } from '../output.ts';
+import { androidProvider, iosProvider } from '../providers.ts';
 
-const devtoolsIos = async (ctx: CliContext, driver: DeviceDriver) => {
+/** Replaced in tests: the proxy, the address and the loop of the iPhone's page. */
+const iosRuntime = { ensureIosProxy, startIosDevtoolsLink, runTelemetryLoop };
+
+const devtoolsIos = async (ctx: CliContext, driver: DeviceDriver, runtime: typeof iosRuntime) => {
     const { cfg, remoteOrigin, targetOptions } = ctx;
 
-    await ensureIosProxy();
+    await runtime.ensureIosProxy();
 
     const matchesIosTarget = (t: { type: string; url: string }) => {
         if (t.type !== 'page') return false;
@@ -22,41 +31,47 @@ const devtoolsIos = async (ctx: CliContext, driver: DeviceDriver) => {
 
         return remoteOrigin ? true : t.url.startsWith('https://');
     };
-    const link = startIosDevtoolsLink({
+    const { inspector } = iosProvider(driver);
+    const pages = inspector.follow({
+        ...targetOptions,
+        matches: matchesIosTarget,
+        // Probe for the visible page only when attaching for logs: a probe every few seconds would
+        // take the page from DevTools (iOS lets one inspector in).
+        onScreen: ctx.logsEnabled,
+    });
+    const link = runtime.startIosDevtoolsLink({
         port: ctx.linkPort,
-        resolveTarget: () => findVisibleTarget(driver, matchesIosTarget, targetOptions),
+        resolveTarget: () =>
+            findVisibleTarget(driver, matchesIosTarget, {
+                ...targetOptions,
+                ...(pages.serial ? { serial: pages.serial } : {}),
+            }),
         log: terminal.error,
     });
 
     terminal.line(`iOS DevTools (WIP↔CDP bridge): ${link.url}, open it in Chrome. Ctrl+C exits.`);
 
-    return runTelemetryLoop({
+    return runtime.runTelemetryLoop({
         streamLogs: ctx.logsEnabled,
-        // Probe for the visible page only when attaching for logs: a probe every few seconds would
-        // take the page from DevTools (iOS lets one inspector in).
-        waitTarget: () =>
-            ctx.logsEnabled
-                ? waitForVisibleTarget(driver, matchesIosTarget, targetOptions)
-                : driver.waitForTarget(matchesIosTarget, targetOptions),
-        onTarget: (target) => terminal.line(`iOS WKWebView: ${target.title} (${target.url})`),
-        attach: async (target) => {
-            const session = await driver.connectInspector(target);
-            const detach = (await session.attachTelemetry?.(pageLog)) ?? (() => undefined);
-
-            return { closed: session.closed, detach };
-        },
+        pages,
+        onTarget: () => terminal.line('iOS WKWebView: target found'),
+        attach: (target, scope) => attachLogs(inspector, target, scope),
     });
 };
 
-const devtoolsAndroid = async (ctx: CliContext) => {
+const devtoolsAndroid = async (ctx: CliContext, driver: DeviceDriver) => {
     const { port, isTarget, targetOptions } = ctx;
 
     logAdbPath();
+    releaseForwardsOnExit();
 
+    // The port leads to a phone a moment before it is known which one: DevTools opened then could
+    // go over to another phone.
+    let isPhoneKnown = false;
     const link = startDevtoolsLink({
         port: ctx.linkPort,
         devtoolsPort: port,
-        isTarget,
+        isTarget: (page) => isPhoneKnown && isTarget(page),
         log: terminal.error,
     });
 
@@ -65,23 +80,31 @@ const devtoolsAndroid = async (ctx: CliContext) => {
     // Keeps the forward fresh across app restarts; the link server reads /json/list on each open.
     return runTelemetryLoop({
         streamLogs: ctx.logsEnabled,
-        waitTarget: () => waitForPage(port, isTarget, targetOptions),
-        attach: async (page) => {
-            const cdp = await connectCdp(page.webSocketDebuggerUrl);
-            const detach = attachTelemetry(cdp, pageLog);
+        pages: androidProvider({ driver }).inspector.follow({
+            ...targetOptions,
+            port,
+            matches: isTarget,
+            onScreen: false,
+        }),
+        onTarget: () => {
+            isPhoneKnown = true;
+        },
+        attach: async (page, { signal, own }) => {
+            const cdp = await openCdp(page.debuggerUrl, { signal });
 
+            own(attachTelemetry(cdp, pageLog));
             await cdp.send('Runtime.enable');
             await cdp.send('Network.enable');
 
-            return { closed: cdp.closed, detach };
+            return { closed: cdp.closed };
         },
     });
 };
 
-export const devtools = async (ctx: CliContext): Promise<void> => {
+export const devtools = async (ctx: CliContext, runtime = iosRuntime): Promise<void> => {
     const driver = await ctx.selectDriver();
 
-    if (driver.platform === 'ios') return devtoolsIos(ctx, driver);
+    if (driver.platform === 'ios') return devtoolsIos(ctx, driver, runtime);
 
-    return devtoolsAndroid(ctx);
+    return devtoolsAndroid(ctx, driver);
 };

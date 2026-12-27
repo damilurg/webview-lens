@@ -80,6 +80,91 @@ describe('RUM client during SSR / SSG prerender', () => {
     });
 });
 
+describe('RUM browser transport', () => {
+    const inBrowser = (
+        sendBeacon: (endpoint: string, data: Blob) => boolean,
+        fetch: typeof globalThis.fetch,
+        run: () => void,
+    ) => {
+        const globals = {
+            window: {},
+            document: {},
+            navigator: { sendBeacon },
+            fetch,
+        };
+        const descriptors = Object.entries(globals).map(([key, value]) => {
+            const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+            Object.defineProperty(globalThis, key, { configurable: true, value });
+
+            return [key, previous] as const;
+        });
+        try {
+            run();
+        } finally {
+            for (const [key, previous] of descriptors) {
+                if (previous) {
+                    Object.defineProperty(globalThis, key, previous);
+                    continue;
+                }
+                Reflect.deleteProperty(globalThis, key);
+            }
+        }
+    };
+
+    it('falls back to one keepalive POST when sendBeacon throws', () => {
+        const requests: Parameters<typeof fetch>[] = [];
+        inBrowser(
+            () => {
+                throw new TypeError('mock beacon failure');
+            },
+            (...args) => {
+                requests.push(args);
+
+                return Promise.reject(new TypeError('mock network failure'));
+            },
+            () => beaconTransport('/api/vitals', '{}'),
+        );
+        assert.deepEqual(requests, [
+            [
+                '/api/vitals',
+                {
+                    method: 'POST',
+                    body: '{}',
+                    keepalive: true,
+                    headers: { 'content-type': 'application/json' },
+                },
+            ],
+        ]);
+    });
+
+    it('does not throw when the keepalive fetch wrapper throws synchronously', () => {
+        let attempts = 0;
+        inBrowser(
+            () => false,
+            () => {
+                attempts += 1;
+                throw new TypeError('mock fetch failure');
+            },
+            () => assert.doesNotThrow(() => beaconTransport('/api/vitals', '{}')),
+        );
+        assert.equal(attempts, 1);
+    });
+
+    it('does not also fetch when the beacon is queued', () => {
+        let attempts = 0;
+        inBrowser(
+            () => true,
+            async () => {
+                attempts += 1;
+
+                return new Response(null);
+            },
+            () => beaconTransport('/api/vitals', '{}'),
+        );
+        assert.equal(attempts, 0);
+    });
+});
+
 describe('Feature: RUM reporters in WebView pages', () => {
     describe('Scenario: Framework-agnostic RUM supports :param routes over a standard Node HTTP handler', () => {
         it('Given a React/Vue router template /event/:id and toNodeHandler, When a vital is reported, Then the server accepts 204 with the preserved template', async () => {

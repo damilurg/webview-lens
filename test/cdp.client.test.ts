@@ -1,6 +1,7 @@
 // connectCdp against a real local WebSocket server (Node's global WebSocket on the client side, the
 // library's own RFC 6455 frame helpers on the server side).
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
@@ -113,6 +114,33 @@ describe('connectCdp over a real WebSocket', () => {
         assert.deepEqual(seen, [{ timestamp: 1 }]);
         cdp.close();
         await cdp.closed;
+    });
+
+    it('a listener that throws does not stop the others, and is not silent either', async () => {
+        const cdp = await connectCdp(url);
+        const warned = once(process, 'warning');
+        const seen: unknown[] = [];
+
+        cdp.on('Page.loadEventFired', () => {
+            throw new Error('a bug in the listener');
+        });
+
+        const second = new Promise<void>((resolve) => {
+            cdp.on('Page.loadEventFired', (params) => {
+                seen.push(params);
+                resolve();
+            });
+        });
+
+        page.send('{"method":"Page.loadEventFired","params":{"timestamp":1}}');
+        await second;
+        assert.deepEqual(seen, [{ timestamp: 1 }]);
+        assert.match(
+            String((await warned)[0]),
+            /Page\.loadEventFired failed: a bug in the listener/,
+        );
+        assert.deepEqual(await cdp.send('Page.enable'), { echoed: 'Page.enable' });
+        cdp.close();
     });
 
     it('settles closed and rejects new commands when the page hangs up', async () => {

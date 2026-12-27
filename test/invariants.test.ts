@@ -299,6 +299,26 @@ describe('Repository architectural invariants', () => {
         assert.equal(Object.keys(pkg.dependencies ?? {}).length, 0);
     });
 
+    it('Playwright is optional: any version may be there or none, and no module imports it', () => {
+        const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')) as {
+            peerDependencies?: Record<string, string>;
+            peerDependenciesMeta?: Record<string, { optional?: boolean }>;
+            optionalDependencies?: Record<string, string>;
+        };
+
+        // `*`: npm refuses to install next to an older one otherwise (ERESOLVE), also for people who
+        // never run `emulate`. The command checks the version itself.
+        assert.deepEqual(pkg.peerDependencies, { playwright: '*' });
+        assert.deepEqual(pkg.peerDependenciesMeta, { playwright: { optional: true } });
+        assert.equal(pkg.optionalDependencies, undefined);
+
+        const importing = listTsFiles(path.join(ROOT, 'src')).filter((file) =>
+            /(?:from|import)\s*\(?\s*['"]@?playwright/.test(fs.readFileSync(file, 'utf8')),
+        );
+
+        assert.deepEqual(importing, []);
+    });
+
     it('enforces early-return style: no `else` statements in executable code under src/', () => {
         const violations: string[] = [];
 
@@ -313,10 +333,10 @@ describe('Repository architectural invariants', () => {
         assert.deepEqual(violations, []);
     });
 
-    it('keeps src/rum/, src/shared/ and src/viewport/ Edge/Browser safe (no node:* imports)', () => {
+    it('keeps src/rum/, src/shared/, src/bridge/ and src/viewport/ Edge/Browser safe (no node:* imports)', () => {
         const violations: string[] = [];
 
-        for (const sub of ['src/rum', 'src/shared', 'src/viewport']) {
+        for (const sub of ['src/rum', 'src/shared', 'src/bridge', 'src/viewport']) {
             for (const file of listTsFiles(path.join(ROOT, sub))) {
                 const content = fs.readFileSync(file, 'utf8');
 
@@ -327,6 +347,47 @@ describe('Repository architectural invariants', () => {
         }
 
         assert.deepEqual(violations, []);
+    });
+
+    it('keeps src/core/ free of platforms and the CLI: it imports itself and src/shared/ only', () => {
+        const foreign = listTsFiles(path.join(ROOT, 'src/core')).flatMap((file) =>
+            [...fs.readFileSync(file, 'utf8').matchAll(/from\s+['"]([^'"]+)['"]/g)]
+                .map((match) => match[1] ?? '')
+                .filter((source) => !/^\.\/|^\.\.\/shared\//.test(source))
+                .map((source) => `${path.relative(ROOT, file)}: ${source}`),
+        );
+
+        assert.deepEqual(foreign, []);
+    });
+
+    it('keeps src/application/ free of platforms and the CLI: of src/node/ it takes the types of the ports', () => {
+        const files = listTsFiles(path.join(ROOT, 'src/application'));
+        const foreign = files.flatMap((file) =>
+            [
+                ...fs
+                    .readFileSync(file, 'utf8')
+                    .matchAll(/import\s+(type\s)?[^;]*?from\s+['"]([^'"]+)['"]/g),
+            ]
+                .filter(([, isType, source = '']) => {
+                    if (/^\.\/|^\.\.\/(?:core|shared)\//.test(source)) return false;
+
+                    return !isType || source !== '../node/drivers/ports.ts';
+                })
+                .map(([, , source]) => `${path.relative(ROOT, file)}: ${source}`),
+        );
+
+        assert.notDeepEqual(files, []);
+        assert.deepEqual(foreign, []);
+    });
+
+    it('`dev` and its use case name no platform: a provider is added in src/cli/app-overrides.ts', () => {
+        const named = ['src/application/develop.ts', 'src/cli/commands/dev.ts'].filter((file) =>
+            /['"`](?:android|ios)['"`]|\/drivers\/(?!ports\.ts)/.test(
+                fs.readFileSync(path.join(ROOT, file), 'utf8'),
+            ),
+        );
+
+        assert.deepEqual(named, []);
     });
 
     it('satisfies npm release package.json invariants (engines, files, exports, bin shebang)', () => {

@@ -12,6 +12,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { diagnosticUrl } from './redact.ts';
+
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 
 export interface LogEntry {
@@ -74,11 +76,24 @@ export const stderrSink: LogSink = (entry) => {
     process.stderr.write(`${formatLogLine(entry)}\n`);
 };
 
+/** Keep the CDP event and counters without modifying the entry shared by other sinks. */
+const forJsonl = (entry: LogEntry): LogEntry => {
+    if (entry.scope !== 'cdp') return entry;
+    for (const prefix of ['socket open ', 'socket closed ']) {
+        if (!entry.message.startsWith(prefix)) continue;
+        const address = diagnosticUrl(entry.message.slice(prefix.length), 'socket');
+
+        return { ...entry, message: prefix + address };
+    }
+
+    return entry;
+};
+
 /** Appends JSON Lines to `file` (its folder is created). */
 export const fileSink = (file: string): LogSink => {
     fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
 
-    return (entry) => fs.appendFileSync(file, `${JSON.stringify(entry)}\n`);
+    return (entry) => fs.appendFileSync(file, `${JSON.stringify(forJsonl(entry))}\n`);
 };
 
 export interface LoggingOptions {
@@ -116,5 +131,30 @@ export const configureLogging = (options: LoggingOptions) => {
 
     return () => {
         sinks = [];
+    };
+};
+
+const REPORT_EVERY_MS = 60_000;
+const REPORT_LINES = 20;
+
+/**
+ * Says each line once a minute and no more than twenty different ones: many requests are
+ * refused at once, and what they ask for is up to whoever sends them.
+ */
+export const createReporter = (
+    log: (line: string) => void,
+    now: () => number = Date.now,
+): ((line: string) => void) => {
+    const said = new Set<string>();
+    let since = -Infinity;
+
+    return (line) => {
+        if (now() - since >= REPORT_EVERY_MS) {
+            since = now();
+            said.clear();
+        }
+        if (said.has(line) || said.size > REPORT_LINES) return;
+        said.add(line);
+        log(said.size > REPORT_LINES ? 'More refusals are not shown for a minute' : line);
     };
 };

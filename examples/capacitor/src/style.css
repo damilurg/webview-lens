@@ -1,0 +1,44 @@
+:root {
+    --accent: #0b7a4b;
+}
+body {
+    margin: 0;
+    padding: calc(24px + env(safe-area-inset-top)) 20px 24px;
+    font:
+        17px/1.5 system-ui,
+        sans-serif;
+    color: #1d2433;
+    background: #f4f5f8;
+}
+h1 {
+    margin: 0 0 20px;
+    font-size: 28px;
+    color: var(--accent);
+}
+dl {
+    margin: 0 0 20px;
+    padding: 16px;
+    border-radius: 16px;
+    background: #fff;
+}
+dt {
+    color: #5f6779;
+    font-size: 14px;
+}
+dd {
+    margin: 0 0 12px;
+    overflow-wrap: anywhere;
+}
+dd:last-child {
+    margin-bottom: 0;
+}
+button {
+    width: 100%;
+    min-height: 52px;
+    border: 0;
+    border-radius: 16px;
+    font: inherit;
+    font-weight: 650;
+    color: #fff;
+    background: var(--accent);
+}

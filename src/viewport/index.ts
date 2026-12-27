@@ -214,7 +214,16 @@ export const keepFocusedInputVisible = ({
         clearTimeout(settle);
         settle = setTimeout(check, 200);
     };
-    const onFocus = () => setTimeout(check, 350);
+    // One per focus: a focus that comes before the previous check does not cancel it.
+    const focusChecks = new Set<ReturnType<typeof setTimeout>>();
+    const onFocus = () => {
+        const timer = setTimeout(() => {
+            focusChecks.delete(timer);
+            check();
+        }, 350);
+
+        focusChecks.add(timer);
+    };
 
     document.addEventListener('focusin', onFocus);
     win.visualViewport?.addEventListener('resize', onSettled);
@@ -222,6 +231,7 @@ export const keepFocusedInputVisible = ({
 
     return () => {
         clearTimeout(settle);
+        for (const timer of focusChecks) clearTimeout(timer);
         document.removeEventListener('focusin', onFocus);
         win.visualViewport?.removeEventListener('resize', onSettled);
         win.visualViewport?.removeEventListener('scroll', onSettled);

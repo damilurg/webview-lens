@@ -173,7 +173,7 @@ describe('DevTools link', () => {
                 [
                     'GET /devtools/page/OLD HTTP/1.1',
                     `host: localhost:${port}`,
-                    'origin: http://localhost:3300',
+                    `origin: http://localhost:${port}`,
                     'connection: Upgrade',
                     'upgrade: websocket',
                     'sec-websocket-version: 13',
@@ -187,6 +187,45 @@ describe('DevTools link', () => {
             client.destroy();
             assert.match(reply.toString('latin1'), /^HTTP\/1\.1 101/);
             assert.deepEqual(upgrades, ['/devtools/page/NEW']);
+        } finally {
+            link.close();
+            phone.close();
+        }
+    });
+
+    it('the link server passes on sockets under /devtools/ only', async () => {
+        const upgrades: string[] = [];
+        const phone = http.createServer((_request, response) => response.end('[]'));
+
+        phone.on('upgrade', (request, socket) => {
+            upgrades.push(request.url ?? '');
+            socket.end('HTTP/1.1 101 Switching Protocols\r\n\r\n');
+        });
+        phone.listen(0, 'localhost');
+        await once(phone, 'listening');
+
+        const port = await freePort();
+        const link = startDevtoolsLink({
+            port,
+            devtoolsPort: (phone.address() as net.AddressInfo).port,
+            isTarget: anyPage,
+            log: () => {},
+        });
+
+        try {
+            await new Promise((resolve) => setTimeout(resolve, 50));
+            for (const path of ['/', '/json/version', '/devtools', '/x/devtools/page/A']) {
+                const client = net.connect(port, 'localhost');
+
+                client.on('error', () => undefined);
+                await once(client, 'connect');
+                client.write(
+                    `GET ${path} HTTP/1.1\r\nhost: localhost:${port}\r\nconnection: Upgrade\r\nupgrade: websocket\r\n\r\n`,
+                );
+                client.resume();
+                await once(client, 'close');
+            }
+            assert.deepEqual(upgrades, []);
         } finally {
             link.close();
             phone.close();

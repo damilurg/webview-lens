@@ -3,7 +3,7 @@
 
 import { parseArgs } from 'node:util';
 
-import type { PagePredicate } from '../node/cdp.ts';
+import type { DevtoolsPage } from '../node/cdp.ts';
 import {
     type LoadedProjectConfig,
     loadProjectConfig,
@@ -20,6 +20,7 @@ import {
 import type { SsePolicy } from '../node/override.ts';
 import { isPresetSelection, PRESET_SELECTIONS } from '../node/presets.ts';
 import { isNetworkThrottlePreset, NETWORK_THROTTLE_PRESETS } from '../node/vitals-lab.ts';
+import { JSON_COMMANDS } from './json.ts';
 import { terminal } from './output.ts';
 
 export const parseCliArgs = (argv: string[] = process.argv.slice(2)) =>
@@ -34,6 +35,8 @@ export const parseCliArgs = (argv: string[] = process.argv.slice(2)) =>
             platform: { type: 'string' },
             port: { type: 'string' },
             serial: { type: 'string' },
+            // Not a config key: whether the phone is on a cable is not a property of the project.
+            transport: { type: 'string' },
             app: { type: 'string' },
             match: { type: 'string' },
             logs: { type: 'boolean' },
@@ -57,6 +60,34 @@ export const parseCliArgs = (argv: string[] = process.argv.slice(2)) =>
             cpu: { type: 'string' },
             budget: { type: 'string' },
             out: { type: 'string', default: 'webview-vitals.md' },
+            json: { type: 'boolean', default: false },
+            // Not a config key: the profiles are not part of the public contract yet.
+            device: { type: 'string' },
+            // Not config keys: `audit` is new, and its names may still change.
+            mode: { type: 'string' },
+            scenario: { type: 'string' },
+            button: { type: 'string' },
+            'keyboard-height': { type: 'string' },
+            element: { type: 'string' },
+            baseline: { type: 'string' },
+            'update-baseline': { type: 'boolean' },
+            'max-diff': { type: 'string' },
+            name: { type: 'string' },
+            artifacts: { type: 'string' },
+            // Not config keys: another two releases each time.
+            candidate: { type: 'string' },
+            'min-events': { type: 'string' },
+            page: { type: 'string' },
+            fill: { type: 'string', multiple: true },
+            press: { type: 'string' },
+            offline: { type: 'boolean' },
+            all: { type: 'boolean', default: false },
+            // Not config keys: `bridge` is new, and its names may still change.
+            against: { type: 'string' },
+            // Not a config key: the person decides this where they start the server.
+            'allow-js': { type: 'boolean', default: false },
+            // The same: a config that came with a project must not send a sign-in to another computer.
+            'allow-credentials': { type: 'boolean', default: false },
             overlay: { type: 'boolean', default: false },
             frames: { type: 'boolean', default: false },
             verbose: { type: 'boolean', default: false },
@@ -79,12 +110,16 @@ export interface CliContext {
     linkPort: string;
     proxyPort: number;
     serial: string | undefined;
+    /** `wifi`: keep the phone over Wi-Fi and connect it again after a drop (dev on Android). */
+    transport: 'wifi' | undefined;
     logsEnabled: boolean;
+    /** Progress lines: stdout, or stderr with --json and mcp, where stdout holds only JSON. */
+    progress: (line: string) => void;
     /** Device filters, and where waiting hints go (the terminal). */
     targetOptions: { serial?: string; app?: string; log: (line: string) => void };
     remoteOrigin: string | undefined;
     /** Android page filter: --match, else any page with --remote, else any https page. */
-    isTarget: PagePredicate;
+    isTarget: (page: Pick<DevtoolsPage, 'type' | 'url'>) => boolean;
     /** The Android forward port, or an explicit --port; iOS takes its ports from the proxy. */
     portFor(platform: string): string | undefined;
     selectDriver(): Promise<DeviceDriver>;
@@ -102,7 +137,7 @@ const parseHmrPorts = (raw: string[] | undefined): number[] | undefined =>
     });
 
 /** A flag value from a fixed set: narrowed to the set, or a clear error naming the choices. */
-const choice = <T extends string>(
+export const choice = <T extends string>(
     flag: string,
     value: string | undefined,
     isValid: (candidate: string) => candidate is T,
@@ -113,6 +148,8 @@ const choice = <T extends string>(
 
     return value;
 };
+
+const isWifi = (value: string): value is 'wifi' => value === 'wifi';
 
 const isSsePolicy = (value: string): value is SsePolicy => value === 'fail' || value === 'continue';
 
@@ -139,10 +176,62 @@ const choiceFlags = (values: CliValues) => ({
     ),
 });
 
-const checkFlags = (values: CliValues): void => {
+/** For `audit` alone; src/cli/commands/audit.ts says which of its checks takes which. */
+const AUDIT_FLAGS = [
+    'mode',
+    'scenario',
+    'button',
+    'keyboard-height',
+    'element',
+    'update-baseline',
+    'max-diff',
+    'name',
+    'artifacts',
+    'fill',
+    'press',
+    'offline',
+] as const;
+
+/** A folder of pictures for `audit`, a release for the others. */
+const BASELINE_COMMANDS: readonly string[] = ['audit', 'rum', 'reproduce'];
+
+const checkFlags = (values: CliValues, command: string): void => {
     const runs = Number(values.runs);
     const interact = Number(values.interact);
 
+    if (values.json && !JSON_COMMANDS.includes(command)) {
+        throw new Error(`--json works with: ${JSON_COMMANDS.join(', ')}`);
+    }
+    if (values['allow-js'] && command !== 'mcp') throw new Error('--allow-js works with: mcp');
+    if (values['allow-credentials'] && command !== 'dev') {
+        throw new Error('--allow-credentials works with: dev');
+    }
+    if (values.all && command !== 'cert') throw new Error('--all works with: cert remove');
+    if (values.device !== undefined && command !== 'emulate' && command !== 'audit') {
+        throw new Error('--device works with: emulate, audit');
+    }
+    for (const flag of AUDIT_FLAGS) {
+        if (values[flag] !== undefined && command !== 'audit') {
+            throw new Error(`--${flag} works with: audit`);
+        }
+    }
+    for (const flag of ['candidate', 'min-events'] as const) {
+        if (values[flag] !== undefined && command !== 'rum' && command !== 'reproduce') {
+            throw new Error(`--${flag} works with: rum, reproduce`);
+        }
+    }
+    if (values.page !== undefined && command !== 'reproduce') {
+        throw new Error('--page works with: reproduce');
+    }
+    if (values.against !== undefined && command !== 'bridge') {
+        throw new Error('--against works with: bridge check');
+    }
+    if (values.baseline !== undefined && !BASELINE_COMMANDS.includes(command)) {
+        throw new Error(`--baseline works with: ${BASELINE_COMMANDS.join(', ')}`);
+    }
+    if (values.transport !== undefined && command !== 'dev') {
+        throw new Error('--transport works with: dev');
+    }
     if (!Number.isInteger(runs) || runs < 1) {
         throw new Error(`Invalid --runs "${values.runs}". Expected an integer >= 1`);
     }
@@ -204,7 +293,9 @@ export const buildCliContext = (
 ): CliContext => {
     const loadedConfig = loadProjectConfig(values.config ? { configPath: values.config } : {});
 
-    checkFlags(values);
+    checkFlags(values, command);
+
+    const transport = choice('transport', values.transport, isWifi, '"wifi"');
 
     // The merged result goes through the same validation as the config file (ports, cpu, …).
     const cfg = validateProjectConfig(
@@ -213,7 +304,15 @@ export const buildCliContext = (
     const explicitPort = cfg.port ?? env.DEVTOOLS_PORT;
     const port = String(explicitPort ?? '9223');
     const serial = cfg.serial ?? env.ANDROID_SERIAL;
+
+    if (transport && cfg.platform === 'ios') {
+        throw new Error(
+            '--transport wifi is for Android. On an iPhone `dev` already serves the page over Wi-Fi, through its proxy',
+        );
+    }
+
     const remoteOrigin = originOf(cfg.remote);
+    const progress = values.json || command === 'mcp' ? terminal.error : terminal.line;
 
     return {
         command,
@@ -225,11 +324,13 @@ export const buildCliContext = (
         linkPort: String(cfg.linkPort ?? env.DEVTOOLS_LINK_PORT ?? '3300'),
         proxyPort: Number(cfg.proxyPort ?? 8888),
         serial,
+        transport,
         logsEnabled: Boolean(cfg.logs),
+        progress,
         targetOptions: {
             ...(serial ? { serial } : {}),
             ...(cfg.app ? { app: cfg.app } : {}),
-            log: terminal.line,
+            log: progress,
         },
         remoteOrigin,
         isTarget: (page) => {
@@ -244,6 +345,6 @@ export const buildCliContext = (
 
             return explicitPort === undefined ? undefined : String(explicitPort);
         },
-        selectDriver: () => resolveDriver(cfg.platform ?? 'auto'),
+        selectDriver: () => resolveDriver(transport ? 'android' : (cfg.platform ?? 'auto')),
     };
 };

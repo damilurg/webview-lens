@@ -1,0 +1,9 @@
+{
+    "platform": "android",
+    "app": "dev.webviewlens.capacitor",
+    "remote": "https://localhost",
+    "local": "http://localhost:5173",
+    "cmd": "npm run dev",
+    "preset": "vite",
+    "logs": true
+}

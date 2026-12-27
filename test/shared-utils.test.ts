@@ -7,13 +7,26 @@ import { describe, it } from 'node:test';
 import {
     findFileInDirs,
     isFile,
+    descendantsOf,
     killProcessTree,
     listDirs,
     readPackageJson,
 } from '../src/node/fs-utils.ts';
-import { errorMessage, isRecord, sleep, waitWithTimeout } from '../src/shared/utils.ts';
+import {
+    clip,
+    errorMessage,
+    isRecord,
+    sleep,
+    waitWithTimeout,
+    withTimeout,
+} from '../src/shared/utils.ts';
 
 describe('shared/utils (Edge-safe runtime helpers)', () => {
+    it('clip keeps a short text and says how much of a long one is gone', () => {
+        assert.equal(clip('abc', 3), 'abc');
+        assert.equal(clip('abcdef', 2), 'ab… (4 more characters)');
+    });
+
     it('isRecord matches plain objects and rejects null, primitives and arrays', () => {
         assert.equal(isRecord({ a: 1 }), true);
         assert.equal(isRecord({}), true);
@@ -41,6 +54,32 @@ describe('shared/utils (Edge-safe runtime helpers)', () => {
 
         // Resolves cleanly when timeout fires before a never-settling promise.
         await waitWithTimeout(new Promise(() => undefined), 10);
+    });
+});
+
+describe('withTimeout', () => {
+    it('leaves no timer behind, whether the work came in time, failed or was late', async (t) => {
+        const cleared = t.mock.method(globalThis, 'clearTimeout');
+
+        assert.deepEqual(await withTimeout(Promise.resolve(5), 60_000), {
+            timedOut: false,
+            value: 5,
+        });
+        await assert.rejects(withTimeout(Promise.reject(new Error('no')), 60_000), /no/);
+        assert.deepEqual(await withTimeout(new Promise(() => undefined), 5), { timedOut: true });
+        assert.equal(cleared.mock.callCount(), 3);
+    });
+
+    it('waitWithTimeout waits for the work', async () => {
+        let isDone = false;
+
+        await waitWithTimeout(
+            sleep(20).then(() => {
+                isDone = true;
+            }),
+            2000,
+        );
+        assert.equal(isDone, true);
     });
 });
 
@@ -78,6 +117,15 @@ describe('node/fs-utils (filesystem & process helpers)', () => {
         }
     });
 
+    it('descendantsOf finds children of children, in any order, and nobody else', () => {
+        const ps =
+            '    1     0\n   12    11\n   11    10\n   10     1\n   20     1\n   13    11\n\n';
+
+        assert.deepEqual(descendantsOf(10, ps), [11, 12, 13]);
+        assert.deepEqual(descendantsOf(20, ps), []);
+        assert.deepEqual(descendantsOf(10, ''), []);
+    });
+
     it('killProcessTree skips already exited or pid-less processes and sends SIGTERM on POSIX', () => {
         const killed: (NodeJS.Signals | number | undefined)[] = [];
 
@@ -109,7 +157,8 @@ describe('node/fs-utils (filesystem & process helpers)', () => {
 
         killProcessTree(
             {
-                pid: 9999,
+                // No system numbers its processes this high: `ps` must find nobody to stop.
+                pid: 5_000_000,
                 exitCode: null,
                 kill(sig) {
                     killed.push(sig);

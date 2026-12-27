@@ -1,0 +1,8 @@
+# Made by `npx expo run:android`.
+android/
+ios/
+.expo/
+expo-env.d.ts
+
+node_modules/
+dist/

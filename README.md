@@ -27,10 +27,11 @@ every time the app restarts, Safari's inspector needs a Mac, the app cannot load
 and the logs stay on the phone.
 
 `webview-lens` is a command-line tool (and three small browser modules) for that page in **Android
-WebView and iOS WKWebView**, from **macOS, Windows or Linux**:
+WebView and iOS WKWebView**, from **macOS, Windows or Linux** (an iPhone
+from [Windows](docs/ios.md#windows-not-checked-with-an-iphone-yet) or [Linux](docs/ios.md#linux-not-checked-with-an-iphone-yet) is not checked yet):
 
 - **Chrome DevTools at a fixed `http://localhost:3300`**: after an app restart, one click on
-  _Reconnect DevTools_ brings the same tab back on the new page. iPhone included, on Windows too.
+  _Reconnect DevTools_ brings the same tab back on the new page. iPhone included.
 - **Your localhost dev server inside the app** under its real HTTPS address, with hot reload, the
   session cookie and the JS bridge intact. No changes to the app or the frontend.
 - **The page's `console.log`, errors and failed requests in your terminal.**
@@ -52,19 +53,27 @@ SvelteKit, Angular, Webpack or any HTTP server.
 
 ## What's in the package
 
-| Piece                     | What it does                                                                                                                                                                                              |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `webview-lens init`       | Detects your bundler (`next`, `nuxt`, `sveltekit`, `angular`, `vite`, `webpack`) and creates `webview-lens.config.json`                                                                                   |
-| `webview-lens dev`        | Serves the stand's HTTPS origin from your local dev server (Android: CDP `Fetch`; iOS: selective HTTPS MITM) with HMR and `--logs`                                                                        |
-| `webview-lens devtools`   | Full Chrome DevTools at a **fixed** `http://localhost:3300` (same address after app restarts; bridges iOS WIP ↔ CDP on Windows & macOS)                                                                   |
-| `webview-lens cert`       | Generates a local X.509 v3 Root CA and prints a terminal QR code to install `.mobileconfig` on a test iPhone                                                                                              |
-| `webview-lens vitals`     | Lab LCP, FCP, CLS, INP, TTFB, Long Tasks, JS Heap and marks from a real phone + `--throttle`, `--cpu`, and CI `--budget`                                                                                  |
-| `webview-lens doctor`     | Diagnoses everything blocking the connection (`adb`, `usbmuxd`, `ios_webkit_debug_proxy`, screen lock, debuggable WebViews)                                                                               |
-| `webview-lens keyboard`   | Live keyboard numbers of the WebView page (height, how much of the page it covers, the focused field hidden or not, `--wl-*` values) and `--overlay` on the phone                                         |
-| `webview-lens/rum`        | Browser client (0 `node:*` imports): Web Vitals, custom timings, global errors, `detectWebViewEnv`, context tags                                                                                          |
-| `webview-lens/rum/server` | Edge-safe Fetch API handlers (`Request → Response`), Express/Node `toNodeHandler`, bounded `createRumAggregator` (`p50`/`p75`/`p95`) and Prometheus `/metrics`                                            |
-| `webview-lens/viewport`   | Browser helpers for the on-screen keyboard: `--wl-keyboard-inset`, `--wl-viewport-height`, `--wl-scroll-room` CSS variables and the focused field kept above the keyboard and fixed bars, Android and iOS |
-| `--verbose`, `--log-file` | What webview-lens itself does (adb calls, forwards, sockets, proxy decisions), on stderr or as JSON Lines; the page's own console stays in DevTools                                                       |
+| Piece                       | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `webview-lens init`         | Detects your bundler (`next`, `nuxt`, `sveltekit`, `angular`, `vite`, `webpack`) and creates `webview-lens.config.json`                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `webview-lens dev`          | Serves the stand's HTTPS origin from your local dev server (Android: CDP `Fetch`; iOS: selective HTTPS MITM) with HMR and `--logs`; `--transport wifi` keeps an Android phone without a cable, also after the network drops (covered by tests only so far)                                                                                                                                                                                                                                                                          |
+| `webview-lens devtools`     | Full Chrome DevTools at a **fixed** `http://localhost:3300` (same address after app restarts; bridges iOS WIP ↔ CDP)                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `webview-lens cert`         | Makes a certificate for one stand (a year, that host only) and prints a terminal QR code to install `.mobileconfig` on a test iPhone; `cert remove` deletes it                                                                                                                                                                                                                                                                                                                                                                      |
+| `webview-lens vitals`       | Lab LCP, FCP, CLS, INP, TTFB, Long Tasks, JS Heap and marks from a real phone + `--throttle`, `--cpu`, and CI `--budget`                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `webview-lens doctor`       | Diagnoses everything blocking the connection (`adb`, `usbmuxd`, `ios_webkit_debug_proxy`, screen lock, debuggable WebViews)                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `webview-lens devices`      | Every phone the computer sees, Android and iPhone, by cable or Wi-Fi, what to do about one that cannot be used, and the id for `--serial`                                                                                                                                                                                                                                                                                                                                                                                           |
+| `webview-lens pair android` | Connects an Android 11+ phone over Wi-Fi by the code it shows, without a cable; covered by tests only so far: [Getting started](docs/getting-started.md#without-a-cable-android-11)                                                                                                                                                                                                                                                                                                                                                 |
+| `webview-lens keyboard`     | Live keyboard numbers of the WebView page (height, how much of the page it covers, the focused field hidden or not, `--wl-*` values) and `--overlay` on the phone                                                                                                                                                                                                                                                                                                                                                                   |
+| `webview-lens emulate ios`  | A page in WebKit from Playwright (optional, installed separately) with an iPhone's size and touch. Not an iPhone: [Getting started](docs/getting-started.md#without-an-iphone-the-page-in-webkit)                                                                                                                                                                                                                                                                                                                                   |
+| `webview-lens audit`        | `audit keyboard`: what a keyboard would cover on a page, simulated in that WebKit or real on a phone. `audit screen`: whether a page still looks as in a kept picture. `audit --budget`: whether it shows itself in time. Also after a form, on a slow network or without one (simulated). Reports and pictures for CI: [Recipes](docs/recipes.md#in-ci-reports-and-pictures)                                                                                                                                                       |
+| `webview-lens bridge check` | The contract between the page and the native app in one JSON file: whether it is right, and what a new version of it breaks. See [The contract between the page and the app](docs/bridge.md)                                                                                                                                                                                                                                                                                                                                        |
+| `webview-lens rum compare`  | Whether a new release is slower for real users, by metric, container and page, from the reports of `webview-lens/rum/server`; few events are insufficient data, not a pass. Covered by tests only so far: [RUM guide](docs/rum.md#is-the-new-release-slower-rum-compare)                                                                                                                                                                                                                                                            |
+| `webview-lens reproduce`    | Opens a page that got slower for real users on your phone and says which share of their visits was as fast, so you see how close the phone comes to them. Covered by tests only so far: [RUM guide](docs/rum.md#the-slower-page-on-your-phone-reproduce)                                                                                                                                                                                                                                                                            |
+| `webview-lens mcp`          | MCP server for coding agents (Claude Code, Cursor, Codex): the page's console, elements, picture and reload, secrets cut from text; covered by tests only so far: [Coding agents](docs/agents.md)                                                                                                                                                                                                                                                                                                                                   |
+| `webview-lens/rum`          | Browser client (0 `node:*` imports): Web Vitals, custom timings, global errors, `detectWebViewEnv`, context tags; an optional queue with batches and one sampling decision ([RUM guide](docs/rum.md#delivery-a-queue-batches-and-one-sampling-decision))                                                                                                                                                                                                                                                                            |
+| `webview-lens/rum/server`   | Edge-safe Fetch API handlers (`Request → Response`), Express/Node `toNodeHandler`, bounded `createRumAggregator` (`p50`/`p75`/`p95`) and Prometheus `/metrics`; optional limits on who may post and how often ([RUM guide](docs/rum.md#ingestion-what-the-server-turns-away)); numbers by release and by hour, and a p75, over several servers ([RUM guide](docs/rum.md#several-servers-releases-and-windows-of-time)); queues to storages of your own ([RUM guide](docs/rum.md#sinks-prometheus-grafana-and-storages-of-your-own)) |
+| `webview-lens/viewport`     | Browser helpers for the on-screen keyboard: `--wl-keyboard-inset`, `--wl-viewport-height`, `--wl-scroll-room` CSS variables and the focused field kept above the keyboard and fixed bars, Android and iOS                                                                                                                                                                                                                                                                                                                           |
+| `--verbose`, `--log-file`   | What webview-lens itself does (adb calls, forwards, sockets, proxy decisions), on stderr or as JSON Lines; the page's own console stays in DevTools                                                                                                                                                                                                                                                                                                                                                                                 |
 
 **How it was verified:** every claim with the phones, apps, commands, measurements and the test that guards it: [docs/verification.md](docs/verification.md).
 
@@ -75,13 +84,13 @@ SvelteKit, Angular, Webpack or any HTTP server.
 | Node.js for the CLI              | **22.4**                                                                                       | Tested in CI on **22, 24 and 26** (Linux, macOS, Windows). Node 20 is not supported: no global `WebSocket`, EOL.                                                                                                                                 |
 | Node.js for contributing         | **22.18**                                                                                      | Tests run `.ts` files natively; `.nvmrc` pins 26.                                                                                                                                                                                                |
 | `webview-lens/rum` (in the page) | **Chrome / Android WebView 80**, **Safari / iOS 13.4**                                         | ES2020 syntax; your bundler can transpile it lower.                                                                                                                                                                                              |
-| `webview-lens/rum/server`        | any Fetch API runtime                                                                          | Node 18+, Edge, Bun, Deno, Cloudflare Workers.                                                                                                                                                                                                   |
+| `webview-lens/rum/server`        | any Fetch API runtime                                                                          | Node 18.17+, Edge, Bun, Deno, Cloudflare Workers.                                                                                                                                                                                                |
 | Module format                    | **ES modules** (`import`)                                                                      | Types ship with the package (no `@types/webview-lens`). CommonJS `require()` works on Node 22.12+; TypeScript in a CommonJS project needs 5.8+ (TS1479 before). Details in [Getting started](docs/getting-started.md#es-modules-and-typescript). |
 | `adb`                            | Android platform-tools with `adb reverse`                                                      | Auto-detected from `ADB`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, the Android SDK, `PATH` or `~/Downloads`.                                                                                                                                          |
 | Android                          | **5.0** (API 21)                                                                               | `adb reverse` (for `--hmr-port`) needs 5.0; the old `ps` of Android 5–7 is supported.                                                                                                                                                            |
 | Android System WebView / Chrome  | `devtools`: any debuggable WebView · `dev`: **80** · `vitals`: **77** (LCP, CLS), **96** (INP) | CDP `Fetch` (74+) and the injected WebSocket bridge (80+). Android 7+ gets WebView updates from Google Play.                                                                                                                                     |
 | iOS                              | **16.4** with `webView.isInspectable = true`                                                   | Older iOS: only development builds run from Xcode are inspectable. `dev` (MITM) works on any iOS that trusts a user CA.                                                                                                                          |
-| Computer                         | macOS, Windows 10/11, Linux                                                                    | iOS: macOS and Windows (Apple Devices or iTunes, `ios_webkit_debug_proxy`).                                                                                                                                                                      |
+| Computer                         | macOS, Windows 10/11, Linux                                                                    | iOS: macOS (`ios_webkit_debug_proxy`). [Windows](docs/ios.md#windows-not-checked-with-an-iphone-yet) and [Linux](docs/ios.md#linux-not-checked-with-an-iphone-yet) are not checked with an iPhone yet.                                           |
 | Frontend                         | any framework or plain HTML                                                                    | Presets for Next.js, Nuxt, SvelteKit, Angular, Vite, Webpack.                                                                                                                                                                                    |
 
 Node.js versions are tested in CI. The phone-side minimums follow from the protocol features and
@@ -89,8 +98,8 @@ browser APIs `webview-lens` uses.
 
 **Setup on the phone:**
 
-- **Android:** USB debugging enabled and a test build calling `WebView.setWebContentsDebuggingEnabled(true)`.
-- **iOS (macOS & Windows):** a test build with `webView.isInspectable = true`, _Settings → Safari → Advanced → Web Inspector_ enabled. For `devtools`/`vitals`/`--logs`: `ios_webkit_debug_proxy` (auto-started) and Apple Devices / iTunes on Windows. See [docs/ios.md](docs/ios.md).
+- **Android:** USB debugging enabled (or Wireless debugging and `webview-lens pair android`, Android 11+) and a test build calling `WebView.setWebContentsDebuggingEnabled(true)`.
+- **iOS (macOS; Windows and Linux not checked with an iPhone yet):** a test build with `webView.isInspectable = true`, _Settings → Safari → Advanced → Web Inspector_ enabled. For `devtools`/`vitals`/`--logs`: `ios_webkit_debug_proxy` (auto-started) and Apple Devices / iTunes on Windows. See [docs/ios.md](docs/ios.md).
 
 ## Quick Start
 
@@ -109,7 +118,7 @@ Also mirrored to [GitHub Packages](https://github.com/damilurg/webview-lens/pkgs
 # Android (auto-detects Vite / Next.js / Webpack / Nuxt / Angular)
 npx webview-lens dev http://localhost:5173 --cmd "npm run dev" --logs
 
-# iOS (macOS or Windows — run `npx webview-lens cert` once on the test iPhone)
+# iOS (once for each stand: `npx webview-lens cert --remote <url>` and its profile on the test iPhone)
 npx webview-lens dev http://localhost:5173 --platform ios --remote https://stand.example.com --cmd "npm run dev" --logs
 ```
 
@@ -118,6 +127,7 @@ Key options (also configurable via `webview-lens.config.json` or `--config <file
 - `--platform auto|android|ios` selects the device driver (`auto` picks whichever phone is connected).
 - `--preset auto|next|nuxt|sveltekit|angular|vite|webpack|generic` configures WebSocket HMR prefixes and quiet static logs.
 - `--forwarded` sends `X-Forwarded-Host/Proto` for the stand to SSR servers, so absolute URLs, canonical tags and OAuth callbacks point at the stand. Works with SSR dev servers, production builds and static (SSG) output: see [docs/ssr.md](docs/ssr.md).
+- `--allow-credentials` sends the stand's cookies and tokens to a local server on another computer too. Without it only a server on this computer gets them: see [Getting started](docs/getting-started.md#the-local-server-is-on-another-computer). A flag only, not a config key.
 - `--remote <url>` sets the stand origin to override (default: the current WebView origin on Android; required on iOS).
 - `--remote-base /shop` and `--local-base /` map a stand subpath to your local server root (rewriting URLs, `Referer`, and `Location`).
 - `--ws <prefix>` bridges WebSockets under that prefix over CDP on Android (repeatable).
@@ -140,6 +150,9 @@ Android phone and an iPhone side by side).
 | Two Android phones | `--serial A --port 9223 --link-port 3300` and `--serial B --port 9224 --link-port 3301`                              |
 | Two iPhones        | `--serial A --link-port 3300` and `--serial B --link-port 3301`; for `dev`, both iPhones can use the same MITM proxy |
 
+If two Android phones are given the same `--port`, the second command stops and says which ports to
+pass, so it never attaches to the other phone's page. A command frees the ports it forwarded when it ends.
+
 With two iPhones, start `ios_webkit_debug_proxy` yourself in a separate terminal: a proxy that
 `webview-lens` started is stopped when that process exits, and the other one would lose its iPhone.
 
@@ -150,7 +163,7 @@ npx webview-lens devtools --logs
 npx webview-lens devtools --platform ios --logs
 ```
 
-Opens Chrome DevTools at `http://localhost:3300` without `devtools://` copy-pasting or broken page IDs after app restarts. On iOS, the built-in RFC 6455 WebSocket server translates WebKit Inspector Protocol (WIP) ↔ Chrome DevTools Protocol (CDP), so Chrome DevTools works identically on Windows and macOS. Set `DEVTOOLS_FRONTEND_ORIGIN` to use an internal mirror behind corporate VPNs.
+Opens Chrome DevTools at `http://localhost:3300` without `devtools://` copy-pasting or broken page IDs after app restarts. On iOS, the built-in RFC 6455 WebSocket server translates WebKit Inspector Protocol (WIP) ↔ Chrome DevTools Protocol (CDP), so Chrome DevTools works with an iPhone page as well (checked on macOS). Set `DEVTOOLS_FRONTEND_ORIGIN` to use an internal mirror behind corporate VPNs.
 
 ## Lab Web Vitals & CI Budgets
 
@@ -163,7 +176,8 @@ npx webview-lens vitals / /events "/event/42" \
 
 - Measures median **LCP** (with element), **FCP**, **CLS** (with shifts ≥ 0.01), **INP** (with `--interact <s>`), **TTFB**, **Long Tasks**, **JS Heap** (Android), and custom `performance.mark` entries.
 - Exits with code `1` when any `--budget` threshold is exceeded — ready for CI and device farms.
-- On iOS WKWebView, metrics unsupported by WebKit are honestly marked as `n/a`.
+- `--budget mark:bridge-ready=500` is for a mark that your page sets itself (`performance.mark('bridge-ready')`). A mark that never came is not measured, and the job fails. [Recipes](docs/recipes.md#in-ci-a-budget-for-a-mark-of-your-page)
+- On iOS WKWebView, metrics unsupported by WebKit are honestly marked as `n/a`. A budget for one of them does not pass: the job exits with `1` and says `not measured`, so give the iPhone a budget without `cls`.
 - Measure a production build (`npm run build && npm start`), not a dev server.
 
 ## Production RUM & Prometheus
@@ -182,17 +196,24 @@ import {
 } from 'webview-lens/rum';
 import { onCLS, onFCP, onINP, onLCP, onTTFB } from 'web-vitals';
 
-const context = () => ({ env: detectWebViewEnv(), release: '1.4.0' });
+// Versioned events without personal data; `preview` and `development` send nothing.
+const envelope = { environment: 'production', release: '1.4.0' };
+const context = () => ({ env: detectWebViewEnv() });
 const report = createVitalsReporter({
     endpoint: '/api/vitals',
     path: () => '/event/:id', // supports both :param and [param]
     sampleRate: 1, // lower it in production, e.g. 0.5
     context,
+    envelope,
 });
 [onCLS, onINP, onLCP, onFCP, onTTFB].forEach((on) => on(report));
 
-export const reportTiming = createTimingReporter({ endpoint: '/api/timings', context });
-captureGlobalErrors(createErrorReporter({ endpoint: '/api/client-log', context }));
+export const reportTiming = createTimingReporter({
+    endpoint: '/api/timings',
+    context,
+    envelope,
+});
+captureGlobalErrors(createErrorReporter({ endpoint: '/api/client-log', context, envelope }));
 ```
 
 <!-- /example -->
@@ -279,11 +300,15 @@ vConsole and HTTP proxies, and when one of those is the better choice:
 - WebView problems and fixes: [docs/troubleshooting.md](docs/troubleshooting.md) · alternatives: [docs/alternatives.md](docs/alternatives.md)
 - How every claim was verified on real phones: [docs/verification.md](docs/verification.md)
 - Recipes (keyboard, safe areas, signing the WebView in, JS bridge, file upload, scripting webview-lens): [docs/recipes.md](docs/recipes.md)
+- Example apps to run and copy: [Capacitor](examples/capacitor/README.md), [React Native](examples/react-native/README.md) (no phone check yet)
+- The contract of the native bridge, its form and how versions are compared: [docs/bridge.md](docs/bridge.md) ([RU](docs/ru/bridge.md))
+- Coding agents (Claude Code, Cursor, Codex) with the page on the phone: [docs/agents.md](docs/agents.md)
 - How it works: [docs/how-it-works.md](docs/how-it-works.md)
 - Code architecture and rules: [ARCHITECTURE.md](ARCHITECTURE.md) · contributing: [CONTRIBUTING.md](CONTRIBUTING.md)
 - iOS WKWebView setup (macOS & Windows): [docs/ios.md](docs/ios.md)
 - SSR & SSG (Next.js, Nuxt, SvelteKit, Angular): [docs/ssr.md](docs/ssr.md)
 - Production RUM & Prometheus guide: [docs/rum.md](docs/rum.md)
+- RUM with Prometheus and a Grafana dashboard in Docker Compose: [examples/rum/self-hosted](examples/rum/self-hosted/README.md)
 - ISO / RFC protocol conformance: [docs/standards.md](docs/standards.md)
 - Release history: [CHANGELOG.md](CHANGELOG.md)
 
@@ -291,6 +316,7 @@ vConsole and HTTP proxies, and when one of those is the better choice:
 
 - Test builds must enable WebView debugging (`WebView.setWebContentsDebuggingEnabled(true)` on Android; `webView.isInspectable = true` on iOS 16.4+) and disable SSL Pinning for iOS MITM override.
 - iOS `WKWebView`: WebKit has no layout-shift entries, so `CLS` is `n/a`. `LCP` and Event Timing (for `INP`) need a recent iOS: LCP measured on iOS 26.6, older versions show `n/a`. `--throttle`, `--cpu`, and `JS Heap` are Android CDP-only.
+- `dev` on Android replaces what comes from the network. Files that the app gives its WebView itself (Capacitor and Cordova at `https://localhost`) answer first: [what to do](docs/troubleshooting.md#dev-does-not-change-the-page-of-a-capacitor-or-cordova-app).
 - Lab INP counts only taps made during `--interact`.
 - Production numbers come from RUM; lab numbers against a dev server are inflated.
 

@@ -1,8 +1,9 @@
 // Platform-agnostic contracts for WebView device drivers (Android, iOS) and inspector sessions.
 
+import type { Platform } from '../../core/device.ts';
 import type { TelemetryOptions } from '../telemetry.ts';
 
-export type Platform = 'android' | 'ios';
+export type { Platform };
 
 export type PlatformSelection = Platform | 'auto';
 

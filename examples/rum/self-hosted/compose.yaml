@@ -1,0 +1,63 @@
+# The collector, Prometheus and Grafana on one computer. Every port is open to this computer only.
+#
+#   GRAFANA_PASSWORD=… docker compose up
+#   GRAFANA_PASSWORD=… docker compose --profile demo up   # with made-up page loads, marked `synthetic`
+name: webview-lens-rum
+
+services:
+    rum:
+        image: node:24-alpine
+        command: node examples/rum/self-hosted/server.ts
+        working_dir: /repo
+        user: node
+        init: true
+        read_only: true
+        environment:
+            HOST: 0.0.0.0
+        volumes:
+            - ../../..:/repo:ro
+        ports:
+            # 9464 with the metrics is not here: only Prometheus reaches it.
+            - 127.0.0.1:3000:3000
+
+    prometheus:
+        image: prom/prometheus:v3.17.0
+        command:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time=30d
+        volumes:
+            - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+            - prometheus:/prometheus
+        ports:
+            - 127.0.0.1:9090:9090
+
+    grafana:
+        image: grafana/grafana:13.4.1
+        environment:
+            GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?choose a password for the user admin of Grafana}
+        volumes:
+            - ./grafana/provisioning:/etc/grafana/provisioning:ro
+            - ./grafana/dashboards:/etc/webview-lens/dashboards:ro
+            - grafana:/var/lib/grafana
+        ports:
+            - 127.0.0.1:3001:3000
+        depends_on:
+            - prometheus
+
+    traffic:
+        image: node:24-alpine
+        profiles: [demo]
+        command: node examples/rum/self-hosted/traffic.ts http://rum:3000
+        working_dir: /repo
+        user: node
+        init: true
+        read_only: true
+        volumes:
+            - ../../..:/repo:ro
+        depends_on:
+            - rum
+
+volumes:
+    prometheus:
+    grafana:

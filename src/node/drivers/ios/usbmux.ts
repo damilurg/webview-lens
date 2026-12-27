@@ -189,7 +189,11 @@ export const listIosDevices = async ({
     });
 };
 
-/** Human-readable diagnosis for iOS USB connectivity across macOS and Windows. */
+/** Newer UDIDs have a hyphen after 8 digits, and not every tool writes it. */
+export const isSameUdid = (one: string, other: string): boolean =>
+    one.replaceAll('-', '') === other.replaceAll('-', '');
+
+/** Human-readable diagnosis for iOS USB connectivity across macOS, Windows and Linux. */
 export const describeIosDevices = (
     status: UsbmuxStatus,
     udid?: string,
@@ -198,6 +202,11 @@ export const describeIosDevices = (
     if (!status.available) {
         if (platform === 'win32') {
             return 'Apple Mobile Device Service (usbmuxd on 127.0.0.1:27015) is not running: install Apple Devices or iTunes from the Microsoft Store';
+        }
+
+        // On Linux udev starts it for the first iPhone, and it exits with the last one.
+        if (platform === 'linux') {
+            return `usbmuxd is not running (${status.error ?? 'no answer'}): on Linux it starts when an iPhone is plugged in. Connect the iPhone over USB and unlock it; if nothing changes, install usbmuxd (Debian, Ubuntu: sudo apt install usbmuxd)`;
         }
 
         return `usbmuxd is unavailable (${status.error ?? 'not running'}): reconnect your iPhone or check system usbmuxd`;
@@ -216,7 +225,7 @@ export const describeIosDevices = (
     }
 
     if (udid) {
-        const match = devices.find((d) => d.udid === udid);
+        const match = devices.find((d) => isSameUdid(d.udid, udid));
 
         if (!match) {
             return `iPhone "${udid}" not found (connected: ${devices.map((d) => d.udid).join(', ')})`;

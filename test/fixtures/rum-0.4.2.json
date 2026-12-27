@@ -1,0 +1,320 @@
+{
+    "sent": [
+        {
+            "endpoint": "/api/vitals",
+            "body": {
+                "name": "LCP",
+                "value": 1234.5,
+                "rating": "good",
+                "path": "/user/12345/a_b",
+                "context": {
+                    "env": "android-webview",
+                    "release": "1.0",
+                    "userId": "7",
+                    "plan": "a@b.example.test"
+                },
+                "navigationType": "navigate"
+            }
+        },
+        {
+            "endpoint": "/api/vitals",
+            "body": {
+                "name": "CLS",
+                "value": 0,
+                "rating": "good",
+                "path": "/user/12345/a_b",
+                "context": {
+                    "env": "android-webview",
+                    "release": "1.0",
+                    "userId": "7",
+                    "plan": "a@b.example.test"
+                }
+            }
+        },
+        {
+            "endpoint": "/api/vitals",
+            "body": {
+                "name": "TTFB",
+                "value": 900,
+                "rating": "needs-improvement",
+                "path": "/user/12345/a_b",
+                "context": {
+                    "env": "android-webview",
+                    "release": "1.0",
+                    "userId": "7",
+                    "plan": "a@b.example.test"
+                },
+                "navigationType": "my own type"
+            }
+        },
+        {
+            "endpoint": "/api/timings",
+            "body": {
+                "name": "bridge.init",
+                "duration": 42.5,
+                "path": "/user/12345/a_b",
+                "context": {
+                    "env": "android-webview",
+                    "release": "1.0",
+                    "userId": "7",
+                    "plan": "a@b.example.test"
+                }
+            }
+        },
+        {
+            "endpoint": "/api/timings",
+            "body": {
+                "name": "pay_996700123456",
+                "duration": 1,
+                "path": "/user/12345/a_b",
+                "context": {
+                    "env": "android-webview",
+                    "release": "1.0",
+                    "userId": "7",
+                    "plan": "a@b.example.test"
+                }
+            }
+        },
+        {
+            "endpoint": "/api/client-log",
+            "body": {
+                "path": "/user/12345/a_b",
+                "context": {
+                    "env": "android-webview",
+                    "release": "1.0",
+                    "userId": "7",
+                    "plan": "a@b.example.test"
+                },
+                "source": "window.error",
+                "message": "token=SYNTH https://a.example.test/p?q=1",
+                "stack": "Error\n    at f (https://a.example.test/a.js?v=1:1:2)",
+                "file": "https://a.example.test/a.js?v=1",
+                "line": 1,
+                "column": 2
+            }
+        },
+        {
+            "endpoint": "/api/client-log",
+            "body": {
+                "path": "/user/12345/a_b",
+                "context": {
+                    "env": "android-webview",
+                    "release": "1.0",
+                    "userId": "7",
+                    "plan": "a@b.example.test"
+                },
+                "message": "own fields",
+                "schema": "my/1",
+                "release": "mine",
+                "environment": "mine",
+                "eventId": 5,
+                "runtime": "mine",
+                "unsupported": ["LCP"],
+                "nested": {
+                    "name": "Anna"
+                }
+            }
+        }
+    ],
+    "statuses": [204, 204, 204, 204, 204, 204, 204],
+    "received": [
+        {
+            "name": "LCP",
+            "value": 1234.5,
+            "rating": "good",
+            "path": "/user/12345/a_b",
+            "navigationType": "navigate",
+            "context": {
+                "env": "android-webview",
+                "release": "1.0",
+                "userId": "7",
+                "plan": "a@b.example.test"
+            }
+        },
+        {
+            "name": "CLS",
+            "value": 0,
+            "rating": "good",
+            "path": "/user/12345/a_b",
+            "context": {
+                "env": "android-webview",
+                "release": "1.0",
+                "userId": "7",
+                "plan": "a@b.example.test"
+            }
+        },
+        {
+            "name": "TTFB",
+            "value": 900,
+            "rating": "needs-improvement",
+            "path": "/user/12345/a_b",
+            "navigationType": "my own type",
+            "context": {
+                "env": "android-webview",
+                "release": "1.0",
+                "userId": "7",
+                "plan": "a@b.example.test"
+            }
+        },
+        {
+            "name": "bridge.init",
+            "duration": 42.5,
+            "path": "/user/12345/a_b",
+            "context": {
+                "env": "android-webview",
+                "release": "1.0",
+                "userId": "7",
+                "plan": "a@b.example.test"
+            }
+        },
+        {
+            "name": "pay_996700123456",
+            "duration": 1,
+            "path": "/user/12345/a_b",
+            "context": {
+                "env": "android-webview",
+                "release": "1.0",
+                "userId": "7",
+                "plan": "a@b.example.test"
+            }
+        },
+        {
+            "message": "token=SYNTH https://a.example.test/p?q=1",
+            "fields": {
+                "path": "/user/12345/a_b",
+                "context": {
+                    "env": "android-webview",
+                    "release": "1.0",
+                    "userId": "7",
+                    "plan": "a@b.example.test"
+                },
+                "source": "window.error",
+                "stack": "Error\n    at f (https://a.example.test/a.js?v=1:1:2)",
+                "file": "https://a.example.test/a.js?v=1",
+                "line": 1,
+                "column": 2
+            },
+            "userAgent": "UA/1.0",
+            "referer": "https://a.example.test/user/12345?t=1"
+        },
+        {
+            "message": "own fields",
+            "fields": {
+                "path": "/user/12345/a_b",
+                "context": {
+                    "env": "android-webview",
+                    "release": "1.0",
+                    "userId": "7",
+                    "plan": "a@b.example.test"
+                },
+                "schema": "my/1",
+                "release": "mine",
+                "environment": "mine",
+                "eventId": 5,
+                "runtime": "mine",
+                "unsupported": ["LCP"],
+                "nested": {
+                    "name": "Anna"
+                }
+            },
+            "userAgent": "UA/1.0",
+            "referer": "https://a.example.test/user/12345?t=1"
+        }
+    ],
+    "snapshot": {
+        "vitals": [
+            {
+                "name": "LCP",
+                "path": "/user/12345/a_b",
+                "env": "android-webview",
+                "count": 1,
+                "goodRate": 1,
+                "p50": 1234.5,
+                "p75": 1234.5,
+                "p95": 1234.5
+            },
+            {
+                "name": "CLS",
+                "path": "/user/12345/a_b",
+                "env": "android-webview",
+                "count": 1,
+                "goodRate": 1,
+                "p50": 0,
+                "p75": 0,
+                "p95": 0
+            },
+            {
+                "name": "TTFB",
+                "path": "/user/12345/a_b",
+                "env": "android-webview",
+                "count": 1,
+                "goodRate": 0,
+                "p50": 900,
+                "p75": 900,
+                "p95": 900
+            }
+        ],
+        "timings": [
+            {
+                "name": "bridge.init",
+                "path": "/user/12345/a_b",
+                "env": "android-webview",
+                "count": 1,
+                "p50": 42.5,
+                "p75": 42.5,
+                "p95": 42.5
+            },
+            {
+                "name": "pay_996700123456",
+                "path": "/user/12345/a_b",
+                "env": "android-webview",
+                "count": 1,
+                "p50": 1,
+                "p75": 1,
+                "p95": 1
+            }
+        ],
+        "errors": [
+            {
+                "path": "/user/12345/a_b",
+                "env": "android-webview",
+                "count": 2
+            }
+        ]
+    },
+    "metrics": [
+        "# HELP webview_lens_vital_samples_total Total Web Vital samples received",
+        "# TYPE webview_lens_vital_samples_total counter",
+        "webview_lens_vital_samples_total{name=\"LCP\",path=\"/user/12345/a_b\",env=\"android-webview\"} 1",
+        "webview_lens_vital_samples_total{name=\"CLS\",path=\"/user/12345/a_b\",env=\"android-webview\"} 1",
+        "webview_lens_vital_samples_total{name=\"TTFB\",path=\"/user/12345/a_b\",env=\"android-webview\"} 1",
+        "# HELP webview_lens_vital_good_rate Share of good Web Vitals (0..1)",
+        "# TYPE webview_lens_vital_good_rate gauge",
+        "webview_lens_vital_good_rate{name=\"LCP\",path=\"/user/12345/a_b\",env=\"android-webview\"} 1",
+        "webview_lens_vital_good_rate{name=\"CLS\",path=\"/user/12345/a_b\",env=\"android-webview\"} 1",
+        "webview_lens_vital_good_rate{name=\"TTFB\",path=\"/user/12345/a_b\",env=\"android-webview\"} 0",
+        "# HELP webview_lens_vital_quantile Web Vital quantile value",
+        "# TYPE webview_lens_vital_quantile gauge",
+        "webview_lens_vital_quantile{name=\"LCP\",path=\"/user/12345/a_b\",env=\"android-webview\",quantile=\"0.5\"} 1234.5",
+        "webview_lens_vital_quantile{name=\"LCP\",path=\"/user/12345/a_b\",env=\"android-webview\",quantile=\"0.75\"} 1234.5",
+        "webview_lens_vital_quantile{name=\"LCP\",path=\"/user/12345/a_b\",env=\"android-webview\",quantile=\"0.95\"} 1234.5",
+        "webview_lens_vital_quantile{name=\"CLS\",path=\"/user/12345/a_b\",env=\"android-webview\",quantile=\"0.5\"} 0",
+        "webview_lens_vital_quantile{name=\"CLS\",path=\"/user/12345/a_b\",env=\"android-webview\",quantile=\"0.75\"} 0",
+        "webview_lens_vital_quantile{name=\"CLS\",path=\"/user/12345/a_b\",env=\"android-webview\",quantile=\"0.95\"} 0",
+        "webview_lens_vital_quantile{name=\"TTFB\",path=\"/user/12345/a_b\",env=\"android-webview\",quantile=\"0.5\"} 900",
+        "webview_lens_vital_quantile{name=\"TTFB\",path=\"/user/12345/a_b\",env=\"android-webview\",quantile=\"0.75\"} 900",
+        "webview_lens_vital_quantile{name=\"TTFB\",path=\"/user/12345/a_b\",env=\"android-webview\",quantile=\"0.95\"} 900",
+        "# HELP webview_lens_timing_quantile Custom timing quantile in milliseconds",
+        "# TYPE webview_lens_timing_quantile gauge",
+        "webview_lens_timing_quantile{name=\"bridge.init\",path=\"/user/12345/a_b\",env=\"android-webview\",quantile=\"0.5\"} 42.5",
+        "webview_lens_timing_quantile{name=\"bridge.init\",path=\"/user/12345/a_b\",env=\"android-webview\",quantile=\"0.75\"} 42.5",
+        "webview_lens_timing_quantile{name=\"bridge.init\",path=\"/user/12345/a_b\",env=\"android-webview\",quantile=\"0.95\"} 42.5",
+        "webview_lens_timing_quantile{name=\"pay_996700123456\",path=\"/user/12345/a_b\",env=\"android-webview\",quantile=\"0.5\"} 1",
+        "webview_lens_timing_quantile{name=\"pay_996700123456\",path=\"/user/12345/a_b\",env=\"android-webview\",quantile=\"0.75\"} 1",
+        "webview_lens_timing_quantile{name=\"pay_996700123456\",path=\"/user/12345/a_b\",env=\"android-webview\",quantile=\"0.95\"} 1",
+        "# HELP webview_lens_client_errors_total Total client errors received",
+        "# TYPE webview_lens_client_errors_total counter",
+        "webview_lens_client_errors_total{path=\"/user/12345/a_b\",env=\"android-webview\"} 2",
+        ""
+    ]
+}

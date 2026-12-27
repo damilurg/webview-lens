@@ -16,7 +16,10 @@ import { renderQrTerminal } from '../../src/node/qr.ts';
 import { formatConsoleEvent, formatExceptionEvent } from '../../src/node/telemetry.ts';
 import { decodeWsFrames, encodeWsFrame } from '../../src/node/ws-server.ts';
 import { detectWebViewEnv, sanitizeContext, sanitizePath } from '../../src/rum/context.ts';
+import { cleanErrorFields } from '../../src/rum/envelope.ts';
 import {
+    createMetricsPipeline,
+    createPrometheusSink,
     createRumAggregator,
     parseTiming,
     parseVital,
@@ -75,8 +78,24 @@ const timingInput = {
     path: '/event/:id',
     context: { env: 'ios-wkwebview' },
 };
-const rootCa = generateRootCa('bench CA');
+const envelopeInput = {
+    ...vitalInput,
+    schema: 'webview-lens/1',
+    eventId: '0123456789abcdef0123456789abcdef',
+    environment: 'production',
+    runtime: 'android-webview',
+    release: '1.4.0',
+};
+const errorInput = {
+    source: 'window.error',
+    message: 'GET /api/me?ticket=1 failed for ann@example.test',
+    stack: `Error\n${'    at f (https://a.example.test/assets/app.js?v=1:12:5678)\n'.repeat(30)}`,
+};
+const rootCa = generateRootCa({ host: 'stand.example.test' });
 const benchAggregator = createRumAggregator({ maxSamplesPerSeries: 256 });
+const benchMetrics = createMetricsPipeline({
+    sinks: [createPrometheusSink(), { name: 'pushed', write: async () => undefined }],
+});
 
 for (let i = 0; i < 50; i += 1) {
     benchAggregator.recordVital({
@@ -154,6 +173,12 @@ const results = [
         parseVital(vitalInput);
         parseTiming(timingInput);
     }),
+    runBench('rum-client: scrub an error with its stack', () => {
+        cleanErrorFields(errorInput);
+    }),
+    runBench('rum-server: parseVital with an envelope', () => {
+        parseVital(envelopeInput);
+    }),
     runBench('telemetry: format console + exception', () => {
         formatConsoleEvent({
             type: 'warning',
@@ -208,6 +233,15 @@ const results = [
         });
         toPrometheusText(benchAggregator.snapshot());
     }),
+    runBench('rum-sinks: recordVital to two sinks', () => {
+        benchMetrics.recordVital({
+            name: 'LCP',
+            value: 1420,
+            rating: 'good',
+            path: '/event/:id',
+            environment: 'production',
+        });
+    }),
 ];
 
 console.log('\nwebview-lens performance benchmarks\n');
@@ -224,11 +258,14 @@ const violations = checkBenchBudgets(results, {
     'override: URL map + toLocalHeaders': 1,
     'rum-client: sanitizePath + context + env': 1,
     'rum-server: parseVital + parseTiming': 1,
+    'rum-client: scrub an error with its stack': 1,
+    'rum-server: parseVital with an envelope': 1,
     'telemetry: format console + exception': 1,
     'ios-certs: generateLeafCert (ECDSA P-256)': 100,
     'config: validate + mergeCliConfig': 1,
     'qr: encode + render UTF-8 terminal QR': 5,
     'rum-aggregator: recordVital + toPrometheusText': 2,
+    'rum-sinks: recordVital to two sinks': 1,
 });
 
 if (violations.length > 0) {

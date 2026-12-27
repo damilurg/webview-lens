@@ -83,6 +83,50 @@ describe('WebKit target routing (iOS 12.2+)', () => {
         router.dispose();
     });
 
+    it('a page that is gone gets no commands: they wait for the next one', () => {
+        const { router, upstream } = setup();
+        const command = '{"id":3,"method":"Page.reload","params":{}}';
+        const destroyed = (targetId: string) =>
+            router.onUpstream(
+                JSON.stringify({ method: 'Target.targetDestroyed', params: { targetId } }),
+            );
+
+        router.onUpstream(pageCreated);
+        destroyed('frame-8589934593');
+        assert.equal(router.targetId, 'page-46', 'another target was destroyed');
+        destroyed('page-46');
+        assert.equal(router.targetId, undefined);
+        router.send(command);
+        assert.deepEqual(upstream, []);
+        router.onUpstream(pageCreated.replace('page-46', 'page-60'));
+        assert.deepEqual(
+            upstream.map(({ params }) => params),
+            [{ targetId: 'page-60', message: command }],
+        );
+        router.dispose();
+    });
+
+    it('a frame, another page and a navigation of another target do not take the page over', () => {
+        const { router, delivered } = setup();
+
+        router.onUpstream(pageCreated);
+        for (const frame of [
+            frameCreated,
+            pageCreated.replace('page-46', 'page-99'),
+            '{"method":"Target.targetCreated","params":{"targetInfo":{"type":"page"}}}',
+            '{"method":"Target.targetCreated"}',
+            '{"method":"Target.didCommitProvisionalTarget","params":{"oldTargetId":"x","newTargetId":"y"}}',
+            '{"method":"Target.didCommitProvisionalTarget","params":{"oldTargetId":"page-46"}}',
+            '{"method":"Target.dispatchMessageFromTarget","params":{"message":5}}',
+            'not a frame',
+        ]) {
+            router.onUpstream(frame);
+            assert.equal(router.targetId, 'page-46', frame);
+        }
+        assert.deepEqual(delivered, []);
+        router.dispose();
+    });
+
     it('falls back to direct messages when no target is announced (iOS before 12.2)', async () => {
         const { router, upstream, delivered } = setup(20);
         const command = '{"id":1,"method":"Runtime.enable","params":{}}';

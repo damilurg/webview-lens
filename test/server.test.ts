@@ -85,14 +85,14 @@ describe('createClientLogHandler', () => {
             maxValueLength: 5,
         });
         const response = await handler(
-            post(JSON.stringify({ message: 'render failed', stack: '1234567890' }), {
+            post(JSON.stringify({ message: 'render failed', stack: 'Error: x' }), {
                 'user-agent': 'WebView',
             }),
         );
 
         assert.equal(response.status, 204);
         assert.deepEqual(entries, [
-            { message: 'rende…', fields: { stack: '12345…' }, userAgent: 'WebView', referer: null },
+            { message: 'rende…', fields: { stack: 'Error…' }, userAgent: 'WebView', referer: null },
         ]);
     });
 

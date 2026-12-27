@@ -65,6 +65,13 @@ export const findAdb = ({
     return { adb: fromDownloads, checked };
 };
 
+export const ADB_INSTALL_HINT =
+    'Install Android platform-tools (unpacking the archive into Downloads is enough) or set ADB=/path/to/adb';
+
+/** In one line; `checked` are the places findAdb looked at. */
+export const describeMissingAdb = (checked: readonly string[]): string =>
+    `adb not found, looked in: ${checked.join('; ')}. ${ADB_INSTALL_HINT}`;
+
 export class AdbNotFoundError extends Error {
     readonly checked: string[];
 
@@ -93,23 +100,54 @@ export const resolveAdb = (onFound?: (adbPath: string) => void): string => {
 /** Runs adb and returns stdout. */
 export type AdbRunner = (args: string[]) => string;
 
-export const runAdb: AdbRunner = (args) => {
-    const started = Date.now();
+/** Long enough for the first call of the day, which starts the adb server. */
+export const ADB_TIMEOUT_MS = 15_000;
 
-    try {
-        const output = execFileSync(resolveAdb(), args, {
-            encoding: 'utf8',
-            stdio: ['ignore', 'pipe', 'pipe'],
-        });
+export const adbTimeoutError = (timeoutMs: number, cause: unknown): Error =>
+    new Error(
+        `adb did not answer in ${timeoutMs / 1000} s. Reconnect the phone and run \`adb kill-server\``,
+        { cause },
+    );
 
-        log.debug(`adb ${args.join(' ')}`, { ms: Date.now() - started, bytes: output.length });
+export interface AdbProcessOptions {
+    resolve?: () => string;
+    timeoutMs?: number;
+    /** Written to adb's stdin: a pairing code stays out of the process list and of the log. */
+    input?: string;
+}
 
-        return output;
-    } catch (error) {
-        log.debug(`adb ${args.join(' ')} failed`, { ms: Date.now() - started });
-        throw error;
-    }
-};
+/** An AdbRunner over the real executable. A call that hangs (a stuck server or phone) is killed. */
+export const createAdbProcess =
+    ({
+        resolve = resolveAdb,
+        timeoutMs = ADB_TIMEOUT_MS,
+        input,
+    }: AdbProcessOptions = {}): AdbRunner =>
+    (args) => {
+        const started = Date.now();
+
+        try {
+            const output = execFileSync(resolve(), args, {
+                encoding: 'utf8',
+                stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+                ...(input === undefined ? {} : { input }),
+                timeout: timeoutMs,
+                killSignal: 'SIGKILL',
+            });
+
+            log.debug(`adb ${args.join(' ')}`, { ms: Date.now() - started, bytes: output.length });
+
+            return output;
+        } catch (error) {
+            log.debug(`adb ${args.join(' ')} failed`, { ms: Date.now() - started });
+            if (error instanceof Error && 'code' in error && error.code === 'ETIMEDOUT') {
+                throw adbTimeoutError(timeoutMs, error);
+            }
+            throw error;
+        }
+    };
+
+export const runAdb: AdbRunner = createAdbProcess();
 
 /** Wraps an AdbRunner to target a specific device via `-s <serial>` (except global `adb devices`). */
 export const createAdbRunner = (serial?: string, baseRun: AdbRunner = runAdb): AdbRunner => {
@@ -118,20 +156,82 @@ export const createAdbRunner = (serial?: string, baseRun: AdbRunner = runAdb): A
     return (args) => (args[0] === 'devices' ? baseRun(args) : baseRun(['-s', serial, ...args]));
 };
 
+/**
+ * Work with adb written once for both runners: it yields the arguments of a call and gets its output,
+ * or the error of the call. runStepsAsync (adb-async.ts) is the other one.
+ */
+export type AdbSteps<T> = Generator<string[], T, string>;
+
+export const runSteps = <T>(steps: AdbSteps<T>, run: AdbRunner): T => {
+    let step = steps.next();
+
+    while (!step.done) {
+        let output: string;
+
+        try {
+            output = run(step.value);
+        } catch (error) {
+            step = steps.throw(error);
+            continue;
+        }
+        step = steps.next(output);
+    }
+
+    return step.value;
+};
+
 export interface AdbDevice {
     serial: string;
     state: string;
 }
 
-/** Connected devices from `adb devices`. */
+/**
+ * Connected devices from `adb devices`. The columns are split by a tab: the serial of a phone over
+ * Wi-Fi can hold a space (`adb-X (2)._adb-tls-connect._tcp`), and so can a state (`no permissions`).
+ */
 export const parseDevices = (output: string): AdbDevice[] =>
     output
         .split(/\r?\n/)
         .slice(1)
         .flatMap((line) => {
-            const [serial, state] = line.trim().split(/\s+/);
+            const [serial, state] = line.trim().split(line.includes('\t') ? '\t' : /\s+/);
 
             return serial && state ? [{ serial, state }] : [];
+        });
+
+/** How adb reaches a phone. `wifi`: any network address, whatever the network is. */
+export type AdbTransport = 'usb' | 'wifi' | 'emulator';
+
+export interface ListedAdbDevice extends AdbDevice {
+    transport: AdbTransport;
+    /** `ro.product.model`, spaces restored. Only a phone that allowed debugging tells it. */
+    model?: string;
+}
+
+/** The transport by the serial: a network address and an mDNS name are Wi-Fi, a plain id is USB. */
+export const transportOf = (serial: string): AdbTransport => {
+    if (/^emulator-\d+$/.test(serial)) return 'emulator';
+
+    return /:\d+$|\._adb(?:-tls-connect)?\._tcp\.?$/.test(serial) ? 'wifi' : 'usb';
+};
+
+/** Connected devices from `adb devices -l`, where the columns are padded with spaces. */
+export const parseDeviceList = (output: string): ListedAdbDevice[] =>
+    output
+        .split(/\r?\n/)
+        .slice(1)
+        .flatMap((line) => {
+            const [, serial, state, details = ''] =
+                line
+                    .trim()
+                    .match(
+                        /^(.+?)\s+(no permissions|device|offline|unauthorized|authorizing|connecting|bootloader|recovery|rescue|sideload|host|detached|unknown)(?=\s|$)(.*)$/,
+                    ) ?? [];
+            const model = details.match(/\smodel:(\S+)/)?.[1]?.replaceAll('_', ' ');
+
+            if (!serial || !state) return [];
+
+            return [{ serial, state, transport: transportOf(serial), ...(model ? { model } : {}) }];
         });
 
 /**
@@ -168,13 +268,13 @@ export const parsePackagesByPid = (psOutput: string): Map<number, string> => {
  * Process table of the phone: toybox `ps -A -o PID,NAME` (Android 8+), falling back to toolbox
  * `ps` (Android 5–7, which rejects or ignores those flags). An empty map when neither works.
  */
-export const readPackagesByPid = (run: AdbRunner): Map<number, string> => {
+export function* readPackagesByPid(): AdbSteps<Map<number, string>> {
     for (const args of [
         ['shell', 'ps', '-A', '-o', 'PID,NAME'],
         ['shell', 'ps'],
     ]) {
         try {
-            const packages = parsePackagesByPid(run(args));
+            const packages = parsePackagesByPid(yield args);
 
             if (packages.size > 0) return packages;
         } catch {
@@ -183,7 +283,7 @@ export const readPackagesByPid = (run: AdbRunner): Map<number, string> => {
     }
 
     return new Map();
-};
+}
 
 /** WebView DevTools socket names from `cat /proc/net/unix`. */
 export const parseWebViewSockets = (unixOutput: string): string[] => [
@@ -216,44 +316,157 @@ export const pickWebViewSocket = (
 export interface ForwardWebViewOptions {
     /** Pin discovery to a specific Android package name (e.g. `com.example.app.debug`). */
     app?: string;
+    /** The phone `run` talks to. With it, a port that leads to another phone is refused. */
+    serial?: string;
 }
 
-const lastForward = new Map<string, string>();
+export interface AdbForward {
+    serial: string;
+    local: string;
+    remote: string;
+}
+
+/** Port forwards of every connected phone, from `adb forward --list`. */
+export const parseForwards = (output: string): AdbForward[] =>
+    output.split(/\r?\n/).flatMap((line) => {
+        const columns = line.trim().split(/\s+/);
+        const [local, remote] = columns.slice(-2);
+        // The serial of a phone over Wi-Fi can hold a space.
+        const serial = columns.slice(0, -2).join(' ');
+
+        return serial && local && remote ? [{ serial, local, remote }] : [];
+    });
+
+/** The port already leads to another phone: attaching through it would show that phone's page. */
+export class PortTakenError extends Error {
+    constructor(port: string, serial: string) {
+        super(
+            `Port ${port} already leads to another phone (${serial}). Give this one its own ports, such as --port ${Number(port) + 1} --link-port 3301. If nothing uses ${serial} now: adb -s ${serial} forward --remove tcp:${port}`,
+        );
+        this.name = 'PortTakenError';
+    }
+}
+
+interface OwnedForward {
+    port: string;
+    serial: string | undefined;
+    /** Every socket this process pointed the port to: a call that was cancelled may have got through. */
+    remotes: Set<string>;
+    run: AdbRunner;
+    /** adb is being asked for it, so `forward --list` may not show it yet. */
+    isPending: boolean;
+}
+
+/** Forwards this process created, by phone and port: the only ones it may remove. */
+const owned = new Map<string, OwnedForward>();
+
+const forwardsOf = (output: string, port: string): AdbForward[] =>
+    parseForwards(output).filter(({ local }) => local === `tcp:${port}`);
+
+/**
+ * Removes the port forwards this process created. One that another process has since pointed
+ * elsewhere stays, and so do those that were there before.
+ */
+export const releaseForwards = (): void => {
+    for (const [key, { port, remotes, run, serial }] of owned) {
+        owned.delete(key);
+        try {
+            const current = forwardsOf(run(['forward', '--list']), port).find(
+                (forward) => remotes.has(forward.remote) && (!serial || forward.serial === serial),
+            );
+
+            if (!current) continue;
+            // Without --serial a phone plugged in later would make adb ask which one is meant.
+            createAdbRunner(
+                serial ? undefined : current.serial,
+                run,
+            )(['forward', '--remove', `tcp:${port}`]);
+            log.debug(`forward tcp:${port} removed`);
+        } catch {
+            // The phone is gone, and adb dropped its forwards with it.
+        }
+    }
+};
+
+export interface ForwardStepsOptions extends ForwardWebViewOptions {
+    /** Removes the forward in releaseForwards. */
+    release: AdbRunner;
+}
+
+/** The WebView socket on the phone to attach to, by pickWebViewSocket. */
+function* findSocket(app: string | undefined): AdbSteps<string | undefined> {
+    const sockets = parseWebViewSockets(yield ['shell', 'cat', '/proc/net/unix']);
+
+    if (sockets.length === 0) return undefined;
+
+    const socket = pickWebViewSocket(
+        sockets,
+        app ? undefined : parseFocusedPackage(yield ['shell', 'dumpsys', 'window']),
+        yield* readPackagesByPid(),
+        app,
+    );
+
+    if (!socket) log.debug('no WebView socket matches', { sockets, app: app });
+
+    return socket;
+}
+
+/** forwardWebView for both runners. */
+export function* forwardSteps(
+    port: string | number,
+    { app, serial, release }: ForwardStepsOptions,
+): AdbSteps<string | null> {
+    const socket = yield* findSocket(app);
+
+    if (!socket && !serial) return null;
+
+    const local = String(port);
+    const current = forwardsOf(yield ['forward', '--list'], local);
+    // Two phones in one process: the port the other one is asking for right now is not listed yet.
+    const pending = [...owned.values()].filter((one) => one.isPending && one.port === local);
+    const other = serial
+        ? [...current, ...pending].find((one) => one.serial && one.serial !== serial)?.serial
+        : undefined;
+
+    // Also without a WebView here: the caller lists the pages behind the port all the same.
+    if (other) throw new PortTakenError(local, other);
+    if (!socket) return null;
+
+    const remote = `localabstract:${socket}`;
+
+    // In place already: made by this process, or by another one on the same phone, which removes it.
+    if (current.some((forward) => forward.remote === remote)) return socket;
+
+    const key = `${serial ?? ''} ${local}`;
+    const claim: OwnedForward = {
+        port: local,
+        serial,
+        remotes: new Set([...(owned.get(key)?.remotes ?? []), remote]),
+        run: release,
+        isPending: true,
+    };
+
+    owned.set(key, claim);
+    try {
+        yield ['forward', `tcp:${port}`, remote];
+    } finally {
+        claim.isPending = false;
+    }
+    log.info(`forward tcp:${port} → ${socket}`, { app: app });
+
+    return socket;
+}
 
 /**
  * Forwards `localhost:port` to the DevTools socket of the WebView on screen (or the pinned `app`).
  * Returns the socket name, or null when no matching WebView with debugging enabled is running.
+ * Throws PortTakenError when the port leads to another phone than `serial`.
  */
 export const forwardWebView = (
     port: string | number,
     run: AdbRunner = runAdb,
-    { app }: ForwardWebViewOptions = {},
-): string | null => {
-    const sockets = parseWebViewSockets(run(['shell', 'cat', '/proc/net/unix']));
-
-    if (sockets.length === 0) return null;
-
-    const socket = pickWebViewSocket(
-        sockets,
-        app ? undefined : parseFocusedPackage(run(['shell', 'dumpsys', 'window'])),
-        readPackagesByPid(run),
-        app,
-    );
-
-    if (!socket) {
-        log.debug('no WebView socket matches', { sockets, app: app });
-
-        return null;
-    }
-
-    run(['forward', `tcp:${port}`, `localabstract:${socket}`]);
-    if (lastForward.get(String(port)) !== socket) {
-        log.info(`forward tcp:${port} → ${socket}`, { app: app });
-        lastForward.set(String(port), socket);
-    }
-
-    return socket;
-};
+    options: ForwardWebViewOptions = {},
+): string | null => runSteps(forwardSteps(port, { ...options, release: run }), run);
 
 /** Exposes a local TCP port on the phone via `adb reverse` (useful for separate HMR ports). */
 export const reversePort = (
@@ -268,6 +481,12 @@ export const reversePort = (
 export const removeReversePort = (remotePort: string | number, run: AdbRunner = runAdb): void => {
     run(['reverse', '--remove', `tcp:${remotePort}`]);
 };
+
+/** What to do about a phone that adb lists and cannot reach. */
+export const reconnectHint = (serial: string): string =>
+    transportOf(serial) === 'wifi'
+        ? 'turn Wireless debugging off and on in its Developer options'
+        : 'reconnect the cable';
 
 /**
  * What blocks work with the phone, from `adb devices`: a hint for a person, or null when the
@@ -291,7 +510,7 @@ export const describeDevices = (output: string, serial?: string): string | null 
             return `Phone "${serial}" has not allowed debugging: confirm "Allow USB debugging" on its screen`;
         }
 
-        return `Phone "${serial}" is "${match.state}": reconnect the cable`;
+        return `Phone "${serial}" is "${match.state}": ${reconnectHint(serial)}`;
     }
 
     const online = devices.filter((device) => device.state === 'device');
@@ -304,7 +523,7 @@ export const describeDevices = (output: string, serial?: string): string | null 
         return 'The phone has not allowed debugging: confirm "Allow USB debugging" on its screen';
     }
 
-    return `The phone is "${devices[0]?.state ?? 'unknown'}": reconnect the cable`;
+    return `The phone is "${devices[0]?.state ?? 'unknown'}": ${reconnectHint(devices[0]?.serial ?? '')}`;
 };
 
 /** Whether the screen is locked, from `dumpsys window`: a locked WebView does not render. */

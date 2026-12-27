@@ -1,0 +1,22 @@
+{
+    "name": "webview-lens-example-capacitor",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "dev": "vite",
+        "build": "vite build",
+        "phone": "webview-lens dev",
+        "android": "npm run build && cap run android",
+        "android:dev": "npm run build && cap run android --url https://localhost"
+    },
+    "dependencies": {
+        "@capacitor/android": "9.2.1",
+        "@capacitor/core": "9.2.1",
+        "@capacitor/dialog": "9.0.3"
+    },
+    "devDependencies": {
+        "@capacitor/cli": "9.2.1",
+        "vite": "8.4.5",
+        "webview-lens": "^0.4.2"
+    }
+}

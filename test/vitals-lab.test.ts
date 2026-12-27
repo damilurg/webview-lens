@@ -4,7 +4,9 @@ import { describe, it } from 'node:test';
 import {
     checkBudgets,
     COLLECTOR,
+    findUnmeasured,
     formatMetric,
+    type LabResult,
     median,
     parseBudgets,
     toMarkdown,
@@ -62,9 +64,71 @@ describe('report', () => {
 
         assert.match(
             markdown,
-            /\| `\/` \| 🟢 1200 ms \| 🟢 900 ms \| 🔴 0\.300 \| ⚪ — \| 🟢 300 ms \| img \| 0\.3 \|/,
+            /\| `Screen 1` \| 🟢 1200 ms \| 🟢 900 ms \| 🔴 0\.300 \| ⚪ — \| 🟢 300 ms \| img \| 0\.3 \|/,
         );
         assert.match(markdown, /cache: disabled/);
+    });
+
+    it('shares only allowlisted LCP tags and mark counts, keeping the raw measurements', () => {
+        const row = {
+            path: '/orders',
+            LCP: 1200,
+            FCP: 900,
+            CLS: 0,
+            INP: null,
+            TTFB: 300,
+            lcpElement: 'img.private-class',
+            shifts: [],
+            marks: { 'private-mark': 112, 'private-mark-2': 223 },
+        };
+        const { marks, ...withoutMarks } = row;
+        const markdown = toMarkdown({
+            origin: 'https://stand.example.test',
+            device: 'Android WebView',
+            options: { runs: 1, cold: false, interact: 0 },
+            rows: [
+                row,
+                { ...row, lcpElement: 'private-element', marks: {} },
+                { ...withoutMarks, lcpElement: 'video' },
+            ],
+        });
+
+        assert.ok(!markdown.includes('private-'));
+        assert.match(markdown, /Mark count/);
+        assert.ok(markdown.includes('| img | — | 2 |'));
+        assert.ok(markdown.includes('| — | — | 0 |'));
+        assert.ok(markdown.includes('| video | — | — |'));
+        assert.equal(row.lcpElement, 'img.private-class');
+        assert.equal(row.marks, marks);
+        assert.deepEqual(marks, { 'private-mark': 112, 'private-mark-2': 223 });
+    });
+
+    it('numbers screens in input order without disclosing paths, queries or fragments', () => {
+        const path = '/orders/private-id?view=private-query#private-anchor';
+        const row = {
+            path,
+            LCP: 1200,
+            FCP: 900,
+            CLS: 0.1,
+            INP: null,
+            TTFB: 300,
+            lcpElement: 'img',
+            shifts: [],
+        };
+        const markdown = toMarkdown({
+            origin: 'https://stand.example.test',
+            device: 'Android WebView',
+            options: { runs: 1, cold: false, interact: 0 },
+            rows: [row, { ...row, path: '/orders#private-fragment', LCP: 1600 }],
+        });
+
+        assert.ok(!markdown.includes('private-'));
+        assert.ok(!markdown.includes('/orders'));
+        assert.match(markdown, /\| `Screen 1` \| 🟢 1200 ms/);
+        assert.match(markdown, /\| `Screen 2` \| 🟢 1600 ms/);
+        assert.ok(markdown.includes('https://stand.example.test'));
+        assert.ok(markdown.includes('Android WebView'));
+        assert.equal(row.path, path);
     });
 
     it('the in-page collector is valid JavaScript', () => {
@@ -106,6 +170,77 @@ describe('budgets', () => {
         );
 
         assert.deepEqual(violations, []);
+    });
+});
+
+describe('a budget of a metric that was not measured', () => {
+    const lab = (row: Partial<LabResult['rows'][number]>, more: Partial<LabResult> = {}) => ({
+        origin: 'https://stand.example.test',
+        device: 'phone',
+        options: { runs: 1, cold: false, interact: 0 },
+        rows: [
+            {
+                ...{ path: '/', LCP: 1, FCP: 1, CLS: 0, INP: 1, TTFB: 1 },
+                ...{ lcpElement: null, shifts: [], ...row },
+            },
+        ],
+        ...more,
+    });
+    const iphone = { lcp: false, cls: false, inp: false, cdpFetchOverride: false };
+
+    it('is found on every screen, only for the metrics of the budget', () => {
+        const result = lab({ CLS: null, INP: null });
+        const [row] = result.rows;
+
+        assert.ok(row);
+
+        const two = { ...result, rows: [row, { ...row, path: '/cart', LCP: null }] };
+
+        assert.deepEqual(
+            findUnmeasured(two, { LCP: 2500, CLS: 0.1 }).map(({ path, metric, limit }) => [
+                path,
+                metric,
+                limit,
+            ]),
+            [
+                ['/', 'CLS', 0.1],
+                ['/cart', 'LCP', 2500],
+                ['/cart', 'CLS', 0.1],
+            ],
+        );
+        assert.deepEqual(findUnmeasured(two, {}), []);
+    });
+
+    it('0 is measured, but not for TTFB: a browser says so when it has no time', () => {
+        const zero = lab({ LCP: 0, FCP: 0, CLS: 0, INP: 0, TTFB: 0 });
+        const all = { LCP: 1, FCP: 1, CLS: 1, INP: 1, TTFB: 1 };
+
+        assert.deepEqual(
+            findUnmeasured(zero, all).map(({ metric }) => metric),
+            ['TTFB'],
+        );
+    });
+
+    it('says why, and what to do', () => {
+        const why = (result: LabResult, budgets: Parameters<typeof findUnmeasured>[1]) =>
+            findUnmeasured(result, budgets)[0]?.detail ?? '';
+        const taps = { options: { runs: 1, cold: false, interact: 20 } };
+
+        assert.match(
+            why(lab({ CLS: null }, { capabilities: iphone }), { CLS: 0.1 }),
+            /^not measured: .*Leave CLS out of the budget for this phone/,
+        );
+        assert.match(why(lab({ INP: null }), { INP: 200 }), /add --interact 20/);
+        assert.match(
+            why(lab({ INP: null }, { capabilities: iphone }), { INP: 200 }),
+            /add --interact 20/,
+        );
+        assert.match(why(lab({ INP: null }, taps), { INP: 200 }), /no tap was measured in 20 s/);
+        assert.match(why(lab({ LCP: null }), { LCP: 1 }), /the page gave no LCP/);
+    });
+
+    it('checkBudgets of the library is as before: only what is over its limit', () => {
+        assert.deepEqual(checkBudgets(lab({ CLS: null }), { CLS: 0.1 }), []);
     });
 });
 

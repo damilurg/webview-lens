@@ -13,12 +13,15 @@ import { bool, type Decoder, num, oneOf, parseJson, someOf, str } from '../share
 import {
     bestEffort,
     errorMessage,
+    isHttpUrl,
     isRecord,
     stripTrailingSlashes,
     toWebSocketUrl,
 } from '../shared/utils.ts';
+import { answerInTime } from '../core/scope.ts';
 import { type Cdp, connectCdp, type DevtoolsPage } from './cdp.ts';
 import { BINDING, bridgeShim, RECEIVER } from './bridge-shim.ts';
+import { createCredentialGate, withoutCredentials } from './credentials.ts';
 import { createLogger } from './logger.ts';
 import {
     type BindingCall,
@@ -52,6 +55,35 @@ const DROP_REQUEST = new Set([
     'connection',
     'accept-encoding',
 ]);
+
+const MIB = 1024 * 1024;
+
+/** For the page to take the override. Its load after that has no limit: a local server may compile first. */
+const SET_UP_TIMEOUT_MS = 15_000;
+
+/**
+ * The longest answer passed to the WebView: it goes as one DevTools message in base64, a third
+ * longer, and Chromium closes the whole connection at 100 MB.
+ */
+const MAX_ANSWER_BYTES = 64 * MIB;
+/** Sockets one page may hold through the bridge: more is a loop, not hot reload. */
+const MAX_BRIDGED_SOCKETS = 64;
+/** Frames waiting for a page that does not run, or for a local server that does not read. */
+const MAX_BRIDGE_QUEUE_BYTES = 32 * MIB;
+
+/** The body, or undefined (and the rest not downloaded) when it is longer than `maxBytes`. */
+const readAtMost = async ({ body }: Response, maxBytes: number): Promise<Buffer | undefined> => {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+
+    for await (const chunk of body ?? []) {
+        size += chunk.byteLength;
+        if (size > maxBytes) return undefined;
+        chunks.push(chunk);
+    }
+
+    return Buffer.concat(chunks);
+};
 
 /** A frame the bridge shim posts through the binding. Any page script can call it: untrusted. */
 interface BridgeMessage {
@@ -139,6 +171,11 @@ export interface OverrideOptions {
      * Origin/Referer as the stand's. Default: false (the local server sees itself as the origin).
      */
     forwardedHeaders?: boolean;
+    /**
+     * The stand's cookies and tokens (`Cookie`, `Authorization` and the like) go to `local` on another
+     * computer too. Default: false, only a server on this computer gets them.
+     */
+    allowCredentials?: boolean;
     /** Custom CDP connector (for testing or custom transports). */
     connect?: (webSocketDebuggerUrl: string) => Promise<Cdp>;
     /** Custom fetch implementation (for testing or custom transports). */
@@ -180,6 +217,28 @@ const joinWithBoundary = (prefix: string, rest: string, hasBase: boolean): strin
     return prefix + rest;
 };
 
+/** How a server on this computer names itself: with `0.0.0.0` or `[::]` when told to listen on every address. */
+const THIS_COMPUTER: ReadonlySet<string> = new Set([
+    'localhost',
+    '127.0.0.1',
+    '[::1]',
+    '0.0.0.0',
+    '[::]',
+]);
+
+const effectivePort = ({ port, protocol }: URL): string =>
+    port || (protocol === 'https:' ? '443' : '80');
+
+/**
+ * Whether an address is that of the local server, whatever scheme and name it gives itself: Next.js
+ * with X-Forwarded-Proto redirects to https://localhost:3000, where nothing answers a phone.
+ */
+const isSameServer = (target: URL, local: URL): boolean =>
+    isHttpUrl(target.href) &&
+    (target.hostname === local.hostname ||
+        (THIS_COMPUTER.has(target.hostname) && THIS_COMPUTER.has(local.hostname))) &&
+    (target.port === local.port || effectivePort(target) === effectivePort(local));
+
 /** Maps URLs and redirect Locations between remote (+ optional subpath) and local (+ optional subpath). */
 export const createUrlMapper = ({
     remote,
@@ -193,6 +252,7 @@ export const createUrlMapper = ({
     const lBase = normalizeBasePath(localBase);
     const remotePrefix = remoteOrigin + rBase;
     const localPrefix = localOrigin + lBase;
+    const localUrl = URL.parse(localOrigin);
 
     const matchesRemote = (url: string): boolean => hasBoundary(url, remotePrefix);
 
@@ -202,9 +262,23 @@ export const createUrlMapper = ({
         return joinWithBoundary(localPrefix, url.slice(remotePrefix.length), Boolean(lBase));
     };
 
+    /** An absolute address of the local server as `local` writes it; anything else as it is. */
+    const asLocal = (url: string): string => {
+        // Both can have one name, with different schemes.
+        if (hasBoundary(url, remoteOrigin)) return url;
+
+        const target = URL.parse(url);
+
+        return target && localUrl && isSameServer(target, localUrl)
+            ? localOrigin + target.pathname + target.search + target.hash
+            : url;
+    };
+
     const toRemote = (url: string): string => {
-        if (hasBoundary(url, localPrefix)) {
-            return joinWithBoundary(remotePrefix, url.slice(localPrefix.length), Boolean(rBase));
+        const own = hasBoundary(url, localPrefix) ? url : asLocal(url);
+
+        if (hasBoundary(own, localPrefix)) {
+            return joinWithBoundary(remotePrefix, own.slice(localPrefix.length), Boolean(rBase));
         }
         if (rBase !== lBase && url.startsWith('/') && !url.startsWith('//')) {
             if (!lBase) return rBase + url;
@@ -375,6 +449,7 @@ export const startOverride = async ({
     bypassPrefixes = [],
     ssePolicy = 'fail',
     forwardedHeaders = false,
+    allowCredentials = false,
     connect = connectCdp,
     fetchImpl = fetch,
     telemetry = false,
@@ -383,6 +458,13 @@ export const startOverride = async ({
     const cdp = await connect(page.webSocketDebuggerUrl);
     const mapper = createUrlMapper({ remote, local, remoteBase, localBase });
     const forwarded = forwardedHeadersFor(mapper);
+    const credentials = createCredentialGate({
+        local: mapper.localOrigin,
+        allowCredentials,
+        log: logger.error,
+    });
+    /** Aborted when the page goes away: its requests to the local server are of no use then. */
+    const gone = new AbortController();
     let isLocalDownReported = false;
 
     const handle = async ({ requestId, request }: PausedRequest) => {
@@ -404,12 +486,16 @@ export const startOverride = async ({
         const url = mapper.toLocal(request.url);
 
         try {
-            const cookies = await sendDecoded(
-                cdp,
-                'Network.getCookies',
-                { urls: [request.url] },
-                decodeCookies,
-            );
+            const isTrusted = await credentials.isOpen();
+            // Not even asked for when they stay on the phone: HttpOnly ones are among them.
+            const cookies = isTrusted
+                ? await sendDecoded(
+                      cdp,
+                      'Network.getCookies',
+                      { urls: [request.url] },
+                      decodeCookies,
+                  )
+                : [];
             const body = request.postDataEntries
                 ? Buffer.concat(
                       request.postDataEntries.map((e) => Buffer.from(e.bytes ?? '', 'base64')),
@@ -418,7 +504,7 @@ export const startOverride = async ({
             const response = await fetchImpl(url, {
                 method: request.method,
                 headers: toLocalHeaders(
-                    request.headers,
+                    isTrusted ? request.headers : withoutCredentials(request.headers),
                     cookies,
                     mapper.localOrigin,
                     mapper.toLocal,
@@ -428,6 +514,7 @@ export const startOverride = async ({
                     ? {}
                     : { body: typeof body === 'string' ? body : new Uint8Array(body) }),
                 redirect: 'manual',
+                signal: gone.signal,
             });
 
             if (isEventStream(response.headers.get('content-type'))) {
@@ -461,7 +548,18 @@ export const startOverride = async ({
                 responseHeaders.push({ name: 'set-cookie', value: cookie });
             }
 
-            const buffer = Buffer.from(await response.arrayBuffer());
+            const buffer = await readAtMost(response, MAX_ANSWER_BYTES);
+
+            if (!buffer) {
+                logger.error(
+                    `FAIL ${request.method} ${remotePath}: the answer is over ${MAX_ANSWER_BYTES / MIB} MiB, more than the DevTools connection carries. Take it from the stand with --bypass ${remotePath}`,
+                );
+                await bestEffort(
+                    cdp.send('Fetch.failRequest', { requestId, errorReason: 'Failed' }),
+                );
+
+                return;
+            }
 
             await cdp.send('Fetch.fulfillRequest', {
                 requestId,
@@ -477,6 +575,8 @@ export const startOverride = async ({
             }
             isLocalDownReported = false;
         } catch (error) {
+            if (gone.signal.aborted) return;
+
             const cause = error instanceof Error ? error.cause : undefined;
             const code =
                 (typeof cause === 'object' && cause && 'code' in cause && String(cause.code)) ||
@@ -497,13 +597,29 @@ export const startOverride = async ({
     };
 
     const sockets = new Map<number, WebSocket>();
-    // A socket message for a page that navigated away has no receiver any more.
-    const deliver = (sid: number, type: string, data = '', binary = false) =>
-        bestEffort(
+    let waitingBytes = 0;
+    const deliver = async (sid: number, type: string, data = '', binary = false) => {
+        waitingBytes += data.length;
+        // A socket message for a page that navigated away has no receiver any more.
+        await bestEffort(
             cdp.send('Runtime.evaluate', {
                 expression: `window.${RECEIVER}?.(${sid}, ${JSON.stringify(type)}, ${JSON.stringify(data)}, ${binary})`,
             }),
         );
+        waitingBytes -= data.length;
+    };
+    const refuseSocket = (sid: number) =>
+        void deliver(sid, 'error').then(() => deliver(sid, 'close'));
+    /** Closes a socket without a word to the page: the page that opened it is gone. */
+    const dropSocket = (sid: number) => {
+        const socket = sockets.get(sid);
+
+        sockets.delete(sid);
+        socket?.close();
+    };
+    const dropAllSockets = () => {
+        for (const sid of sockets.keys()) dropSocket(sid);
+    };
 
     const onBinding = ({ name, payload }: BindingCall) => {
         if (name !== BINDING) return;
@@ -521,7 +637,17 @@ export const startOverride = async ({
             // Only the stand's origin (mapped to local) and configured HMR ports: never an
             // arbitrary host the page asks for.
             if (!hmr && !mapper.matchesRemote(url)) {
-                void deliver(sid, 'error').then(() => deliver(sid, 'close'));
+                refuseSocket(sid);
+
+                return;
+            }
+            // Each document counts its sockets from 1: this id belonged to the page before.
+            dropSocket(sid);
+            if (sockets.size >= MAX_BRIDGED_SOCKETS) {
+                logger.error(
+                    `WebSocket refused: the page has ${MAX_BRIDGED_SOCKETS} open through webview-lens already`,
+                );
+                refuseSocket(sid);
 
                 return;
             }
@@ -536,17 +662,35 @@ export const startOverride = async ({
                 headers: { origin: targetOrigin },
             });
 
+            const isCurrent = () => sockets.get(sid) === socket;
+
             socket.binaryType = 'arraybuffer';
-            socket.onopen = () => deliver(sid, 'open', socket.protocol);
-            socket.onmessage = ({ data: frame }) =>
-                typeof frame === 'string'
-                    ? deliver(sid, 'message', frame)
-                    : deliver(sid, 'message', Buffer.from(frame).toString('base64'), true);
-            socket.onclose = () => {
-                sockets.delete(sid);
-                deliver(sid, 'close');
+            socket.onopen = () => {
+                if (isCurrent()) void deliver(sid, 'open', socket.protocol);
             };
-            socket.onerror = () => deliver(sid, 'error');
+            socket.onmessage = ({ data: frame }) => {
+                if (!isCurrent()) return;
+                if (waitingBytes > MAX_BRIDGE_QUEUE_BYTES) {
+                    logger.error('WebSocket closed: the page does not take its messages');
+                    socket.close();
+
+                    return;
+                }
+                if (typeof frame === 'string') {
+                    void deliver(sid, 'message', frame);
+
+                    return;
+                }
+                void deliver(sid, 'message', Buffer.from(frame).toString('base64'), true);
+            };
+            socket.onclose = () => {
+                if (!isCurrent()) return;
+                sockets.delete(sid);
+                void deliver(sid, 'close');
+            };
+            socket.onerror = () => {
+                if (isCurrent()) void deliver(sid, 'error');
+            };
             sockets.set(sid, socket);
 
             return;
@@ -554,8 +698,14 @@ export const startOverride = async ({
         if (type === 'send') {
             const socket = sockets.get(sid);
 
-            if (socket?.readyState === WebSocket.OPEN)
-                socket.send(binary ? Buffer.from(data, 'base64') : data);
+            if (socket?.readyState !== WebSocket.OPEN) return;
+            if (socket.bufferedAmount > MAX_BRIDGE_QUEUE_BYTES) {
+                logger.error('WebSocket closed: the local server does not take its messages');
+                socket.close();
+
+                return;
+            }
+            socket.send(binary ? Buffer.from(data, 'base64') : data);
 
             return;
         }
@@ -564,6 +714,8 @@ export const startOverride = async ({
 
     subscribe(cdp, 'Fetch.requestPaused', decodePausedRequest, (params) => void handle(params));
     subscribe(cdp, 'Runtime.bindingCalled', decodeBindingCall, onBinding);
+    // The page was loaded again or left: its sockets went with it, and nobody else closes ours.
+    cdp.on('Runtime.executionContextsCleared', dropAllSockets);
 
     const detachTelemetry = telemetry
         ? attachTelemetry(cdp, telemetry === true ? {} : telemetry)
@@ -571,26 +723,28 @@ export const startOverride = async ({
 
     const shim = bridgeShim(mapper.remoteOrigin, wsPrefixes, hmrPorts);
 
-    await cdp.send('Page.enable');
-    await cdp.send('Network.enable');
-    await cdp.send('Runtime.enable');
-    await cdp.send('Runtime.addBinding', { name: BINDING });
-    await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: shim });
+    const setUp = async () => {
+        await cdp.send('Page.enable');
+        await cdp.send('Network.enable');
+        await cdp.send('Runtime.enable');
+        await cdp.send('Runtime.addBinding', { name: BINDING });
+        await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: shim });
 
-    const check = await sendDecoded(
-        cdp,
-        'Runtime.evaluate',
-        { expression: `new Function(${JSON.stringify(shim)}); 'ok'` },
-        decodeEvaluateResult,
-    );
+        const check = await sendDecoded(
+            cdp,
+            'Runtime.evaluate',
+            { expression: `new Function(${JSON.stringify(shim)}); 'ok'` },
+            decodeEvaluateResult,
+        );
 
-    if (check.exception !== undefined) {
-        throw new Error(`WebSocket bridge script: ${check.exception}`);
-    }
+        if (check.exception !== undefined) {
+            throw new Error(`WebSocket bridge script: ${check.exception}`);
+        }
 
-    await cdp.send('Fetch.enable', {
-        patterns: [...mapper.fetchPatterns],
-    });
+        await cdp.send('Fetch.enable', {
+            patterns: [...mapper.fetchPatterns],
+        });
+    };
 
     const reload = async () => {
         await cdp.send('Page.reload', { ignoreCache: true });
@@ -605,13 +759,20 @@ export const startOverride = async ({
         await cdp.send('Page.navigate', { url: mapper.entryUrl });
     };
 
-    await ensureOnTarget();
-
     void cdp.closed.then(() => {
         detachTelemetry?.();
-        for (const socket of sockets.values()) socket.close();
-        sockets.clear();
+        gone.abort();
+        dropAllSockets();
     });
+
+    try {
+        await answerInTime(setUp(), SET_UP_TIMEOUT_MS);
+        await ensureOnTarget();
+    } catch (error) {
+        // The caller gets no session to close.
+        cdp.close();
+        throw error;
+    }
 
     return { reload, close: () => cdp.close(), closed: cdp.closed };
 };

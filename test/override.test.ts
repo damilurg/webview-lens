@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import vm from 'node:vm';
 
 import {
     bridgeShim,
@@ -69,6 +70,64 @@ describe('bridgeShim', () => {
         assert.ok(shim.includes('"ws://127.0.0.1:24678"'));
         assert.ok(shim.includes('"wss://127.0.0.1:24678"'));
     });
+
+    /** Runs the shim as a page would: what it sends to the binding, and what stays a real socket. */
+    const openSockets = (urls: readonly unknown[]) => {
+        const posted: { url: string; protocols: string[] }[] = [];
+        const native: unknown[] = [];
+        const page = vm.createContext({
+            URL,
+            location: new URL(`${REMOTE}/cart`),
+            CloseEvent: Event,
+            MessageEvent,
+            Event,
+            EventTarget,
+            WebSocket: class {
+                constructor(url: unknown) {
+                    native.push(url);
+                }
+            },
+            __webviewLensWsSend: (payload: string) => posted.push(JSON.parse(payload)),
+            urls,
+        });
+
+        vm.runInContext('globalThis.window = globalThis;', page);
+        vm.runInContext(bridgeShim(REMOTE, ['/'], [24678]), page);
+        vm.runInContext("for (const url of urls) new WebSocket(url, 'vite-hmr');", page);
+
+        return { posted, native };
+    };
+
+    it('bridges the address Vite builds on a stand without a port: `wss://host:/?token=…`', () => {
+        // Vite's client joins hostname, ':' and location.port, which is empty on 443.
+        const { posted, native } = openSockets(['wss://stand.example.test:/?token=abc']);
+
+        assert.deepEqual(native, []);
+        assert.equal(posted[0]?.url, `${REMOTE}/?token=abc`);
+        assert.deepEqual([...(posted[0]?.protocols ?? [])], ['vite-hmr']);
+    });
+
+    it('bridges every way to write the same address, and leaves other hosts alone', () => {
+        const other = [
+            'wss://stand.example.test:8443/',
+            'wss://stand.example.test.evil.test/',
+            'wss://[',
+        ];
+        const { posted, native } = openSockets([
+            'wss://stand.example.test:443/ws',
+            'WSS://Stand.Example.Test/ws',
+            `${REMOTE}/ws`,
+            '/ws',
+            new URL('wss://stand.example.test/ws'),
+            ...other,
+        ]);
+
+        assert.deepEqual(
+            posted.map(({ url }) => url),
+            Array.from({ length: 5 }, () => `${REMOTE}/ws`),
+        );
+        assert.deepEqual(native, other);
+    });
 });
 
 describe('normalizeBasePath & createUrlMapper', () => {
@@ -95,6 +154,44 @@ describe('normalizeBasePath & createUrlMapper', () => {
         assert.equal(mapper.toRemote('//cdn.example.test/a'), '//cdn.example.test/a');
     });
 
+    it('takes over only what is under the base path of the stand, and opens that', () => {
+        const whole = createUrlMapper({
+            remote: 'https://stand.test/',
+            local: 'http://localhost:3000',
+        });
+        const shop = createUrlMapper({
+            remote: 'https://stand.test',
+            local: 'http://localhost:3000',
+            remoteBase: 'shop/',
+            localBase: '/app',
+        });
+
+        assert.deepEqual(
+            whole.fetchPatterns.map(({ urlPattern }) => urlPattern),
+            ['https://stand.test/*'],
+        );
+        assert.deepEqual(
+            shop.fetchPatterns.map(({ urlPattern }) => urlPattern),
+            ['https://stand.test/shop', 'https://stand.test/shop/*'],
+        );
+        assert.deepEqual(
+            [whole.entryUrl, shop.entryUrl],
+            ['https://stand.test/', 'https://stand.test/shop/'],
+        );
+        for (const url of [
+            'https://stand.test/shopping',
+            'https://stand.test/',
+            'https://stand.test',
+        ]) {
+            assert.equal(shop.matchesRemote(url), false, url);
+            assert.equal(shop.toLocal(url), url);
+        }
+        // A redirect to a path of the local server; one that is not under its base is left alone.
+        assert.equal(shop.toRemote('/app/cart'), '/shop/cart');
+        assert.equal(shop.toRemote('/application'), '/application');
+        assert.equal(shop.toRemote('//cdn.test/app/x'), '//cdn.test/app/x');
+    });
+
     it('maps remote root to local subpath', () => {
         const mapper = createUrlMapper({
             remote: REMOTE,
@@ -106,6 +203,89 @@ describe('normalizeBasePath & createUrlMapper', () => {
         assert.equal(mapper.toLocal(`${REMOTE}/cart`), `${LOCAL}/preview/cart`);
         assert.equal(mapper.toRemote(`${LOCAL}/preview/cart`), `${REMOTE}/cart`);
         assert.equal(mapper.toRemote('/preview/login'), '/login');
+    });
+
+    it("the local server's own address is the stand by any scheme and name of this computer", () => {
+        const at = (local: string) => createUrlMapper({ remote: REMOTE, local });
+
+        for (const local of ['http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000'])
+            for (const own of [
+                'https://localhost:3000',
+                'https://LOCALHOST:3000',
+                'http://localhost:3000',
+                'https://127.0.0.1:3000',
+                'https://[::1]:3000',
+                'https://0.0.0.0:3000',
+                'https://[::]:3000',
+            ])
+                assert.equal(
+                    at(local).toRemote(`${own}/login?next=%2Fcart#top`),
+                    `${REMOTE}/login?next=%2Fcart#top`,
+                    `${local} ${own}`,
+                );
+        assert.equal(at(LOCAL).toRemote('https://localhost:3000'), `${REMOTE}/`);
+        // A server that is not on this computer: by its own name only.
+        const other = at('http://app.example.test:3000');
+
+        assert.equal(other.toRemote('https://app.example.test:3000/a'), `${REMOTE}/a`);
+        assert.equal(other.toRemote('https://localhost:3000/a'), 'https://localhost:3000/a');
+        // The port of the scheme is left out by some servers and written by Next.js.
+        const plain = at('http://localhost');
+
+        for (const own of ['http://localhost:80', 'https://localhost:80', 'https://localhost'])
+            assert.equal(plain.toRemote(`${own}/a`), `${REMOTE}/a`, own);
+    });
+
+    it('any other address stays as it is', () => {
+        const mapper = createUrlMapper({ remote: REMOTE, local: LOCAL });
+
+        for (const other of [
+            'https://localhost:3001/login',
+            'https://localhost/login',
+            'https://localhost.evil.test:3000/login',
+            'https://accounts.example.test:3000/login?back=https://localhost:3000/',
+            'https://user@accounts.example.test/',
+            'myapp://localhost:3000/login',
+            '//cdn.example.test/a',
+            '/login?back=https://localhost:3000/',
+            'login',
+            'https://',
+            '',
+        ])
+            assert.equal(mapper.toRemote(other), other);
+    });
+
+    it('the stand itself is not taken for the local server of the same name', () => {
+        const mapper = createUrlMapper({
+            remote: 'https://shop.example.test',
+            remoteBase: '/shop',
+            local: 'http://shop.example.test',
+        });
+
+        for (const url of ['https://shop.example.test/shop/cart', 'https://shop.example.test/help'])
+            assert.equal(mapper.toRemote(url), url);
+        assert.equal(
+            mapper.toRemote('http://shop.example.test/cart'),
+            'https://shop.example.test/shop/cart',
+        );
+    });
+
+    it('under base paths the own address by another scheme keeps to them', () => {
+        const mapper = createUrlMapper({
+            remote: REMOTE,
+            remoteBase: '/shop',
+            local: LOCAL,
+            localBase: '/app',
+        });
+
+        assert.equal(
+            mapper.toRemote('https://localhost:3000/app/cart?a=1'),
+            `${REMOTE}/shop/cart?a=1`,
+        );
+        assert.equal(mapper.toRemote('https://localhost:3000/app'), `${REMOTE}/shop`);
+        // Outside the base there is no place on the stand for it, as with http.
+        for (const outside of ['https://localhost:3000/application', 'http://localhost:3000/other'])
+            assert.equal(mapper.toRemote(outside), outside);
     });
 });
 
@@ -215,7 +395,7 @@ describe('dev WebSocket bridge subprotocols (Vite HMR)', () => {
 
             assert.match(
                 bridgeShim('https://stand.example.test', ['/']),
-                /new Bridged\(args\[0\], args\[1\]\)/,
+                /new Bridged\(url, args\[1\]\)/,
             );
 
             fake.emit('Runtime.bindingCalled', {

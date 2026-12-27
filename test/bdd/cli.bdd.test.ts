@@ -65,6 +65,7 @@ describe('Feature: End-to-end CLI contracts and `webview-lens init` onboarding',
             assert.match(res.stdout, /webview-lens cert/);
             assert.match(res.stdout, /webview-lens init/);
             assert.match(res.stdout, /webview-lens doctor/);
+            assert.match(res.stdout, /from Windows and\s+Linux not checked with an iPhone yet/);
         });
     });
 

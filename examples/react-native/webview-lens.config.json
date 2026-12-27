@@ -1,0 +1,9 @@
+{
+    "platform": "android",
+    "app": "dev.webviewlens.reactnative",
+    "remote": "https://example.com",
+    "local": "http://localhost:5173",
+    "cmd": "npm run dev",
+    "preset": "vite",
+    "logs": true
+}

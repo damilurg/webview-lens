@@ -25,7 +25,7 @@ import {
 describe('ISO / RFC Conformance Suite', () => {
     describe('RFC 5280 / 5480 / 5758 — X.509 v3 Certificates (SKI, AKI, ECDSA KeyUsage)', () => {
         it('includes SubjectKeyIdentifier on CA and AuthorityKeyIdentifier matching CA SKI on leaf', () => {
-            const ca = generateRootCa('RFC Test CA');
+            const ca = generateRootCa({ host: 'stand.example.test' });
             const leaf = generateLeafCert('stand.example.test', ca);
 
             const caX509 = new crypto.X509Certificate(ca.certPem);
@@ -172,6 +172,31 @@ describe('ISO / RFC Conformance Suite', () => {
             assert.equal(r3.headers.get('allow'), 'POST');
             assert.equal(r4.status, 405);
             assert.equal(r4.headers.get('allow'), 'GET');
+        });
+
+        it('strips each header that is for one connection only, in any case; a list of values too', () => {
+            for (const name of [
+                'Connection',
+                'keep-alive',
+                'Proxy-Authenticate',
+                'proxy-authorization',
+                'Proxy-Connection',
+                'te',
+                'Trailer',
+                'transfer-encoding',
+                'UPGRADE',
+            ]) {
+                assert.deepEqual(stripHopByHopHeaders({ [name]: 'x', a: '1' }), { a: '1' }, name);
+            }
+            assert.deepEqual(
+                stripHopByHopHeaders({
+                    connection: ['X-One, ', 'x-two'],
+                    'x-one': '1',
+                    'X-Two': '2',
+                    b: '3',
+                }),
+                { b: '3' },
+            );
         });
 
         it('strips standard hop-by-hop headers and custom headers nominated by Connection (§7.6.1)', () => {

@@ -126,6 +126,8 @@ const enSidebar = [
             { text: 'Getting started', link: '/getting-started' },
             { text: 'WebView problems and fixes', link: '/troubleshooting' },
             { text: 'Recipes', link: '/recipes' },
+            { text: 'Coding agents', link: '/agents' },
+            { text: 'The native bridge', link: '/bridge' },
             { text: 'iOS on macOS and Windows', link: '/ios' },
             { text: 'SSR and SSG', link: '/ssr' },
             { text: 'RUM and Prometheus', link: '/rum' },
@@ -153,6 +155,8 @@ const ruSidebar = [
             { text: 'Быстрый старт', link: '/ru/getting-started' },
             { text: 'Проблемы WebView и решения', link: '/ru/troubleshooting' },
             { text: 'Рецепты', link: '/ru/recipes' },
+            { text: 'ИИ-агенты', link: '/ru/agents' },
+            { text: 'Мост с приложением', link: '/ru/bridge' },
             { text: 'iOS на macOS и Windows', link: '/ru/ios' },
             { text: 'SSR и SSG', link: '/ru/ssr' },
             { text: 'RUM и Prometheus', link: '/ru/rum' },
@@ -187,7 +191,7 @@ export default withMermaid(
         title: 'webview-lens',
         titleTemplate: ':title · webview-lens',
         description:
-            'Debug Android WebView and iOS WKWebView in Chrome DevTools on macOS, Windows and Linux.',
+            'Debug Android WebView and iOS WKWebView in Chrome DevTools on macOS, Windows and Linux (iOS: checked on macOS only).',
         sitemap: { hostname: `${SITE}/` },
         // Mermaid pulls CommonJS modules (fastdom): pre-bundle it so `vitepress dev` loads it as ESM.
         vite: { optimizeDeps: { include: ['mermaid'] } },
@@ -291,7 +295,7 @@ export default withMermaid(
                 link: '/ru/',
                 title: 'webview-lens',
                 description:
-                    'Отладка Android WebView и iOS WKWebView в Chrome DevTools на macOS, Windows и Linux.',
+                    'Отладка Android WebView и iOS WKWebView в Chrome DevTools на macOS, Windows и Linux (iOS: проверено только на macOS).',
                 themeConfig: {
                     nav: [
                         { text: 'Быстрый старт', link: '/ru/getting-started' },

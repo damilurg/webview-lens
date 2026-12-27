@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 
+import { connectCdp } from '../src/node/cdp.ts';
+import { parseJson, rec } from '../src/shared/decode.ts';
 import {
     configureLogging,
     createLogger,
@@ -70,6 +72,71 @@ describe('library logger', () => {
 
         assert.equal(entry.scope, 'mitm');
         assert.equal(entry.level, 'warn');
+    });
+
+    it('removes private socket URL fields from CDP JSON Lines only', async (t) => {
+        const original = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket');
+        assert.ok(original);
+        t.after(() => {
+            Object.defineProperty(globalThis, 'WebSocket', original);
+        });
+        Object.defineProperty(globalThis, 'WebSocket', {
+            configurable: true,
+            value: class {
+                static readonly OPEN = 1;
+                static readonly CLOSED = 3;
+                readonly readyState = 1;
+                onopen?: () => void;
+                onclose?: () => void;
+                constructor() {
+                    queueMicrotask(() => this.onopen?.());
+                }
+                close() {
+                    this.onclose?.();
+                }
+            },
+        });
+
+        const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wvl-export-'));
+        t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+        const file = path.join(folder, 'cdp.jsonl');
+        const seen: LogEntry[] = [];
+        reset = configureLogging({ file, sinks: [{ sink: (entry) => seen.push(entry) }] });
+        const clean = 'ws://inspector.invalid/devtools/page/1';
+        const secure = new URL('wss://inspector.invalid/devtools/page/2');
+        secure.username = 'private-name';
+        secure.password = 'private-value';
+        secure.search = '?view=private-query';
+        secure.hash = 'private-fragment';
+        for (const address of [secure.href, clean]) {
+            const client = await connectCdp(address);
+            client.close();
+            await client.closed;
+        }
+        createLogger('cdp').debug('socket open ws://[private-malformed');
+        createLogger('probe').info('non-CDP diagnostic ?keep=literal', { queued: 1 });
+
+        const output = fs.readFileSync(file, 'utf8');
+        assert.ok(!output.includes('private-'));
+        const entries = output
+            .trim()
+            .split('\n')
+            .map((line) => rec(parseJson(line)));
+        assert.deepEqual(
+            entries.map((entry) => entry?.message),
+            [
+                'socket open wss://inspector.invalid/devtools/page/2',
+                'socket closed wss://inspector.invalid/devtools/page/2',
+                'socket open ' + clean,
+                'socket closed ' + clean,
+                'socket open (URL hidden)',
+                'non-CDP diagnostic ?keep=literal',
+            ],
+        );
+        assert.deepEqual(entries[0]?.data, { adapter: false });
+        assert.deepEqual(entries[1]?.data, { pending: 0 });
+        assert.deepEqual(entries[5]?.data, { queued: 1 });
+        assert.equal(seen[0]?.message, 'socket open ' + secure.href);
     });
 
     it('reads WEBVIEW_LENS_DEBUG and WEBVIEW_LENS_LOG_FILE', () => {

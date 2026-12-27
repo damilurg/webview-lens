@@ -28,10 +28,13 @@ sequenceDiagram
 What this gives an SSR app for free:
 
 - **Cookies of the stand** reach your SSR server (`Network.getCookies` on Android, the real request on
-  iOS), so session-dependent rendering works as on the stand.
+  iOS), so session-dependent rendering works as on the stand. A server on another computer gets them only with
+  [`--allow-credentials`](getting-started.md#the-local-server-is-on-another-computer).
 - **`Set-Cookie` from your server** lands on the stand's domain: login flows rendered locally keep
   working in the app.
-- **Redirects** (`Location: http://localhost:3000/login`) are rewritten back to the stand origin.
+- **Redirects** to the local server itself are rewritten back to the stand origin, by either scheme and any name of
+  this computer on that port: `http://localhost:3000/login`, and `https://localhost:3000/login`, as Next.js writes it
+  with `--forwarded`. A redirect to any other address stays as it is.
 - **Native bridge, User-Agent, safe areas and app-injected scripts** stay real: the WebView never
   leaves the stand origin.
 
@@ -274,7 +277,8 @@ export const POST = createVitalsHandler({
 Cross-origin beacons are sent as `text/plain`, a CORS-safelisted type, so the browser sends them
 without a preflight; the handlers parse the body whatever its Content-Type. `allowOrigin` adds
 `Access-Control-Allow-Origin` and answers an `OPTIONS` preflight for clients that send JSON through a
-custom `transport`. Use route templates (`path: () => '/blog/[slug]'`) so thousands of prerendered
+custom `transport`. It says who may read the answer and keeps no other site from posting: that is
+[`onlyFrom`](rum.md#whose-pages). Use route templates (`path: () => '/blog/[slug]'`) so thousands of prerendered
 pages stay a handful of series.
 
 ### Cache headers on prerendered HTML

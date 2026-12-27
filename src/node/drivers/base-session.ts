@@ -3,6 +3,7 @@
 import { waitWithTimeout } from '../../shared/utils.ts';
 import type { Cdp } from '../cdp.ts';
 import { decodeEvaluateHandle, decodeEvaluateResult } from '../protocol.ts';
+import type { PageImage, ScreenArea, ScreenCapture } from '../screenshot.ts';
 import { attachTelemetry, type TelemetryOptions } from '../telemetry.ts';
 import type {
     EvaluateOptions,
@@ -17,6 +18,8 @@ export interface ProtocolSessionOptions {
     capabilities: InspectorCapabilities;
     /** Protocol-specific domain activation executed when live telemetry attaches. */
     enableTelemetry: () => Promise<void>;
+    /** The picture of the visible part of the page; the protocols have no command in common. */
+    captureScreen: (area: ScreenArea) => Promise<PageImage>;
 }
 
 /**
@@ -25,8 +28,8 @@ export interface ProtocolSessionOptions {
  */
 export const createProtocolInspectorSession = (
     transport: Cdp,
-    { platform, capabilities, enableTelemetry }: ProtocolSessionOptions,
-): InspectorSession => ({
+    { platform, capabilities, enableTelemetry, captureScreen }: ProtocolSessionOptions,
+): InspectorSession & ScreenCapture => ({
     platform,
     capabilities,
     async evaluate(
@@ -94,6 +97,7 @@ export const createProtocolInspectorSession = (
 
         return detach;
     },
+    captureScreen,
     close: () => transport.close(),
     closed: transport.closed,
 });

@@ -3,17 +3,17 @@
 How webview-lens compares with the tools people already use for a web page inside a mobile app, and
 when one of those is the better choice.
 
-| Need                                        | `chrome://inspect` | Safari Web Inspector | `ios_webkit_debug_proxy` | Eruda / vConsole    | HTTP proxy (Charles, Proxyman) | webview-lens |
-| ------------------------------------------- | ------------------ | -------------------- | ------------------------ | ------------------- | ------------------------------ | ------------ |
-| Android WebView                             | ✓                  | —                    | —                        | ✓ (injected script) | network only                   | ✓            |
-| iOS WKWebView                               | —                  | ✓                    | ✓                        | ✓ (injected script) | network only                   | ✓            |
-| iOS debugging on Windows                    | —                  | —                    | ✓ (no UI of its own)     | ✓                   | network only                   | ✓            |
-| Full Chrome DevTools at a fixed URL         | —                  | —                    | —                        | —                   | —                              | ✓            |
-| Local dev server behind the app's HTTPS     | —                  | —                    | —                        | —                   | ✓ (Map Remote)                 | ✓ (with HMR) |
-| WebView logs in the terminal                | —                  | —                    | —                        | —                   | —                              | ✓            |
-| Lab Web Vitals on a real phone + CI budgets | manual             | manual               | —                        | —                   | —                              | ✓            |
-| Keyboard and viewport numbers               | manual             | manual               | —                        | —                   | —                              | ✓            |
-| Production RUM + Prometheus                 | —                  | —                    | —                        | —                   | —                              | ✓            |
+| Need                                        | `chrome://inspect` | Safari Web Inspector | `ios_webkit_debug_proxy` | Eruda / vConsole    | HTTP proxy (Charles, Proxyman) | webview-lens                                                                    |
+| ------------------------------------------- | ------------------ | -------------------- | ------------------------ | ------------------- | ------------------------------ | ------------------------------------------------------------------------------- |
+| Android WebView                             | ✓                  | —                    | —                        | ✓ (injected script) | network only                   | ✓                                                                               |
+| iOS WKWebView                               | —                  | ✓                    | ✓                        | ✓ (injected script) | network only                   | ✓                                                                               |
+| iOS debugging on Windows                    | —                  | —                    | ✓ (no UI of its own)     | ✓                   | network only                   | [not checked with an iPhone yet](ios.md#windows-not-checked-with-an-iphone-yet) |
+| Full Chrome DevTools at a fixed URL         | —                  | —                    | —                        | —                   | —                              | ✓                                                                               |
+| Local dev server behind the app's HTTPS     | —                  | —                    | —                        | —                   | ✓ (Map Remote)                 | ✓ (with HMR)                                                                    |
+| WebView logs in the terminal                | —                  | —                    | —                        | —                   | —                              | ✓                                                                               |
+| Lab Web Vitals on a real phone + CI budgets | manual             | manual               | —                        | —                   | —                              | ✓                                                                               |
+| Keyboard and viewport numbers               | manual             | manual               | —                        | —                   | —                              | ✓                                                                               |
+| Production RUM + Prometheus                 | —                  | —                    | —                        | —                   | —                              | ✓                                                                               |
 
 ## `chrome://inspect`
 
@@ -25,8 +25,9 @@ stable address, reconnection, `--logs`, `dev` and `vitals` on top.
 ## Safari Web Inspector
 
 The native tool for WKWebView, and the best one if you work on a Mac: it shows WebKit's own panels.
-It needs a Mac, it has no command line, and you cannot point it at your dev server. On Windows, or to
-use Chrome DevTools, the terminal and the same commands as on Android, use webview-lens.
+It needs a Mac, it has no command line, and you cannot point it at your dev server. To use
+Chrome DevTools, the terminal and the same commands as on Android, use webview-lens. It is written for
+Windows too, but [not checked there with an iPhone yet](ios.md#windows-not-checked-with-an-iphone-yet).
 
 ## `ios_webkit_debug_proxy`
 

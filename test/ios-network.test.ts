@@ -35,6 +35,19 @@ describe('detectLanAddresses', () => {
         ]);
     });
 
+    it('Linux: the bridges of Docker, Podman and virtual machines come last, whatever their order', () => {
+        assert.deepEqual(
+            detectLanAddresses({
+                docker0: [v4('172.17.0.1')],
+                'br-3f0c9e1a77b2': [v4('172.18.0.1')],
+                virbr0: [v4('192.168.122.1')],
+                tun0: [v4('10.8.0.2')],
+                wlp3s0: [v4('192.168.1.5')],
+            }),
+            ['192.168.1.5', '10.8.0.2', '172.17.0.1', '172.18.0.1', '192.168.122.1'],
+        );
+    });
+
     it('nothing but loopback: no address', () => {
         assert.deepEqual(detectLanAddresses({ lo0: [v4('127.0.0.1', true)] }), []);
     });

@@ -1,7 +1,7 @@
 {
     "name": "webview-lens",
     "version": "0.4.2",
-    "description": "Debug Android WebView and iOS WKWebView with Chrome DevTools on macOS, Windows and Linux: a fixed DevTools URL (chrome://inspect alternative), your localhost dev server inside the app behind the production HTTPS origin, console logs in the terminal, lab Web Vitals with CI budgets, and a zero-dependency RUM + Prometheus toolkit.",
+    "description": "Debug Android WebView and iOS WKWebView with Chrome DevTools on macOS, Windows and Linux (iOS: checked on macOS only): a fixed DevTools URL (chrome://inspect alternative), your localhost dev server inside the app behind the production HTTPS origin, console logs in the terminal, lab Web Vitals with CI budgets, and a zero-dependency RUM + Prometheus toolkit.",
     "keywords": [
         "webview",
         "android",
@@ -71,6 +71,10 @@
             "types": "./dist/node/index.d.ts",
             "default": "./dist/node/index.js"
         },
+        "./bridge": {
+            "types": "./dist/bridge/index.d.ts",
+            "default": "./dist/bridge/index.js"
+        },
         "./rum": {
             "types": "./dist/rum/index.d.ts",
             "default": "./dist/rum/index.js"
@@ -102,12 +106,21 @@
         "format": "prettier --write .",
         "format:check": "prettier --check .",
         "test": "node --test \"test/**/*.test.ts\"",
+        "coverage": "node scripts/coverage.ts",
         "bench": "node test/bench/hot-paths.bench.ts",
         "demo:rum": "npm run build && node examples/rum/server.ts",
         "examples:sync": "node scripts/sync-examples.ts",
         "examples:check": "node scripts/sync-examples.ts --check",
         "verify": "npm run format:check && npm run check && npm run examples:check && npm test",
         "prepack": "npm run build"
+    },
+    "peerDependencies": {
+        "playwright": "*"
+    },
+    "peerDependenciesMeta": {
+        "playwright": {
+            "optional": true
+        }
     },
     "devDependencies": {
         "@types/node": "22.20.6",

@@ -156,6 +156,39 @@ export const unobstructedBottom = <E extends LayoutElement<E>>(
     return bottom;
 };
 
+interface EdgedElement<E> extends LayoutElement<E> {
+    getBoundingClientRect(): { top: number; bottom: number };
+}
+
+/**
+ * The same at the top: the visible top, lowered below fixed or sticky bars there (a header). Not among
+ * the exports of `webview-lens/viewport`: `audit keyboard` uses it.
+ */
+export const unobstructedTop = <E extends EdgedElement<E>>(
+    field: E,
+    { width, visibleTop }: { width: number; visibleTop: number },
+    elementAt: (x: number, y: number) => E | null,
+    positionOf: (element: E) => string,
+): number => {
+    let top = visibleTop;
+
+    for (const fraction of [0.1, 0.5, 0.9]) {
+        let element = elementAt(width * fraction, visibleTop + 1);
+
+        while (element && !element.contains(field)) {
+            const position = positionOf(element);
+
+            if (position === 'fixed' || position === 'sticky') {
+                top = Math.max(top, element.getBoundingClientRect().bottom);
+                break;
+            }
+            element = element.parentElement;
+        }
+    }
+
+    return top;
+};
+
 /**
  * The visible bottom in client coordinates (what `getBoundingClientRect` and `elementFromPoint`
  * use). Browsers disagree on what those are relative to: the layout viewport (then the visible

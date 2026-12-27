@@ -1,21 +1,26 @@
 // Android implementation of DeviceDriver and InspectorSession over ADB + Chrome DevTools Protocol.
 
+import { answerInTime } from '../../core/scope.ts';
 import { errorMessage } from '../../shared/utils.ts';
 import {
     AdbNotFoundError,
     type AdbRunner,
-    createAdbRunner,
     describeDevices,
+    describeMissingAdb,
     findAdb,
+    forwardSteps,
     isKeyguardShowing,
     parseDevices,
     parseFocusedPackage,
     parseWebViewSockets,
+    PortTakenError,
     runAdb,
 } from '../adb.ts';
+import { adbFor, processAdb, runStepsAsync, syncAdb } from '../adb-async.ts';
 import { type Cdp, connectCdp, type DevtoolsPage, getVersion, listPages } from '../cdp.ts';
-import { diagnose, waitForPage } from '../device.ts';
+import { diagnoseSteps, waitForPageWithAdb } from '../device.ts';
 import { decodePerformanceMetrics } from '../protocol.ts';
+import { captureCdpScreen } from '../screenshot.ts';
 import { createProtocolInspectorSession } from './base-session.ts';
 import type {
     ConnectedDevice,
@@ -77,6 +82,7 @@ export const createCdpInspectorSession = (cdp: Cdp): InspectorSession => {
             await cdp.send('Runtime.enable');
             await cdp.send('Network.enable');
         },
+        captureScreen: () => captureCdpScreen(cdp),
     });
 
     return {
@@ -104,6 +110,9 @@ export const createCdpInspectorSession = (cdp: Cdp): InspectorSession => {
     };
 };
 
+/** The page answers at once, unless its app is frozen in the background or the phone is gone. */
+const CONNECT_TIMEOUT_MS = 10_000;
+
 export interface AndroidDriverDeps {
     findAdb?: typeof findAdb;
     runAdb?: AdbRunner;
@@ -117,11 +126,13 @@ export interface AndroidDriverDeps {
 export const createAndroidDriver = (deps: AndroidDriverDeps = {}): DeviceDriver => {
     const findAdbFn = deps.findAdb ?? findAdb;
     const runAdbFn = deps.runAdb ?? runAdb;
+    const adbAccess = deps.runAdb ? syncAdb(deps.runAdb) : processAdb;
     const listPagesFn = deps.listPages ?? listPages;
     const getVersionFn = deps.getVersion ?? getVersion;
     const connectCdpFn = deps.connectCdp ?? connectCdp;
     const defaultPort = deps.defaultPort ?? '9223';
 
+    // Synchronous, as callers know it: `adb devices` asks the adb server, never the phone.
     const listDevices = (): ConnectedDevice[] => {
         try {
             if (!findAdbFn().adb) return [];
@@ -144,31 +155,37 @@ export const createAndroidDriver = (deps: AndroidDriverDeps = {}): DeviceDriver 
             port = defaultPort,
             serial,
             app,
+            signal,
         }: DriverTargetOptions = {}): Promise<string> {
-            return diagnose(port, runAdbFn, {
+            const { run, atExit } = adbFor(serial, adbAccess);
+            const steps = diagnoseSteps(port, {
                 ...(serial ? { serial } : {}),
                 ...(app ? { app } : {}),
+                release: atExit,
             });
+
+            return runStepsAsync(steps, run, signal ? { signal } : {});
         },
         async doctor({
             port = defaultPort,
             serial,
+            app,
+            signal,
         }: DriverTargetOptions = {}): Promise<DoctorReport> {
             const checks: DoctorCheck[] = [];
+            const { run, atExit } = adbFor(serial, adbAccess);
+            const callOptions = signal ? { signal } : {};
             const { adb, checked } = findAdbFn();
 
             if (!adb) {
-                checks.push({
-                    ok: false,
-                    message: `adb not found, looked in: ${checked.join('; ')}`,
-                });
+                checks.push({ ok: false, message: describeMissingAdb(checked) });
 
                 return { platform: 'android', checks, targets: [] };
             }
             checks.push({ ok: true, message: `adb: ${adb}` });
 
             try {
-                const devicesProblem = describeDevices(runAdbFn(['devices']), serial);
+                const devicesProblem = describeDevices(await run(['devices'], callOptions), serial);
 
                 checks.push({
                     ok: !devicesProblem,
@@ -176,8 +193,7 @@ export const createAndroidDriver = (deps: AndroidDriverDeps = {}): DeviceDriver 
                 });
                 if (devicesProblem) return { platform: 'android', checks, targets: [] };
 
-                const deviceRun = createAdbRunner(serial, runAdbFn);
-                const window = deviceRun(['shell', 'dumpsys', 'window']);
+                const window = await run(['shell', 'dumpsys', 'window'], callOptions);
 
                 checks.push({
                     ok: !isKeyguardShowing(window),
@@ -188,19 +204,30 @@ export const createAndroidDriver = (deps: AndroidDriverDeps = {}): DeviceDriver 
                     message: `app on screen: ${parseFocusedPackage(window) ?? 'unknown'}`,
                 });
 
-                const sockets = parseWebViewSockets(deviceRun(['shell', 'cat', '/proc/net/unix']));
+                const sockets = parseWebViewSockets(
+                    await run(['shell', 'cat', '/proc/net/unix'], callOptions),
+                );
 
                 checks.push({
                     ok: sockets.length > 0,
                     message: `debuggable WebViews: ${sockets.join(', ') || 'none'}`,
                 });
+                // Without the forward the page list below would be empty, or another phone's.
+                const steps = forwardSteps(port, {
+                    ...(app ? { app } : {}),
+                    ...(serial ? { serial } : {}),
+                    release: atExit,
+                });
+
+                await runStepsAsync(steps, run, callOptions);
             } catch (error) {
+                signal?.throwIfAborted();
                 checks.push({
                     ok: false,
                     message:
                         error instanceof AdbNotFoundError
-                            ? 'adb not found'
-                            : `adb: ${errorMessage(error)}`,
+                            ? describeMissingAdb(error.checked)
+                            : `${error instanceof PortTakenError ? '' : 'adb: '}${errorMessage(error)}`,
                 });
 
                 return { platform: 'android', checks, targets: [] };
@@ -213,7 +240,7 @@ export const createAndroidDriver = (deps: AndroidDriverDeps = {}): DeviceDriver 
                 ok: Boolean(pages),
                 message: pages
                     ? `port ${port}: ${pages.length} page(s)`
-                    : `port ${port}: no answer (run dev, devtools or vitals to forward it)`,
+                    : `port ${port}: no answer from the WebView`,
             });
 
             return { platform: 'android', checks, targets };
@@ -229,8 +256,8 @@ export const createAndroidDriver = (deps: AndroidDriverDeps = {}): DeviceDriver 
             predicate: TargetPredicate,
             { port = defaultPort, log, intervalMs, serial, app, signal }: DriverTargetOptions = {},
         ): Promise<InspectableTarget> {
-            const page = await waitForPage(port, (p) => predicate(pageToTarget(p)), {
-                run: runAdbFn,
+            const page = await waitForPageWithAdb(port, (p) => predicate(pageToTarget(p)), {
+                adb: adbAccess,
                 listPages: listPagesFn,
                 ...(log ? { log } : {}),
                 ...(intervalMs !== undefined ? { intervalMs } : {}),
@@ -251,8 +278,16 @@ export const createAndroidDriver = (deps: AndroidDriverDeps = {}): DeviceDriver 
         async connectInspector(target: InspectableTarget): Promise<InspectorSession> {
             const cdp = await connectCdpFn(target.debuggerUrl);
 
-            await cdp.send('Page.enable');
-            await cdp.send('Network.enable');
+            try {
+                await answerInTime(
+                    cdp.send('Page.enable').then(() => cdp.send('Network.enable')),
+                    CONNECT_TIMEOUT_MS,
+                );
+            } catch (error) {
+                // Nobody else holds this connection yet.
+                cdp.close();
+                throw error;
+            }
 
             return createCdpInspectorSession(cdp);
         },
