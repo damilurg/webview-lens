@@ -127,6 +127,12 @@ The flags go after `mcp` in any of the three:
 | `--allow-js`        | adds `run_js`, off by default: [read this first](#letting-the-agent-run-javascript) |
 | `--log-file <file>` | what webview-lens itself does, for a bug report                                     |
 
+The server stays with one phone: the one whose pages the agent saw first. Unplug it and plug in another one, and the
+tools leave the other one alone and answer "Waiting for phone …, which this command started with" until the first one
+is back, on a cable or, on Android, over Wi-Fi. To work with another phone, restart the server or the agent. With two
+Android phones or two iPhones from the start, the tools open neither and ask for `--serial`. Covered by tests only, not
+yet checked on phones.
+
 An Android phone and an iPhone at once are two servers with different names, for example `webview-android` and
 `webview-ios`, each with its own `--platform`.
 
@@ -177,6 +183,7 @@ What a good run looks like:
 | `No web page is open in the WebView`   | open the screen with the page on the phone                                                                                    |
 | `The page is not on the screen`        | unlock the phone, open that screen; turn Auto-Lock off while you work                                                         |
 | the agent sees the wrong phone or page | `--platform`, `--serial`, `--app` or `--match`                                                                                |
+| `Waiting for phone …`                  | connect that phone again; to work with another one, restart the server ([why](#flags-and-several-phones))                     |
 | there is no `run_js`                   | it is off without `--allow-js`; restart the agent after changing the settings                                                 |
 
 ## What each tool gives

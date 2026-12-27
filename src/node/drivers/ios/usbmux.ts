@@ -189,6 +189,10 @@ export const listIosDevices = async ({
     });
 };
 
+/** Newer UDIDs have a hyphen after 8 digits, and not every tool writes it. */
+export const isSameUdid = (one: string, other: string): boolean =>
+    one.replaceAll('-', '') === other.replaceAll('-', '');
+
 /** Human-readable diagnosis for iOS USB connectivity across macOS, Windows and Linux. */
 export const describeIosDevices = (
     status: UsbmuxStatus,
@@ -221,7 +225,7 @@ export const describeIosDevices = (
     }
 
     if (udid) {
-        const match = devices.find((d) => d.udid === udid);
+        const match = devices.find((d) => isSameUdid(d.udid, udid));
 
         if (!match) {
             return `iPhone "${udid}" not found (connected: ${devices.map((d) => d.udid).join(', ')})`;

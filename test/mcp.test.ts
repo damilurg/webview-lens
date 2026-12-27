@@ -6,16 +6,20 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import {
+    type AgentPhone,
     createDomReader,
     createJsRunner,
     createLogReader,
     createPageHolder,
+    createPhoneInspector,
     createReloader,
     createScreenshotter,
     type LogSource,
     type PageSource,
     pagesOf,
 } from '../src/cli/commands/mcp.ts';
+import { createAndroidDriver } from '../src/node/drivers/android.ts';
+import type { Platform } from '../src/node/drivers/types.ts';
 import { createMcpHandler, MCP_VERSION, type McpImage } from '../src/node/mcp.ts';
 import { UNCOVER_SCRIPT } from '../src/node/screenshot.ts';
 import { isRecord } from '../src/shared/utils.ts';
@@ -999,6 +1003,46 @@ describe('run_js', () => {
             page: null,
             problem: 'screen locked',
         });
+    });
+});
+
+describe('mcp: which phone', () => {
+    const phone = (platform: Platform, urls: string[]): AgentPhone => ({
+        driver: { ...createAndroidDriver(), platform },
+        report: async () => ({
+            platform,
+            checks: [],
+            targets: urls.map((url) => ({
+                id: url,
+                platform,
+                type: 'page',
+                url,
+                title: '',
+                debuggerUrl: '',
+            })),
+        }),
+    });
+
+    it('is chosen anew until one has shown its pages; then it stays, an iPhone does not take its place', async () => {
+        const android = ['https://app.test/'];
+        const offers = [
+            phone('ios', []),
+            phone('android', android),
+            phone('ios', ['https://b.test/']),
+        ];
+        const inspect = createPhoneInspector(
+            async () => offers.shift() ?? assert.fail('chosen again'),
+        );
+
+        assert.equal((await inspect()).driver.platform, 'ios');
+        assert.equal((await inspect()).driver.platform, 'android');
+        // Unplugged: no pages, and no other phone.
+        android.length = 0;
+        for (const { driver, report } of [await inspect(), await inspect()]) {
+            assert.equal(driver.platform, 'android');
+            assert.equal(report.platform, 'android');
+        }
+        assert.equal(offers.length, 1);
     });
 });
 

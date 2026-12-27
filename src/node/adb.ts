@@ -393,14 +393,11 @@ export interface ForwardStepsOptions extends ForwardWebViewOptions {
     release: AdbRunner;
 }
 
-/** forwardWebView for both runners. */
-export function* forwardSteps(
-    port: string | number,
-    { app, serial, release }: ForwardStepsOptions,
-): AdbSteps<string | null> {
+/** The WebView socket on the phone to attach to, by pickWebViewSocket. */
+function* findSocket(app: string | undefined): AdbSteps<string | undefined> {
     const sockets = parseWebViewSockets(yield ['shell', 'cat', '/proc/net/unix']);
 
-    if (sockets.length === 0) return null;
+    if (sockets.length === 0) return undefined;
 
     const socket = pickWebViewSocket(
         sockets,
@@ -409,14 +406,21 @@ export function* forwardSteps(
         app,
     );
 
-    if (!socket) {
-        log.debug('no WebView socket matches', { sockets, app: app });
+    if (!socket) log.debug('no WebView socket matches', { sockets, app: app });
 
-        return null;
-    }
+    return socket;
+}
+
+/** forwardWebView for both runners. */
+export function* forwardSteps(
+    port: string | number,
+    { app, serial, release }: ForwardStepsOptions,
+): AdbSteps<string | null> {
+    const socket = yield* findSocket(app);
+
+    if (!socket && !serial) return null;
 
     const local = String(port);
-    const remote = `localabstract:${socket}`;
     const current = forwardsOf(yield ['forward', '--list'], local);
     // Two phones in one process: the port the other one is asking for right now is not listed yet.
     const pending = [...owned.values()].filter((one) => one.isPending && one.port === local);
@@ -424,7 +428,12 @@ export function* forwardSteps(
         ? [...current, ...pending].find((one) => one.serial && one.serial !== serial)?.serial
         : undefined;
 
+    // Also without a WebView here: the caller lists the pages behind the port all the same.
     if (other) throw new PortTakenError(local, other);
+    if (!socket) return null;
+
+    const remote = `localabstract:${socket}`;
+
     // In place already: made by this process, or by another one on the same phone, which removes it.
     if (current.some((forward) => forward.remote === remote)) return socket;
 

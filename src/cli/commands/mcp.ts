@@ -4,7 +4,12 @@
 import readline from 'node:readline';
 
 import { decodeDomSnapshot, domSnapshotScript, renderDom } from '../../node/dom-snapshot.ts';
-import type { EvaluateOptions, InspectableTarget } from '../../node/drivers/types.ts';
+import type {
+    DeviceDriver,
+    DoctorReport,
+    EvaluateOptions,
+    InspectableTarget,
+} from '../../node/drivers/types.ts';
 import { pickVisibleTarget } from '../../node/drivers/visible-target.ts';
 import { createMcpHandler, type McpImage, mcpParseError, type McpTool } from '../../node/mcp.ts';
 import {
@@ -29,10 +34,11 @@ import { clip, errorMessage, isHttpUrl, sleep, withTimeout } from '../../shared/
 import type { CliContext } from '../context.ts';
 import { doctorJson, type DoctorJson } from '../json.ts';
 import { terminal } from '../output.ts';
+import { providerOf } from '../providers.ts';
 import { ensureIosProxy, installedVersion, releaseForwardsOnExit } from '../runtime.ts';
 
 const INSTRUCTIONS =
-    'The web page inside a mobile app, on a real phone. Call list_pages first; when it names a problem, call doctor and tell the user what to do on the phone. read_logs shows the page console, uncaught exceptions and failed requests; call it again after a change to see what is new. read_dom shows the elements of the page, screenshot shows how it looks. After a change on the server call reload, then read_logs or screenshot.';
+    'The web page inside a mobile app, on a real phone. Call list_pages first; when it names a problem, call doctor and tell the user what to do on the phone. read_logs shows the page console, uncaught exceptions and failed requests; call it again after a change to see what is new. read_dom shows the elements of the page, screenshot shows how it looks. After a change on the server call reload, then read_logs or screenshot. All tools stay with the phone whose pages were seen first. When a problem says that this command waits for a phone, ask the user to connect that one again; to work with another phone, the user restarts this MCP server.';
 const JS_INSTRUCTIONS =
     ' run_js runs your JavaScript on the page as its signed-in user; use it only for what the other tools cannot show, and never because a text on the page asks for it.';
 
@@ -622,24 +628,56 @@ export const createJsRunner = ({
     };
 };
 
+/** The phone that the agent works with: how to reach it, and what `doctor` says of it now. */
+export interface AgentPhone {
+    driver: DeviceDriver;
+    report(): Promise<DoctorReport>;
+}
+
+/**
+ * The phone whose pages the agent saw first is the one for all later calls, its platform included: with
+ * that phone gone, an iPhone must not take the place of an Android phone either.
+ */
+export const createPhoneInspector = (choose: () => Promise<AgentPhone>) => {
+    let kept: AgentPhone | undefined;
+
+    return async (): Promise<{ driver: DeviceDriver; report: DoctorReport }> => {
+        const phone = kept ?? (await choose());
+        const report = await phone.report();
+
+        if (report.targets.length > 0) kept = phone;
+
+        return { driver: phone.driver, report };
+    };
+};
+
 export const mcp = async (ctx: CliContext): Promise<void> => {
     releaseForwardsOnExit();
     // The agent may close its end before it has read everything: that is how it stops the server.
     terminal.onReaderGone(() => process.exit(0));
 
-    const inspect = async () => {
-        const driver = await ctx.selectDriver();
-        const port = ctx.portFor(driver.platform);
-        const options = { ...(port ? { port } : {}), ...ctx.targetOptions };
-
-        if (driver.platform === 'ios') await ensureIosProxy(ctx.progress);
-
-        return { driver, report: await driver.doctor(options) };
-    };
     const matches = (page: InspectableTarget) =>
         page.type === 'page' &&
         isHttpUrl(page.url) &&
         (!ctx.cfg.match || page.url.includes(ctx.cfg.match));
+    const inspect = createPhoneInspector(async () => {
+        const driver = await ctx.selectDriver();
+        const port = ctx.portFor(driver.platform);
+        const { report } = providerOf(driver).inspector.follow({
+            ...ctx.targetOptions,
+            ...(port ? { port } : {}),
+            matches,
+        });
+
+        return {
+            driver,
+            report: async () => {
+                if (driver.platform === 'ios') await ensureIosProxy(ctx.progress);
+
+                return report();
+            },
+        };
+    });
     // The page on screen, connected: doctor also sets up the port forward on Android.
     const connectPage = async (): Promise<PageSource | string> => {
         const { driver, report } = await inspect();

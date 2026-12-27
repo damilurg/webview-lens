@@ -425,6 +425,16 @@ describe('port forwards belong to a phone and to the process that made them', ()
         assert.equal(adb.table.get('tcp:9223')?.serial, 'A');
     });
 
+    it('a phone without a WebView is told so as well: the pages behind the port are of the other one', () => {
+        const adb = adbServer({ 'tcp:9223': { serial: 'A', remote: SOCKET } });
+        const run = (args: string[]) =>
+            args.join(' ').endsWith('cat /proc/net/unix') ? '' : adb.run(args);
+
+        assert.throws(() => forwardTo({ ...adb, run }, 'B', 9223), PortTakenError);
+        assert.equal(forwardTo({ ...adb, run }, 'A', 9223), null, 'its own port');
+        assert.equal(forwardTo({ ...adb, run }, 'B', 9224), null, 'a free port');
+    });
+
     it("waitForPage stops instead of returning the other phone's page", async () => {
         const adb = adbServer({ 'tcp:9223': { serial: 'A', remote: SOCKET } });
 

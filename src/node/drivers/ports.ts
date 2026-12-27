@@ -12,6 +12,7 @@ import type { PairAndroidOptions } from '../adb-pair.ts';
 import type { OverrideOptions } from '../override.ts';
 import type { ScreenCapture } from '../screenshot.ts';
 import type {
+    DoctorReport,
     DriverTargetOptions,
     InspectableTarget,
     InspectorSession,
@@ -57,6 +58,12 @@ export interface PageFollower {
         device: SessionDevice,
         scope: Pick<Scope, 'signal'>,
     ): Promise<FoundPage<InspectableTarget>>;
+    /**
+     * `doctor` of that phone, at once: for a caller who is asked again and again and cannot wait. The first
+     * report with pages decides which phone it is, as the first page does. While that one is away, the
+     * report says so and has no pages; it never has those of another phone.
+     */
+    report(): Promise<DoctorReport>;
     /** What `--serial` would call the phone; undefined before the first page. */
     readonly serial: string | undefined;
 }

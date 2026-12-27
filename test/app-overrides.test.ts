@@ -190,6 +190,7 @@ describe('the app override of iOS', () => {
                     follow: () => ({
                         serial: undefined,
                         findDevice: async () => ({}),
+                        report: () => Promise.reject(new Error('dev does not ask for it')),
                         findPage: async () => ({ page: target, device: 'phone-1' }),
                     }),
                     inspect: unused,

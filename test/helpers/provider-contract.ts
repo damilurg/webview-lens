@@ -222,6 +222,69 @@ export const itKeepsTheContract = (name: string, createWorld: () => ProviderWorl
             );
 
             it(
+                'a report stays with the phone of the first one that had pages, and never waits',
+                inWorld(async (world) => {
+                    const { pages, look } = followIn(world);
+                    const report = async () => {
+                        const { platform, checks, targets } = await soon(pages.report());
+
+                        assert.equal(platform, world.provider.platform);
+
+                        return {
+                            urls: targets.map(({ url }) => url),
+                            problem: checks.find(({ ok }) => !ok)?.message ?? '',
+                        };
+                    };
+
+                    assert.deepEqual((await report()).urls, []);
+
+                    // Two phones, and nothing says which one is meant.
+                    world.plug('first');
+                    world.plug('second');
+                    assert.match((await report()).problem, /pass --serial/);
+                    assert.deepEqual(world.lookedAt(), []);
+                    assert.equal(pages.serial, undefined);
+
+                    world.unplug('second');
+                    assert.deepEqual((await report()).urls, [world.urlOf('first')]);
+                    assert.notEqual(pages.serial, undefined);
+
+                    world.unplug('first');
+                    assert.deepEqual((await report()).urls, []);
+                    world.plug('second');
+
+                    const { urls, problem } = await report();
+
+                    assert.deepEqual(urls, []);
+                    assert.match(problem, /^Waiting for phone .*start it again/);
+
+                    // Its own is back, and the other one is still there.
+                    world.plug('first');
+                    assert.deepEqual((await report()).urls, [world.urlOf('first')]);
+                    assert.equal((await soon(look())).page.url, world.urlOf('first'));
+                    assert.deepEqual([...new Set(world.lookedAt())], [world.ids.first]);
+                }),
+            );
+
+            it(
+                'a report knows its phone again over another connection',
+                inWorld(async (world) => {
+                    const { pages } = followIn(world);
+
+                    world.plug('first');
+                    await soon(pages.report());
+                    world.moveToWifi();
+
+                    const { targets } = await soon(pages.report());
+
+                    assert.deepEqual(
+                        targets.map(({ url }) => url),
+                        [world.urlOf('first')],
+                    );
+                }),
+            );
+
+            it(
                 'stops waiting when it is cancelled, before the first page and after it',
                 inWorld(async (world) => {
                     const { look } = followIn(world);

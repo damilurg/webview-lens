@@ -7,12 +7,13 @@ import { waitingForPhone } from '../../adb-identity.ts';
 import { listAllDevices } from '../../device-list.ts';
 import { completeSession } from '../complete-session.ts';
 import type { DeviceProvider, OverridePort } from '../ports.ts';
-import type { DeviceDriver } from '../types.ts';
+import { createHints, reportOfUnknownPhone, reportWithoutPhone } from '../phone-report.ts';
+import type { DeviceDriver, InspectableTarget } from '../types.ts';
 import { waitForVisibleTarget } from '../visible-target.ts';
-import { createIosDriver, isSameUdid } from './index.ts';
+import { createIosDriver } from './index.ts';
 import { listIwdpDevices } from './iwdp.ts';
 import type { IosMitmProxy, IosMitmProxyOptions } from './mitm-proxy.ts';
-import { describeIosDevices, listIosDevices } from './usbmux.ts';
+import { describeIosDevices, isSameUdid, listIosDevices } from './usbmux.ts';
 
 const IDENTITY = { provider: 'usbmux', platform: 'ios' } as const;
 
@@ -90,39 +91,45 @@ export const createIosProvider = ({
             ...options
         }) => {
             let serial = given;
+            const hints = createHints(log);
+            /** The iPhone behind the page, by the port that the proxy gave it. */
+            const ownerOf = async ({ debuggerUrl }: InspectableTarget) =>
+                (await listProxied())?.find(({ url }) => portOf(url) === portOf(debuggerUrl))
+                    ?.deviceId;
+            const findDevice = async (signal: AbortSignal) => {
+                let lastHint = '';
+
+                for (;;) {
+                    const id = serial;
+
+                    // Nothing to wait for before the first page; --serial is the driver's to explain.
+                    if (id === undefined || given !== undefined) return { id };
+
+                    const status = await listDevices();
+                    const udids = [...new Set(status.devices.map(({ udid }) => udid))];
+
+                    signal.throwIfAborted();
+                    // Without usbmuxd there is nobody to ask, and the driver says what is wrong.
+                    if (!status.available || udids.some((udid) => isSameUdid(udid, id))) {
+                        return { id };
+                    }
+
+                    const hint =
+                        udids.length > 0
+                            ? waitingForPhone(id, udids)
+                            : (describeIosDevices(status) ?? '');
+
+                    if (hint !== lastHint) hints.log(`… ${hint}`);
+                    lastHint = hint;
+                    await pause(intervalMs, signal);
+                }
+            };
 
             return {
                 get serial() {
                     return serial;
                 },
-                findDevice: async ({ signal }) => {
-                    let lastHint = '';
-
-                    for (;;) {
-                        const id = serial;
-
-                        // Nothing to wait for before the first page; --serial is the driver's to explain.
-                        if (id === undefined || given !== undefined) return { id };
-
-                        const status = await listDevices();
-                        const udids = [...new Set(status.devices.map(({ udid }) => udid))];
-
-                        signal.throwIfAborted();
-                        // Without usbmuxd there is nobody to ask, and the driver says what is wrong.
-                        if (!status.available || udids.some((udid) => isSameUdid(udid, id))) {
-                            return { id };
-                        }
-
-                        const hint =
-                            udids.length > 0
-                                ? waitingForPhone(id, udids)
-                                : (describeIosDevices(status) ?? '');
-
-                        if (hint !== lastHint) log(`… ${hint}`);
-                        lastHint = hint;
-                        await pause(intervalMs, signal);
-                    }
-                },
+                findDevice: ({ signal }) => findDevice(signal),
                 findPage: async (_device, { signal }) => {
                     const target = {
                         ...options,
@@ -135,11 +142,27 @@ export const createIosProvider = ({
                         ? await waitForVisibleTarget(driver, matches, target)
                         : await driver.waitForTarget(matches, target);
 
-                    serial ??= (await listProxied())?.find(
-                        ({ url }) => portOf(url) === portOf(page.debuggerUrl),
-                    )?.deviceId;
+                    serial ??= await ownerOf(page);
 
                     return { page, device: serial };
+                },
+                report: async () => {
+                    const found = await hints.once(findDevice);
+
+                    if (typeof found === 'string') {
+                        return reportWithoutPhone(IDENTITY.platform, found);
+                    }
+
+                    const report = await driver.doctor({
+                        ...options,
+                        ...(serial ? { serial } : {}),
+                    });
+                    const [page] = report.targets;
+
+                    if (!page) return report;
+                    serial ??= await ownerOf(page);
+
+                    return serial === undefined ? reportOfUnknownPhone(report) : report;
                 },
             };
         },

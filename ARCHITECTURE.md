@@ -58,6 +58,7 @@ src/
                          wip-cdp-bridge, devtools-bridge, mitm-proxy, certs), registry.ts;
                          ports.ts: what a command needs from a platform, in four small parts;
                          android-provider.ts and ios/provider.ts have them, made of the drivers;
+                         phone-report.ts: `doctor` of the one phone a command stays with, at once (`mcp`);
                          android-app-override.ts and ios/app-override.ts: `develop` for their pages;
                          playwright/: a page in the WebKit of Playwright, which is not a phone;
                          origin.ts shows it at a stand's origin (`emulate --remote`), cookies.ts its cookies;

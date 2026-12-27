@@ -22,7 +22,7 @@ import {
     listIwdpDevices,
     listIwdpPages,
 } from './iwdp.ts';
-import { describeIosDevices, listIosDevices } from './usbmux.ts';
+import { describeIosDevices, isSameUdid, listIosDevices } from './usbmux.ts';
 import { connectWebKitInspector } from './webkit-targets.ts';
 import { detectLanAddresses, networkChecks } from './network.ts';
 import { createWipCdpBridge } from './wip-cdp-bridge.ts';
@@ -105,10 +105,6 @@ const notCheckedRemark = (platform: string): string => {
         : '';
 };
 
-/** Newer UDIDs have a hyphen after 8 digits, and not every tool writes it. */
-export const isSameUdid = (one: string, other: string): boolean =>
-    one.replaceAll('-', '') === other.replaceAll('-', '');
-
 const parsePortFromIwdpUrl = (url: string, fallback: number | string): string => {
     const match = url.match(/:(\d+)$/);
 
@@ -144,6 +140,14 @@ export const createIosDriver = (deps: IosDriverDeps = {}): DeviceDriver => {
             : {};
     };
 
+    /** An explicit port, unless the proxy says that another iPhone than `serial` is behind it. */
+    const checkedPort = async (port: string, serial?: string): Promise<string | undefined> => {
+        const entries = serial ? await listIwdpDevicesFn(controlPort) : null;
+        const owner = entries?.find(({ url }) => parsePortFromIwdpUrl(url, '') === port)?.deviceId;
+
+        return serial && owner && !isSameUdid(owner, serial) ? undefined : port;
+    };
+
     const listDevices = async (): Promise<ConnectedDevice[]> => {
         const status = await listIosDevicesFn({ platform: hostPlatform });
 
@@ -161,9 +165,9 @@ export const createIosDriver = (deps: IosDriverDeps = {}): DeviceDriver => {
         serial,
         app,
     }: DriverTargetOptions = {}): Promise<InspectableTarget[] | null> => {
-        const { port } = explicitPort
-            ? { port: String(explicitPort) }
-            : await resolveIwdpDevice(serial);
+        const port = explicitPort
+            ? await checkedPort(String(explicitPort), serial)
+            : (await resolveIwdpDevice(serial)).port;
 
         if (port === undefined) return [];
 

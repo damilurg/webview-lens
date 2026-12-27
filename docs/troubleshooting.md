@@ -149,13 +149,16 @@ While the phone is away its page is not served by your computer: what it asks fo
 
 ## A command waits for a phone while another one is connected
 
-"Waiting for phone "R5CR30ABCDE", which this command started with …": `dev` on Android, `devtools` and `keyboard` stay
-with the phone they found first, so that the stand's cookies and your local page do not go to another one by accident.
+"Waiting for phone "R5CR30ABCDE", which this command started with …": `dev` on Android, `devtools`, `keyboard` and `mcp`
+stay with the phone they found first, so that the stand's cookies and your local page do not go to another one by accident.
 Connect that phone again, by cable or over Wi-Fi, and the command goes on by itself. To work with the other phone, stop
 the command and start it again; for both at once, see [several devices](../README.md#several-devices-at-once).
 
-`vitals` takes the phone that is connected when it starts, `mcp` the one connected at each call, or both the one in
-`--serial`. Covered by tests only, not yet checked on a phone.
+For `mcp`, stopping the command means restarting the server in your agent
+([more](agents.md#flags-and-several-phones)).
+
+`vitals` takes the phone that is connected when it starts, or the one in `--serial`. Covered by tests only, not yet
+checked on a phone.
 
 ## A command says that the page or the phone did not answer
 

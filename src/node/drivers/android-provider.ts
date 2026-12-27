@@ -11,6 +11,7 @@ import { waitForPageWithAdb } from '../device.ts';
 import { type OverrideOptions, type OverrideSession, startOverride } from '../override.ts';
 import { createAndroidDriver, pageToTarget } from './android.ts';
 import { completeSession } from './complete-session.ts';
+import { createHints, reportOfUnknownPhone, reportWithoutPhone } from './phone-report.ts';
 import type { DeviceProvider, OverridePort } from './ports.ts';
 import type { DeviceDriver, TargetPredicate } from './types.ts';
 import { waitForVisibleTarget } from './visible-target.ts';
@@ -110,10 +111,11 @@ export const createAndroidProvider = ({
                 intervalMs,
             }) => {
                 const pace = intervalMs === undefined ? {} : { intervalMs };
+                const hints = createHints(log);
                 const link = createCableLink({
                     ...(given ? { serial: given } : {}),
                     adb,
-                    log,
+                    log: hints.log,
                     ...pace,
                 });
                 let serial: string | undefined;
@@ -154,6 +156,31 @@ export const createAndroidProvider = ({
                         ({ serial } = kept);
 
                         return { page, device: kept.id };
+                    },
+                    report: async () => {
+                        const found = await hints.once(link.connect);
+
+                        if (typeof found === 'string') {
+                            return reportWithoutPhone(IDENTITY.platform, found);
+                        }
+
+                        const report = await driver.doctor({
+                            port,
+                            ...(found.serial ? { serial: found.serial } : {}),
+                            ...(app ? { app } : {}),
+                        });
+
+                        if (report.targets.length === 0) return report;
+
+                        // Unplugged since then, it has no forward, and nothing tells which one it was.
+                        const kept = await hints.once((signal) => link.keep(port, signal));
+
+                        if (typeof kept === 'string' || kept.serial === undefined) {
+                            return reportOfUnknownPhone(report);
+                        }
+                        ({ serial } = kept);
+
+                        return report;
                     },
                 };
             },

@@ -10,6 +10,7 @@ import type { Cdp } from '../src/node/cdp.ts';
 import { createAndroidDriver } from '../src/node/drivers/android.ts';
 import { createAndroidProvider } from '../src/node/drivers/android-provider.ts';
 import { completeSession } from '../src/node/drivers/complete-session.ts';
+import type { DeviceProvider } from '../src/node/drivers/ports.ts';
 import { createIosDriver } from '../src/node/drivers/ios/index.ts';
 import type { IwdpPage } from '../src/node/drivers/ios/iwdp.ts';
 import { startIosMitmProxy } from '../src/node/drivers/ios/mitm-proxy.ts';
@@ -87,6 +88,7 @@ const createAndroidWorld = (): ProviderWorld => {
     return {
         provider: createAndroidProvider({
             driver: createAndroidDriver({
+                findAdb: () => ({ adb: '/sdk/platform-tools/adb', checked: [] }),
                 runAdb: run,
                 listPages,
                 connectCdp: async () => createPage(),
@@ -369,6 +371,18 @@ describe('iOS: --serial', () => {
         );
     });
 
+    it('--port that the proxy gave to another iPhone has no pages; its own port has, and one the proxy does not name', async () => {
+        const [first, second] = ['00008110-001A2B3C4D5E6F70', '00008150-00086C513621401C'];
+        const { driver, asked } = withIphones([first, second]);
+        const listOn = (port: number) => driver.listTargets({ serial: second, port });
+
+        assert.deepEqual(await listOn(9222), []);
+        assert.deepEqual(asked, []);
+        assert.equal((await listOn(9223))?.length, 1);
+        assert.equal((await listOn(19222))?.length, 1);
+        assert.deepEqual(asked, ['9223', '19222']);
+    });
+
     it('the UDID is the same with and without its hyphen', async () => {
         const { driver, asked } = withIphones([
             '00008110-001A2B3C4D5E6F70',
@@ -377,5 +391,78 @@ describe('iOS: --serial', () => {
 
         assert.equal((await driver.listTargets({ serial: '0000815000086C513621401C' }))?.length, 1);
         assert.deepEqual(asked, ['9223']);
+
+        const { checks } = await driver.doctor({ serial: '0000815000086C513621401C' });
+
+        assert.equal(checks[0]?.ok, true, checks[0]?.message);
+    });
+});
+
+describe('a report whose phone is not known', () => {
+    const page = {
+        id: 'page-1',
+        type: 'page',
+        title: '',
+        url: `${REMOTE}/`,
+        webSocketDebuggerUrl: 'ws://localhost:9223/devtools/page/page-1',
+    };
+
+    /** The pages are left out, and nothing is remembered. */
+    const assertUnknown = async ({ inspector }: DeviceProvider) => {
+        const pages = inspector.follow({ matches: () => true });
+        const { checks, targets } = await pages.report();
+
+        assert.deepEqual(targets, []);
+        assert.match(checks.at(-1)?.message ?? '', /not known which phone/);
+        assert.equal(checks.at(-1)?.ok, false);
+        assert.equal(pages.serial, undefined);
+    };
+
+    for (const [when, list] of [
+        ['is unplugged as its pages are read', () => ''],
+        [
+            'is asked for and adb fails',
+            () => {
+                throw new Error('error: protocol fault');
+            },
+        ],
+    ] as const) {
+        it(`Android: the phone ${when}`, async () => {
+            const adb = createFakeAdb({ phones: [] });
+
+            adb.plug(createFakePhone());
+            await assertUnknown(
+                createAndroidProvider({
+                    driver: createAndroidDriver({
+                        findAdb: () => ({ adb: '/sdk/platform-tools/adb', checked: [] }),
+                        runAdb: adb.run,
+                        listPages: async () => [page],
+                    }),
+                    adb: syncAdb((args) => (args[0] === 'forward' ? list() : adb.run(args))),
+                }),
+            );
+        });
+    }
+
+    it('iOS: the proxy does not say whose port it is', async () => {
+        const listIosDevices = async () => ({
+            available: true,
+            devices: [{ deviceId: 1, udid: '00008110-001A2B3C4D5E6F70', connectionType: 'USB' }],
+        });
+
+        await assertUnknown(
+            createIosProvider({
+                driver: createIosDriver({
+                    platform: 'darwin',
+                    findIwdp: () => ({ iwdp: '/usr/local/bin/iwdp', checked: [] }),
+                    listIosDevices,
+                    listIwdpDevices: async () => null,
+                    listIwdpPages: async () => [page],
+                }),
+                listIosDevices,
+                listIwdpDevices: async () => null,
+                startProxy: startIosMitmProxy,
+            }),
+        );
     });
 });
