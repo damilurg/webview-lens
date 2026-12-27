@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { performance, PerformanceObserver } from 'node:perf_hooks';
 import { describe, it } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import vm from 'node:vm';
 
 import { judgeMarks, parseBudgetSpec } from '../src/node/mark-budgets.ts';
@@ -14,7 +15,6 @@ import {
     summarizeRuns,
 } from '../src/node/vitals-lab.ts';
 import { parseJson, rec } from '../src/shared/decode.ts';
-import { sleep } from '../src/shared/utils.ts';
 
 const judged = (times: (number | null)[], limit = 500) => {
     const [check] = judgeMarks({ ready: times }, new Map([['ready', limit]]));
@@ -134,7 +134,9 @@ describe('the script in the page', () => {
         before();
         loads.forEach((onLoad) => onLoad());
         after();
-        await sleep(20);
+        // Node gives the marks to the observer in an immediate, and this one comes after it, however
+        // busy the computer is. A pause of some milliseconds can end before it.
+        await setImmediate();
         performance.clearMarks();
 
         const run = decodeLabRun(parseJson(JSON.stringify(page.__webviewLensVitals)));
